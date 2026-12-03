@@ -280,3 +280,18 @@
     max-height: 180px;
   }
 }
+
+.legalFooter {
+  margin-top: 1.5rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid #d9ccbb;
+  text-align: center;
+}
+
+.legalFooter a {
+  display: inline-block;
+  padding: 0.65rem 0.5rem;
+  color: #35553c;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}

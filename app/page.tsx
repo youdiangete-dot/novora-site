@@ -169,6 +169,11 @@ export default async function HomePage() {
         <p>
           {copy.home032}</p>
       </section>
+      <footer className={styles.legalFooter}>
+        <Link href="/terms">
+          {locale === 'zh-TW' ? '服務條款與退款政策' : 'Terms & Refund Policy · 服務條款與退款政策'}
+        </Link>
+      </footer>
     </main>
   );
 }
