@@ -836,6 +836,14 @@ export default function DesignBriefPage() {
                 {referenceUploadMessage ? <p className={styles.readyMessage}>{referenceUploadMessage}</p> : null}
               </section>
             </section>
+            <p className={styles.readyMessage}>
+              {locale === 'zh-TW'
+                ? '付費客製設計將依個別需求製作；符合客製化例外且經事先告知時，不適用七日無理由解除權。'
+                : 'For paid work made to your specifications, the seven-day cancellation right may be excluded when the custom-service exception applies and advance notice is given.'}
+              {' '}<Link href="/terms" target="_blank" rel="noopener noreferrer">
+                {locale === 'zh-TW' ? '服務條款與退款政策（另開視窗）' : 'Terms & refund policy (opens in a new tab)'}
+              </Link>
+            </p>
             <div className={styles.actions}>
               <InvitationAccess onChange={updateInvitation} disabled={isSubmitting} />
               <Link href="/design/packages">TEST-01 image package tests</Link>
