@@ -17,6 +17,12 @@ export default function TermsPage() {
           <h1>服務條款與退款政策</h1>
           <p>適用於以新臺幣購買的 NOVORA 數位珠寶概念設計套餐。</p>
         </header>
+        <section id="store-contact" aria-labelledby="store-contact-title">
+          <h2 id="store-contact-title">商店地址與客服資訊</h2>
+          <p><strong>商店地址</strong>　105台北市松山區南京東路三段248號15樓</p>
+          <p><strong>客服電話</strong>　<a href="tel:+886988199097">0988199097</a></p>
+          <p><strong>客服信箱</strong>　<a href="mailto:privacy@novora.design">privacy@novora.design</a></p>
+        </section>
         <section>
           <h2>服務內容與交付</h2>
           <p>每次設計對應一份首飾需求。我們提供兩張不同方向的手繪風格數位初稿；您選定其中一張並提出一輪修改意見後，可取得一張優化稿。</p>
