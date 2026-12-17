@@ -2159,3 +2159,63 @@ test.describe("Goal 2 idempotent trigger and lifecycle", () => {
     ).toEqual({ ok: false, category: "precondition_failed" });
   });
 });
+
+
+test.describe("Member daily sketch submission", () => {
+  function makeHandler(initial: "allow" | "used" | "offline" = "allow", publish = true) {
+    const events: string[] = [];
+    let used = initial === "used";
+    const handler = modules.route.createConceptBriefPostHandler({
+      checkRateLimit: async () => ({ allowed: true, mode: "disabled", reason: "test" }),
+      membership: {
+        required: () => true,
+        verify: async (token) => token === "verified-test" ? { id: "member-test", email: "synthetic@example.invalid" } : null,
+        reserve: async () => {
+          if (initial === "offline") throw Error("ledger");
+          if (used) return null;
+          used = true;
+          return "823e4567-e89b-42d3-a456-426614174000";
+        },
+        bind: async (attempt, brief) => { events.push(`bound:${attempt}:${brief}`); },
+        settle: async (_, state) => { events.push(state); if (state === "returned") used = false; },
+      },
+      persistSubmission: async () => ({ persisted: true, publicReference: PUBLIC_REFERENCE, conceptBriefId: BRIEF_ID }),
+      triggerAutomaticPreview: async () => {
+        events.push("publish");
+        return publish ? { status: "enqueued", reason: "enqueued" } :
+          { status: "not_enqueued", reason: "eligibility_rejected" };
+      },
+      logAutomaticPreviewDiagnostic() {},
+    });
+    function request(token?: string, customerEmail = "synthetic@example.invalid", origin = "https://www.novora.design") {
+      return new Request("https://www.novora.design/api/concept-briefs", {
+        method: "POST",
+        body: JSON.stringify({ customerName: "Test customer", customerEmail, pieceType: "ring", summaryItems: [{ label: "Type", value: "Ring" }], brief: validBrief() }),
+        headers: { "Content-Type": "application/json", Origin: origin, ...(token ? { Cookie: `__Host-novora-member=${token}` } : {}) },
+      });
+    }
+    return { handler, request, events };
+  }
+  test("verified first request queues once, simultaneous second request gets the upgrade code", async () => {
+    const { handler, request, events } = makeHandler();
+    const answers = await Promise.all([handler(request("verified-test")), handler(request("verified-test"))]);
+    expect(answers.map(x => x.status).sort()).toEqual([201,409]);
+    expect((await answers.find(x => x.status === 409)!.json()).code).toBe("daily_design_limit");
+    expect(events).toEqual([`bound:823e4567-e89b-42d3-a456-426614174000:${BRIEF_ID}`, "publish"]);
+  });
+  test("guest, different email, wrong origin and missing ledger cannot dispatch", async () => {
+    const a = makeHandler();
+    const b = makeHandler("offline");
+    expect((await a.handler(a.request())).status).toBe(401);
+    expect((await a.handler(a.request("verified-test", "other@example.invalid"))).status).toBe(403);
+    expect((await a.handler(a.request("verified-test", "synthetic@example.invalid", "https://other.example.invalid"))).status).toBe(403);
+    expect((await b.handler(b.request("verified-test"))).status).toBe(503);
+    expect([...a.events, ...b.events]).toEqual([]);
+  });
+  test("certain pre-dispatch rejection returns the free use", async () => {
+    const { handler, request, events } = makeHandler("allow", false);
+    expect((await handler(request("verified-test"))).status).toBe(201);
+    expect((await handler(request("verified-test"))).status).toBe(201);
+    expect(events.filter(x => x === "returned")).toHaveLength(2);
+  });
+});

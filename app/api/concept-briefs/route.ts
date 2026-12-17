@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { membershipRequired, MEMBER_SESSION, verifyMemberToken } from "../../../lib/server/membership-session";
+import { bindMemberSketch, reserveMemberSketch, settleMemberSketch } from "../../../lib/server/member-daily-sketch";
 
 import { persistConceptBriefSubmission } from "../../../lib/server/concept-brief-persistence";
 import {
@@ -36,6 +38,7 @@ type ConceptBriefResponse = {
   publicReference?: string;
   conceptBriefId?: string;
   errors?: string[];
+  code?: string;
 };
 
 const CONCEPT_BRIEF_ROUTE_NAME = "/api/concept-briefs";
@@ -115,6 +118,13 @@ function writeAutomaticFirstPreviewDiagnostic(
 
 type ConceptBriefPostDependencies = Readonly<{
   checkRateLimit?: typeof checkPublicApiRateLimit;
+  membership?: Readonly<{
+    required: () => boolean;
+    verify: typeof verifyMemberToken;
+    reserve: typeof reserveMemberSketch;
+    bind: typeof bindMemberSketch;
+    settle: typeof settleMemberSketch;
+  }>;
   persistSubmission?: typeof persistConceptBriefSubmission;
   sessionDependencies?: FirstPreviewSessionRouteDependencies;
   triggerAutomaticPreview?: typeof triggerAutomaticFirstPreviewAfterPersistence;
@@ -152,6 +162,10 @@ export function createConceptBriefPostHandler(
   dependencies: ConceptBriefPostDependencies = {},
 ) {
   const checkRateLimit = dependencies.checkRateLimit ?? checkPublicApiRateLimit;
+  const membership = dependencies.membership ?? {
+    required: membershipRequired, verify: verifyMemberToken, reserve: reserveMemberSketch,
+    bind: bindMemberSketch, settle: settleMemberSketch,
+  };
   const persistSubmission =
     dependencies.persistSubmission ?? persistConceptBriefSubmission;
   const triggerAutomaticPreview =
@@ -221,9 +235,44 @@ export function createConceptBriefPostHandler(
     }
   }
 
-  const persistence = await persistSubmission(payload as ConceptBriefSubmissionPayload);
+  const admissionError = (code: string, status: number, message: string) =>
+    jsonResponse({ ok: false, mode: "supabase", persisted: false, code, message }, status, {
+      "Cache-Control": "private, no-store",
+    });
+  let memberAttempt: string | null = null;
+  if (membership.required()) {
+    try {
+      if (request.headers.get("origin") !== new URL(request.url).origin)
+        return admissionError("invalid_origin", 403, "Submit your brief from NOVORA.");
+      const cookie = request.headers.get("cookie")?.split(";").map((v) => v.trim())
+        .find((v) => v.startsWith(MEMBER_SESSION + "="))?.slice(MEMBER_SESSION.length + 1);
+      const member = await membership.verify(cookie);
+      if (!member) return admissionError("membership_required", 401, "Sign in to use your daily design.");
+      if (normalizedEmail !== member.email)
+        return admissionError("member_email_mismatch", 403, "Use your verified membership email.");
+      memberAttempt = await membership.reserve(member.id);
+      if (!memberAttempt) return admissionError("daily_design_limit", 409, "Your daily free design is used or in progress.");
+    } catch {
+      return admissionError("quota_unavailable", 503, "We could not confirm your daily design allowance.");
+    }
+  }
+  const releaseUnusedAttempt = async () => {
+    if (memberAttempt) {
+      try { await membership.settle({ attemptId: memberAttempt }, "returned"); }
+      catch { console.error("Member reservation release requires reconciliation."); }
+    }
+  };
+
+  let persistence: Awaited<ReturnType<typeof persistConceptBriefSubmission>>;
+  try { persistence = await persistSubmission(payload as ConceptBriefSubmissionPayload); }
+  catch (error) {
+    if (!memberAttempt) throw error;
+    await releaseUnusedAttempt();
+    return admissionError("quota_unavailable", 503, "Could not submit this sketch.");
+  }
 
   if (persistence.persisted === false) {
+    await releaseUnusedAttempt();
     return jsonResponse(
       {
         ok: true,
@@ -245,6 +294,14 @@ export function createConceptBriefPostHandler(
     dependencies.sessionDependencies,
   );
 
+  if (memberAttempt) {
+    try { await membership.bind(memberAttempt, persistedIdentity.conceptBriefId); }
+    catch {
+      await releaseUnusedAttempt();
+      console.error("Member reservation could not bind to its brief; no job queued.");
+      return response;
+    }
+  }
   const triggerResult = await triggerAutomaticPreview(
     {
       payload,
@@ -257,6 +314,9 @@ export function createConceptBriefPostHandler(
     },
     dependencies.triggerDependencies,
   );
+
+  if (triggerResult.status !== "enqueued" && triggerResult.reason !== "queue_publish_failed")
+    await releaseUnusedAttempt();
 
   logAutomaticPreviewDiagnostic({
     publicReference: persistedIdentity.publicReference,

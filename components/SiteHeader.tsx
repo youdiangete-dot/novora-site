@@ -28,6 +28,11 @@ export default async function SiteHeader() {
         </nav>
         <div className={styles.actions}>
           <LanguageSwitcher />
+          {process.env.NOVORA_MEMBERSHIP_ENABLED === 'true' && (
+            <Link href={localizePath('/membership', locale)}>
+              {locale === 'zh-TW' ? '會員' : 'Membership'}
+            </Link>
+          )}
           <Link href={localizePath('/design/start', locale)} className="btn" aria-label={copy.nav007}>
             {copy.nav007}</Link>
         </div>

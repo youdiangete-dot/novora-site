@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { hasMemberSketchReservation, settleMemberSketch } from "../member-daily-sketch";
+import { membershipRequired } from "../membership-session";
 
 import { send } from "@vercel/queue";
 
@@ -83,6 +85,11 @@ export type FirstPreviewQueueConsumerDependencies = Readonly<{
   reserveAttempt?: typeof reserveAutomaticFirstPreviewPreparedAttempt;
   runWorker?: typeof runAutomaticFirstPreviewWorker;
   jobIdSource?: () => string;
+  membership?: Readonly<{
+    required: () => boolean;
+    hasReservation: typeof hasMemberSketchReservation;
+    settle: typeof settleMemberSketch;
+  }>;
 }>;
 
 type CloneState = {
@@ -415,6 +422,14 @@ export async function consumeFirstPreviewQueueMessage(
     return { status: "acknowledged", disposition: "invalid_message" };
   }
 
+  const briefId = validated.value.conceptBriefId;
+  const member = dependencies.membership ?? {
+    required: membershipRequired, hasReservation: hasMemberSketchReservation, settle: settleMemberSketch,
+  };
+  const memberGate = member.required();
+  if (memberGate && !await member.hasReservation(briefId)) {
+    return { status: "acknowledged", disposition: "permanent_failure" };
+  }
   const repository = (dependencies.createRepository ?? createFirstPreviewRepository)();
   const reserveAttempt =
     dependencies.reserveAttempt ?? reserveAutomaticFirstPreviewPreparedAttempt;
@@ -430,6 +445,11 @@ export async function consumeFirstPreviewQueueMessage(
     jobIdSource: dependencies.jobIdSource,
   });
   if (!reservation.ok) {
+    if (memberGate) {
+      if (await repository.findCustomerReadyOutput(briefId)) {
+        await member.settle({ briefId }, "delivered");
+      }
+    }
     return { status: "acknowledged", disposition: "permanent_failure" };
   }
 
@@ -442,10 +462,17 @@ export async function consumeFirstPreviewQueueMessage(
   )(reservation.work, workerDependencies);
 
   if (workerResult.status === "ready") {
+    if (memberGate) await member.settle({ briefId }, "delivered");
     return { status: "acknowledged", disposition: "completed" };
   }
   if (workerResult.status === "duplicate") {
     return { status: "acknowledged", disposition: "duplicate" };
+  }
+  if (memberGate) {
+    const persisted = await repository.findJobById(reservation.work.jobId);
+    if (persisted && ["failed", "timed_out", "cancelled"].includes(persisted.status)) {
+      await member.settle({ briefId }, "returned");
+    }
   }
   return { status: "acknowledged", disposition: "terminal_failure" };
 }

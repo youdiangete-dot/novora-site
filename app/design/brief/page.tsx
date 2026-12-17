@@ -33,6 +33,7 @@ type ConceptBriefApiSubmissionMetadata = {
   publicReference?: string;
   conceptBriefId?: string;
   rateLimited?: boolean;
+  admissionCode?: string;
 };
 
 type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetadata & {
@@ -42,6 +43,7 @@ type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetad
 };
 
 type ConceptBriefApiResponse = {
+  code?: unknown;
   ok?: unknown;
   persisted?: unknown;
   mode?: unknown;
@@ -235,7 +237,9 @@ export default function DesignBriefPage() {
           rateLimited: true,
         };
       }
-      if (!response.ok || !data?.ok) return fallbackMetadata;
+      if (!response.ok || !data?.ok) {
+        return { ...fallbackMetadata, admissionCode: readApiString(data?.code) };
+      }
       return {
         ok: true,
         persisted: data.persisted === true,
@@ -257,6 +261,7 @@ export default function DesignBriefPage() {
   const [referenceFiles, setReferenceFiles] = useState<File[]>([]);
   const [referenceUploadMessage, setReferenceUploadMessage] = useState('');
   const [submissionError, setSubmissionError] = useState('');
+  const [designAdmission, setDesignAdmission] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -474,6 +479,7 @@ export default function DesignBriefPage() {
 
     setIsSubmitting(true);
     setSubmissionError('');
+    setDesignAdmission('');
 
     const customerName = contactFields.customerName.trim();
     const customerEmail = contactFields.customerEmail.trim();
@@ -516,6 +522,14 @@ export default function DesignBriefPage() {
       return;
     }
 
+    if (apiSubmission.admissionCode === 'daily_design_limit' ||
+        apiSubmission.admissionCode === 'membership_required' ||
+        apiSubmission.admissionCode === 'member_email_mismatch' ||
+        apiSubmission.admissionCode === 'quota_unavailable') {
+      setDesignAdmission(apiSubmission.admissionCode);
+      setIsSubmitting(false);
+      return;
+    }
     if (!hasConfirmedServerReceipt(apiSubmission)) {
       setSubmissionError(errorCopy.serverReceiptWarning);
       setIsSubmitting(false);
@@ -841,6 +855,21 @@ export default function DesignBriefPage() {
               >
                 {isSubmitting ? copy.db087 : copy.db088}
               </button>
+              {designAdmission === 'membership_required' || designAdmission === 'member_email_mismatch' ? (
+                <div role="alert">
+                  <p>{locale === 'zh-TW' ? '請先登入，並使用已驗證的會員信箱提交。' : 'Sign in and submit with your verified member email.'}</p>
+                  <Link href={localizePath('/membership', locale)}>{locale === 'zh-TW' ? '登入／註冊' : 'Sign in / register'}</Link>
+                </div>
+              ) : null}
+              {designAdmission === 'daily_design_limit' ? (
+                <div role="alert">
+                  <p>{locale === 'zh-TW' ? '今日免費出稿已使用或正在處理；下次免費次數於台北時間午夜更新。' : 'Today’s free sketch is used or in progress. Your next free sketch resets at midnight Taipei time.'}</p>
+                  <Link href={localizePath('/membership#design-uses', locale)}>{locale === 'zh-TW' ? '查看升級選項' : 'See upgrade options'}</Link>
+                </div>
+              ) : null}
+              {designAdmission === 'quota_unavailable' ? (
+                <p role="alert">{locale === 'zh-TW' ? '暫時無法確認免費次數，未啟動出稿。請稍後再試。' : 'Could not verify the free allowance. No new sketch was started. Try again later.'}</p>
+              ) : null}
               {submissionError ? (
                 <p className={styles.errorText} role="alert">
                   {submissionError}
