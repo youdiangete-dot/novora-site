@@ -28,7 +28,7 @@ export default async function SiteHeader() {
         </nav>
         <div className={styles.actions}>
           <LanguageSwitcher />
-          {process.env.NOVORA_MEMBERSHIP_ENABLED === 'true' && (
+          {process.env.NOVORA_MEMBERSHIP_ENABLED === 'true' && process.env.NOVORA_MEMBERSHIP_CONTROLLED !== 'true' && (
             <Link href={localizePath('/membership', locale)}>
               {locale === 'zh-TW' ? '會員' : 'Membership'}
             </Link>

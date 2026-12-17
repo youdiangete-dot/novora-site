@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getMembershipClient, MEMBER_SESSION, validMemberEmail } from "../../../lib/server/membership-session";
+import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMemberEmail } from "../../../lib/server/membership-session";
 
 const reply = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
   if (!validMemberEmail(email)) return reply({ message: "Enter a valid email." }, 400);
 
+  if (!membershipEmailAllowed(email)) return reply({ message: "Membership is currently limited to invited testers." }, 403);
   try {
     if (body.action === "send") {
       const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });

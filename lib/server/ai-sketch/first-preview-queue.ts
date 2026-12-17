@@ -426,8 +426,10 @@ export async function consumeFirstPreviewQueueMessage(
   const member = dependencies.membership ?? {
     required: membershipRequired, hasReservation: hasMemberSketchReservation, settle: settleMemberSketch,
   };
-  const memberGate = member.required();
-  if (memberGate && !await member.hasReservation(briefId)) {
+  const configuredGate = member.required();
+  const hasMemberReservation = configuredGate && await member.hasReservation(briefId);
+  const memberGate = configuredGate && (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true" || hasMemberReservation);
+  if (memberGate && !hasMemberReservation) {
     return { status: "acknowledged", disposition: "permanent_failure" };
   }
   const repository = (dependencies.createRepository ?? createFirstPreviewRepository)();

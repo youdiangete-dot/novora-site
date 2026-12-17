@@ -1,11 +1,14 @@
 import "server-only";
 import { createSupabasePublicServerClientOrNull } from "./supabase";
+const VERIFIED_PRODUCTION_SUPABASE_ORIGIN = "https://pzjypjddmrngdnrjbhsw.supabase.co";
 const VERIFIED_ISOLATED_SUPABASE_ORIGIN = "https://dibpksbbzjczpjusujwk.supabase.co";
 
 export function membershipEnvironmentBound() {
-  if (process.env.VERCEL_ENV !== "preview") return true;
+  const environment = process.env.VERCEL_ENV;
+  if (environment !== "preview" && environment !== "production") return true;
   try {
-    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").origin === VERIFIED_ISOLATED_SUPABASE_ORIGIN;
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").origin ===
+      (environment === "preview" ? VERIFIED_ISOLATED_SUPABASE_ORIGIN : VERIFIED_PRODUCTION_SUPABASE_ORIGIN);
   } catch { return false; }
 }
 
@@ -16,6 +19,12 @@ export function getMembershipClient() {
 }
 export function validMemberEmail(email: unknown): email is string {
   return typeof email === "string" && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function membershipEmailAllowed(email: string | null) {
+  if (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true") return true;
+  const configured = process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL?.trim().toLowerCase();
+  return Boolean(configured && email?.trim().toLowerCase() === configured);
 }
 
 export function membershipRequired() {
