@@ -717,7 +717,7 @@ test.describe("strict First Preview feature flag and session route binding", () 
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("SameSite=strict");
     expect(cookie).toContain("Path=/");
-    expect(cookie).toContain("Max-Age=1800");
+    expect(cookie).toContain("Max-Age=36000");
     expect(cookie.toLowerCase()).not.toContain("domain=");
     expect(cookie).not.toContain(SECRET);
   });

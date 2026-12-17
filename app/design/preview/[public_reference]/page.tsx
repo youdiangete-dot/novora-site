@@ -295,6 +295,11 @@ export default async function CustomerPreviewPage({
             <strong>
               {preview.publicReference ?? copy.fp005}
             </strong>
+            <p className={styles.expiryNotice}>
+              {locale === "zh-TW"
+                ? "提醒：新提交的首圖預覽自提交起可查看 10 小時，請在原瀏覽器開啟。"
+                : "Reminder: New first previews are available for 10 hours after submission in the original browser."}
+            </p>
           </div>
         </header>
 

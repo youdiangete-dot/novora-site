@@ -9,6 +9,7 @@ import {
   FIRST_PREVIEW_CUSTOMER_ACCESS_MAX_LIFETIME_SECONDS,
   FIRST_PREVIEW_CUSTOMER_ACCESS_SCOPE,
   createFirstPreviewCustomerAccessProof,
+  verifyFirstPreviewCustomerAccessProof,
 } from "../../lib/server/ai-sketch/first-preview-customer-access-contract";
 import {
   createFirstPreviewCustomerAccessAuthorizerBinding,
@@ -301,7 +302,7 @@ test.describe("First Preview customer-access capability and authorizer", () => {
       secure: true,
       sameSite: "strict",
       path: "/",
-      maxAge: 1800,
+      maxAge: 36_000,
     });
     expect(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_ATTRIBUTES).not.toHaveProperty(
       "domain",
@@ -316,6 +317,15 @@ test.describe("First Preview customer-access capability and authorizer", () => {
       nonce: NONCE,
     });
     expect(payload).not.toHaveProperty("outputId");
+  });
+
+  test("new proofs expire at ten hours, existing proof expiry stays unchanged", () => {
+    const input = { briefId: BRIEF_ID, publicReference: PUBLIC_REFERENCE, nonce: NONCE, issuedAt: NOW };
+    const proof = createFirstPreviewCustomerAccessProof(input, SECRET)!;
+    expect(verifyFirstPreviewCustomerAccessProof(proof, SECRET, NOW + 35_999)?.exp).toBe(NOW + 36_000);
+    expect(verifyFirstPreviewCustomerAccessProof(proof, SECRET, NOW + 36_000)).toBeNull();
+    const old = createFirstPreviewCustomerAccessProof({ ...input, expiresAt: NOW + 1800 }, SECRET)!;
+    expect(verifyFirstPreviewCustomerAccessProof(old, SECRET, NOW + 1800)).toBeNull();
   });
 
   test("rejects missing, malformed, forged, expired, future-issued, wrong-policy, excessive, and oversized proofs before database access", async () => {

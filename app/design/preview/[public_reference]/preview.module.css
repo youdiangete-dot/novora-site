@@ -640,3 +640,11 @@
     width: 100%;
   }
 }
+
+.expiryNotice {
+  margin: 0.45rem 0 0;
+  color: #a12028;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
