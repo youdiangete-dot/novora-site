@@ -1,8 +1,17 @@
 import "server-only";
 import { createSupabasePublicServerClientOrNull } from "./supabase";
+const VERIFIED_ISOLATED_SUPABASE_ORIGIN = "https://dibpksbbzjczpjusujwk.supabase.co";
+
+export function membershipEnvironmentBound() {
+  if (process.env.VERCEL_ENV !== "preview") return true;
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").origin === VERIFIED_ISOLATED_SUPABASE_ORIGIN;
+  } catch { return false; }
+}
+
 export const MEMBER_SESSION = "__Host-novora-member";
 export function getMembershipClient() {
-  return process.env.NOVORA_MEMBERSHIP_ENABLED === "true"
+  return membershipRequired() && membershipEnvironmentBound()
     ? createSupabasePublicServerClientOrNull() : null;
 }
 export function validMemberEmail(email: unknown): email is string {

@@ -1,10 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { membershipEnvironmentBound } from "./membership-session";
 import { createSupabaseAdminClientOrNull } from "./supabase";
 
 const TABLE = "novora_member_daily_sketch";
 type State = "delivered" | "returned";
 function admin() {
+  if (!membershipEnvironmentBound()) throw Error("Member preview database binding not verified");
   const client = createSupabaseAdminClientOrNull();
   if (!client) throw Error("Member ledger unavailable");
   return client;

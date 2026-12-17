@@ -2219,3 +2219,21 @@ test.describe("Member daily sketch submission", () => {
     expect(events.filter(x => x === "returned")).toHaveLength(2);
   });
 });
+
+test("membership Preview refuses an accidental production database binding", () => {
+  const binding = loadWithServerOnlyTestShim(() => testRequire("../../lib/server/membership-session")) as typeof import("../../lib/server/membership-session");
+  const previousEnv = process.env.VERCEL_ENV;
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  try {
+    process.env.VERCEL_ENV = "preview";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://pzjypjddmrngdnrjbhsw.supabase.co";
+    expect(binding.membershipEnvironmentBound()).toBe(false);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://dibpksbbzjczpjusujwk.supabase.co";
+    expect(binding.membershipEnvironmentBound()).toBe(true);
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    expect(binding.membershipEnvironmentBound()).toBe(false);
+  } finally {
+    if (previousEnv === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = previousEnv;
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+  }
+});
