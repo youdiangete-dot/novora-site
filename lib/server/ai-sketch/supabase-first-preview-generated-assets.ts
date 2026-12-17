@@ -165,7 +165,7 @@ function strictIsoTimestampMilliseconds(value: unknown): number | null {
   return Number.isFinite(instant) ? instant : null;
 }
 
-function isSameIsoInstantToMillisecond(first: unknown, second: unknown): boolean {
+export function isSameIsoInstantToMillisecond(first: unknown, second: unknown): boolean {
   const firstMilliseconds = strictIsoTimestampMilliseconds(first);
   const secondMilliseconds = strictIsoTimestampMilliseconds(second);
   return (

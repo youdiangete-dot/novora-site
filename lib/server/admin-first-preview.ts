@@ -22,6 +22,7 @@ import {
 } from "./ai-sketch/supabase-first-preview-repository";
 import {
   createFirstPreviewStorageClient,
+  isSameIsoInstantToMillisecond,
   type FirstPreviewStorageClient,
 } from "./ai-sketch/supabase-first-preview-generated-assets";
 
@@ -193,7 +194,7 @@ export async function readAdminFirstPreviewAsset(
       sha256FirstPreviewAsset(download.data) !== output.contentSha256 ||
       object.data.byteSize !== output.byteSize ||
       object.data.mimeType !== "image/png" ||
-      object.data.createdAt !== output.assetCreatedAt
+      !isSameIsoInstantToMillisecond(object.data.createdAt, output.assetCreatedAt)
     ) {
       return { ok: false, reason: "asset-invalid" };
     }

@@ -493,7 +493,7 @@ test("shows and submits a bounded internal revision instruction only for needs_r
 test("delivers only the exact current PNG from the expected private bucket", async () => {
   const currentOutput = output();
   const storage = new FakeFirstPreviewStorageClient();
-  storage.createdAt = currentOutput.assetCreatedAt;
+  storage.createdAt = "2026-08-07T10:00:00.000258+00:00";
   storage.seedObject(currentOutput.assetId, PNG);
 
   await expect(
@@ -511,6 +511,17 @@ test("delivers only the exact current PNG from the expected private bucket", asy
       storageClient: storage,
     }),
   ).resolves.toEqual({ ok: false, reason: "not-found" });
+
+  storage.createdAt = "2026-08-07T10:00:00.001258+00:00";
+  storage.seedObject(currentOutput.assetId, PNG);
+  await expect(
+    modules.adminPreview.readAdminFirstPreviewAsset(BRIEF_ID, OUTPUT_ID, {
+      supabaseClient: null,
+      repository: repository(currentOutput),
+      storageClient: storage,
+    }),
+  ).resolves.toEqual({ ok: false, reason: "asset-invalid" });
+  storage.createdAt = currentOutput.assetCreatedAt;
 
   storage.bucketIsPublic = true;
   await expect(
