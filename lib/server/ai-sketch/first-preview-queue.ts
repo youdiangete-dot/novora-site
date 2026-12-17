@@ -426,9 +426,9 @@ export async function consumeFirstPreviewQueueMessage(
   const member = dependencies.membership ?? {
     required: membershipRequired, hasReservation: hasMemberSketchReservation, settle: settleMemberSketch,
   };
-  const configuredGate = member.required();
+  const configuredGate = member.required() && process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true";
   const hasMemberReservation = configuredGate && await member.hasReservation(briefId);
-  const memberGate = configuredGate && (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true" || hasMemberReservation);
+  const memberGate = configuredGate;
   if (memberGate && !hasMemberReservation) {
     return { status: "acknowledged", disposition: "permanent_failure" };
   }

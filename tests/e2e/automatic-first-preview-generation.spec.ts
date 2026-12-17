@@ -2212,6 +2212,22 @@ test.describe("Member daily sketch submission", () => {
     expect((await b.handler(b.request("verified-test"))).status).toBe(503);
     expect([...a.events, ...b.events]).toEqual([]);
   });
+  test("owner-only production test never queues a paid image", async () => {
+    const prior = { mode: process.env.NOVORA_MEMBERSHIP_CONTROLLED, email: process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL };
+    try {
+      process.env.NOVORA_MEMBERSHIP_CONTROLLED = "true";
+      process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL = "synthetic@example.invalid";
+      const { handler, request, events } = makeHandler();
+      const response = await handler(request("verified-test"));
+      expect(response.status).toBe(201);
+      expect((await response.json()).message).toContain("no image job");
+      expect(events).not.toContain("publish");
+      expect(events).toContain("returned");
+    } finally {
+      if (prior.mode === undefined) delete process.env.NOVORA_MEMBERSHIP_CONTROLLED; else process.env.NOVORA_MEMBERSHIP_CONTROLLED = prior.mode;
+      if (prior.email === undefined) delete process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL; else process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL = prior.email;
+    }
+  });
   test("certain pre-dispatch rejection returns the free use", async () => {
     const { handler, request, events } = makeHandler("allow", false);
     expect((await handler(request("verified-test"))).status).toBe(201);

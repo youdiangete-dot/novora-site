@@ -302,6 +302,17 @@ export function createConceptBriefPostHandler(
       return response;
     }
   }
+  if (memberAttempt && process.env.NOVORA_MEMBERSHIP_CONTROLLED === "true") {
+    await releaseUnusedAttempt();
+    return jsonResponse({
+      ok: true,
+      mode: "supabase",
+      persisted: true,
+      publicReference: persistedIdentity.publicReference,
+      conceptBriefId: persistedIdentity.conceptBriefId,
+      message: "Controlled membership test: brief saved; no image job or paid provider call was started.",
+    }, 201, { "Cache-Control": "private, no-store" });
+  }
   const triggerResult = await triggerAutomaticPreview(
     {
       payload,
