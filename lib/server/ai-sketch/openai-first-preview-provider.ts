@@ -8,6 +8,8 @@ import {
   type FirstPreviewProviderRequest,
 } from "./first-preview-runtime";
 
+import { ZODIAC_MOUSE_EYE_GEMSTONE_RULE } from "./design-spec";
+
 export const OPENAI_FIRST_PREVIEW_MODEL =
   "gpt-image-2-2026-04-21" as const;
 export const OPENAI_FIRST_PREVIEW_TIMEOUT_MS = 150_000;
@@ -148,6 +150,12 @@ export function validateOpenAiApiKeyConfiguration(
   };
 }
 
+// Legacy internal validation still expects this rule. Never send it to the
+// image model, including wrapped copies from an older structured instruction.
+function withoutLegacyMotifRule(rules: readonly string[]): string[] {
+  return rules.filter((rule) => !rule.includes(ZODIAC_MOUSE_EYE_GEMSTONE_RULE));
+}
+
 function selectAllowedHandSketchInstruction(
   request: FirstPreviewProviderRequest,
 ): JsonValue {
@@ -160,6 +168,9 @@ function selectAllowedHandSketchInstruction(
     source_design_spec_summary: {
       customer_intent_summary:
         instruction.source_design_spec_summary.customer_intent_summary,
+      design_direction: withoutLegacyMotifRule(
+        request.designSpec.design_direction.style_keywords,
+      ),
     },
     sheet_style: {
       style_version: instruction.sheet_style.style_version,
@@ -199,16 +210,19 @@ function selectAllowedHandSketchInstruction(
     },
     views: instruction.views.map((view) => ({
       view_type: view.view_type,
-      required: view.required,
+      required:
+        view.view_type === "optional_side_profile_view" ||
+        view.view_type === "stone_setting_detail_view_if_needed"
+          ? false
+          : view.required,
       instruction: view.instruction,
     })),
     jewelry_rendering_instructions: {
       piece_type: instruction.jewelry_rendering_instructions.piece_type,
       primary_form: instruction.jewelry_rendering_instructions.primary_form,
-      construction_consistency: [
-        ...instruction.jewelry_rendering_instructions
-          .construction_consistency,
-      ],
+      construction_consistency: withoutLegacyMotifRule(
+        instruction.jewelry_rendering_instructions.construction_consistency,
+      ),
       setting_logic: instruction.jewelry_rendering_instructions.setting_logic,
       setting_treatments: [
         ...instruction.jewelry_rendering_instructions.setting_treatments,
@@ -237,9 +251,9 @@ function selectAllowedHandSketchInstruction(
       stone_size_relationship:
         instruction.stone_and_setting_instructions.stone_size_relationship,
       setting_logic: instruction.stone_and_setting_instructions.setting_logic,
-      special_stone_rules: [
-        ...instruction.stone_and_setting_instructions.special_stone_rules,
-      ],
+      special_stone_rules: withoutLegacyMotifRule(
+        instruction.stone_and_setting_instructions.special_stone_rules,
+      ),
     },
     motif_instructions: {
       motif_types: [...instruction.motif_instructions.motif_types],
@@ -298,7 +312,7 @@ function selectAllowedHandSketchInstruction(
       not_production_approval:
         instruction.disclaimer_instructions.not_production_approval,
     },
-    negative_constraints: [...instruction.negative_constraints],
+    negative_constraints: withoutLegacyMotifRule(instruction.negative_constraints),
   };
 }
 
@@ -386,6 +400,9 @@ function buildOpenAiRequest(
       "NOVORA internal first-preview image instruction.",
       "Create exactly one AI hand-drawn jewelry concept sketch sheet.",
       "Treat the result as an early concept direction only, not CAD, a quotation, payment confirmation, order approval, production approval, or a manufacturability guarantee.",
+      "Style describes the visual treatment, not a subject. Draw only subjects or symbols explicitly requested in the design instruction; do not introduce an unrequested animal, character, zodiac sign, emblem, or narrative. With no approved motif, keep the piece motif-free.",
+      "Depict one fixed piece. Use one primary sketch (front or three-quarter, consistent with the requested design) that clearly shows the main stone and how its setting connects to the jewelry body. Add a second view or detail only if it represents the exact same piece: identical stone arrangement and orientation, setting type, prong count and attachment points, and metal connections. If an optional view cannot match, omit it.",
+      "Do not combine different setting types or add unsupported prongs. If a setting or dimension is unspecified, show a single coherent conceptual choice without claiming it is confirmed or ready for manufacture.",
       "Use only this validated, privacy-minimized Hand Sketch Instruction JSON:",
       JSON.stringify(sortJsonValue(allowedInstruction)),
     ].join("\n");

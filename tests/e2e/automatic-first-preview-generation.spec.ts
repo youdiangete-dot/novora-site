@@ -704,7 +704,7 @@ test.describe("Goal 2 structured input compatibility regressions", () => {
       });
 
     expect(result.ok).toBe(true);
-    if (!result.ok) {
+    if (result.ok === false) {
       throw new Error(`Expected structured input success, got ${result.category}`);
     }
     return result.value;
@@ -926,7 +926,7 @@ test.describe("Goal 2 structured input compatibility regressions", () => {
     ) as Record<string, unknown>;
     const providerSummary =
       providerInstruction.source_design_spec_summary as Record<string, unknown>;
-    expect(Object.keys(providerSummary)).toEqual(["customer_intent_summary"]);
+    expect(Object.keys(providerSummary)).toEqual(["customer_intent_summary", "design_direction"]);
     expect(providerSummary.customer_intent_summary).toContain(intendedUse);
     expect(prompt).not.toContain(rawBriefSentinel);
     expect(prompt).not.toContain("private@example.invalid");
@@ -972,6 +972,7 @@ test.describe("Goal 2 structured input compatibility regressions", () => {
       >;
     expect(Object.keys(secondProviderSummary)).toEqual([
       "customer_intent_summary",
+      "design_direction",
     ]);
     expect(secondProviderSummary.customer_intent_summary).toContain(
       secondIntendedUse,

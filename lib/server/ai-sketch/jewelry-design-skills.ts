@@ -1339,7 +1339,7 @@ function buildDesignSpec(
             positiveValue(center.shape),
             positiveValue(center.color),
             positiveValue(center.orientation),
-          ])
+          ], "one center stone, characteristics to confirm")
         : "none specified",
       side_stones: accents.length
         ? accents.map((stone) => joinOrUnknown([

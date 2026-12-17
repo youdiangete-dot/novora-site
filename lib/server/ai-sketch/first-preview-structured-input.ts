@@ -208,7 +208,10 @@ function buildStoneInput(brief: Record<string, unknown>): unknown[] {
   const setting =
     readStoneString(brief, "stationSetting") ??
     readStoneString(brief, "repeatedSettingStyle");
-  if (!type && !color && !shape && !size && !setting) return [];
+  const hasRequestedCenter =
+    readString(brief, "stoneLogic", 500) === "center_stone" ||
+    readString(brief, "structure", 500) === "ring_center_stone";
+  if (!hasRequestedCenter && !type && !color && !shape && !size && !setting) return [];
 
   return [
     {
