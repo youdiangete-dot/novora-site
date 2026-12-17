@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isMemberEmailOtp } from "../../../lib/membership-email-otp";
 import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMemberEmail } from "../../../lib/server/membership-session";
 
 const reply = (body: object, status = 200) =>
@@ -50,8 +51,8 @@ export async function POST(request: NextRequest) {
       if (error) return reply({ message: "Unable to send a code. Try again later." }, 429);
       return reply({ ok: true });
     }
-    if (body.action !== "verify" || typeof body.code !== "string" || !/^\d{6}$/.test(body.code))
-      return reply({ message: "Enter the six-digit code." }, 400);
+    if (body.action !== "verify" || !isMemberEmailOtp(body.code))
+      return reply({ message: "Enter the full code from your email." }, 400);
     const { data, error } = await client.auth.verifyOtp({ email, token: body.code, type: "email" });
     if (error || !data.session || !data.user?.email_confirmed_at)
       return reply({ message: "Code invalid or expired." }, 401);

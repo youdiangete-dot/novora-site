@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
 import { useEffect, useState, type FormEvent } from "react";
 
 export default function Membership() {
@@ -27,7 +28,7 @@ export default function Membership() {
       });
       if (!result.ok) throw Error();
       if (action === "logout") { setStatus("guest"); setSent(false); setCode(""); setEmail(""); }
-      if (action === "send") { setSent(true); setMessage("請查看收件匣，然後在這個分頁輸入驗證碼。"); }
+      if (action === "send") { setSent(true); setMessage("請將最新郵件裡的完整驗證碼填入此分頁。"); }
       if (action === "verify") { setStatus("member"); setCode(""); }
     } catch {
       setMessage(action === "verify" ? "驗證未完成，請確認驗證碼或稍後再試。" : "暫時無法完成，請稍後再試。");
@@ -43,9 +44,9 @@ export default function Membership() {
         <label htmlFor="member-email">電子郵件</label>{" "}
         <input id="member-email" type="email" autoComplete="email" value={email}
           required maxLength={254} readOnly={sent} onChange={e => setEmail(e.target.value)} />
-        {sent && <p><label htmlFor="member-code">六位數驗證碼</label>{" "}
+        {sent && <p><label htmlFor="member-code">電子郵件驗證碼</label>{" "}
           <input id="member-code" autoComplete="one-time-code" inputMode="numeric" value={code}
-            required pattern="[0-9]{6}" maxLength={6} onChange={e => setCode(e.target.value)} /></p>}
+            required pattern={MEMBER_EMAIL_OTP_PATTERN} onChange={e => setCode(e.target.value)} /></p>}
         <button type="submit" disabled={busy} className="btn">{sent ? "驗證並登入" : "寄送驗證碼"}</button>
         {sent && <button type="button" disabled={busy} onClick={() => { setSent(false); setCode(""); setMessage(""); }}>更換信箱</button>}
       </form>}
