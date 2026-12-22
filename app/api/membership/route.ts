@@ -103,8 +103,11 @@ export async function POST(request: NextRequest) {
   try {
     if (body.action === "send" || body.action === "send-reset") {
       const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: body.action==="send" } });
-      if (error) return reply({ message: "Unable to send a code. Try again later." }, 429);
-      return reply({ ok: true });
+      if (error) {
+        const limited=error.status===429||error.code==="over_email_send_rate_limit";
+        return reply({code:limited?"email_rate_limited":"email_send_failed",message:limited?"Too many verification attempts. Try again later.":"Unable to send verification email."},limited?429:503);
+      }
+      return reply({ ok: true, retryAfterSeconds:60 });
     }
     const settingPassword=body.action==="verify-password";
     const passwordLogin=body.action==="password";
@@ -117,10 +120,10 @@ export async function POST(request: NextRequest) {
       ? await client.auth.signInWithPassword({email,password})
       : await client.auth.verifyOtp({email,token:String(body.code),type:"email"});
     if (error || !data.session || !data.user?.email_confirmed_at)
-      return reply({ message: "Sign-in credentials invalid or expired." }, 401);
+      return reply({code:passwordLogin?"invalid_credentials":"invalid_or_expired_code",message: "Sign-in credentials invalid or expired." }, 401);
     if(settingPassword){
       const changed=await client.auth.updateUser({password});
-      if(changed.error||changed.data.user?.id!==data.user.id) return reply({message:"Unable to set password. Request a fresh email code."},400);
+      if(changed.error||changed.data.user?.id!==data.user.id) return reply({code:"password_update_failed",message:"Unable to set password. Request a fresh email code."},400);
     }
     const response = reply({ ok: true });
     response.cookies.set(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME, "", { ...sessionCookie, sameSite:"strict", maxAge:0 });
