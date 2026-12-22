@@ -4,6 +4,7 @@ import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMembe
 
 const reply = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
+import { readDesignCreditMpgSettings } from "../../../lib/server/design-credit-mpg-config";
 import { createSupabaseAdminClientOrNull } from "../../../lib/server/supabase";
 const sessionCookie = { path: "/", secure: true, httpOnly: true, sameSite: "lax" } as const;
 
@@ -17,7 +18,32 @@ export async function GET(request: NextRequest) {
     if (!member || !membershipEmailAllowed(member.email)) return reply({enabled:true, authenticated:false});
     const db = createSupabaseAdminClientOrNull();
     const profile: { name?: string; phone?: string; country?: string } = {};
+    let freeRemaining: number|null = null;
+    let freeState: "available"|"reserved"|"delivered"|"unknown" = "unknown";
+    let creditedDesigns: number|null = null;
+    let hasControlledOrder = false;
     if (db) {
+      const today = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+      const {data:quota,error:quotaError}=await db.from("novora_member_daily_sketch")
+        .select("state").eq("member_id",member.id).eq("business_day",today)
+        .in("state",["reserved","delivered"]).maybeSingle();
+      if(!quotaError) {
+        freeRemaining=quota?0:1;
+        freeState=quota?.state==="reserved"?"reserved":quota?.state==="delivered"?"delivered":"available";
+      }
+      if(process.env.VERCEL_ENV==="production" && process.env.NOVORA_DESIGN_CREDIT_CONTROLLED_ENABLED==="true") {
+        const {data:orders,error:orderError}=await db.from("novora_credit_order")
+          .select("id").eq("member_id",member.id).eq("environment","production").limit(1);
+        if(!orderError) {
+          hasControlledOrder=Boolean(orders?.length);
+          if(!hasControlledOrder) creditedDesigns=0;
+          else {
+            const {data:grant,error:grantError}=await db.from("novora_credit_grant")
+              .select("units").eq("order_id",orders![0].id).maybeSingle();
+            if(!grantError) creditedDesigns=grant?.units??0;
+          }
+        }
+      }
       const {data:history,error:historyError} = await db.from("novora_member_daily_sketch")
         .select("brief_id").eq("member_id",member.id).not("brief_id","is",null)
         .order("created_at",{ascending:false}).limit(1).maybeSingle();
@@ -32,7 +58,12 @@ export async function GET(request: NextRequest) {
         }
       }
     }
-    return reply({enabled:true,authenticated:true,email:member.email,profile});
+    return reply({enabled:true,authenticated:true,email:member.email,profile,allowance:{
+      freeRemaining,freeState,creditedDesigns,
+      paidUsable:false,
+      purchaseAvailable:member.email==="youdiangete@gmail.com"&&freeState==="delivered"&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
+      resetTimezone:"Asia/Taipei"
+    }});
   } catch {
     return reply({ message: "Membership unavailable." }, 503);
   }

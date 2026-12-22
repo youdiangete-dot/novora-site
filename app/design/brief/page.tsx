@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import DesignAllowanceCard,{parseDesignAllowance,type DesignAllowance} from '../../../components/DesignAllowanceCard';
 import DesignCreditSandboxButton from '../../../components/DesignCreditSandboxButton';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -258,6 +259,7 @@ export default function DesignBriefPage() {
   };
   const router = useRouter();
   const [brief, setBrief] = useState<StoredConceptBrief | null>(null);
+  const [allowance,setAllowance]=useState<DesignAllowance|null>(null);
   const [verifiedMemberEmail, setVerifiedMemberEmail] = useState<string | null>(null);
   const [contactFields, setContactFields] = useState<ContactFields>(initialContactFields);
   const [contactErrors, setContactErrors] = useState<ContactErrors>({});
@@ -329,6 +331,7 @@ export default function DesignBriefPage() {
         const value = await response.json();
         if (ctrl.signal.aborted || value.authenticated !== true || typeof value.email !== 'string' || !isValidEmail(value.email)) return;
         setVerifiedMemberEmail(value.email);
+        setAllowance(parseDesignAllowance(value.allowance));
         setContactFields(current => ({...current,customerEmail:value.email,
           customerName:current.customerName || (typeof value.profile?.name === 'string' ? value.profile.name : ''),
           customerPhone:current.customerPhone || (typeof value.profile?.phone === 'string' ? value.profile.phone : ''),
@@ -597,6 +600,9 @@ export default function DesignBriefPage() {
         apiSubmission.admissionCode === 'member_email_mismatch' ||
         apiSubmission.admissionCode === 'quota_unavailable') {
       setDesignAdmission(apiSubmission.admissionCode);
+      if(apiSubmission.admissionCode==='daily_design_limit') {
+        void fetch('/api/membership',{cache:'no-store',credentials:'same-origin'}).then(async r=>{if(r.ok){const x=await r.json();setAllowance(parseDesignAllowance(x.allowance));}}).catch(()=>{});
+      }
       if (apiSubmission.admissionCode === 'daily_design_limit' && !resumeReferences) {
         const savedBrief = {...brief,
           referenceImageCount: referenceFiles.length || brief.referenceImageCount || 0,
@@ -954,7 +960,7 @@ export default function DesignBriefPage() {
               </button>}
               <p>{locale === 'zh-TW' ? '這是受控付款驗收，不會啟動出稿。' : 'This is the controlled payment acceptance. No image will be generated.'}</p>
             </div>}
-            {process.env.NEXT_PUBLIC_NOVORA_MPG_CONTROLLED_BUTTON === 'true' && sandboxCreditState === null &&
+            {process.env.NEXT_PUBLIC_NOVORA_MPG_CONTROLLED_BUTTON === 'true' && allowance?.purchaseAvailable === true && sandboxCreditState === null &&
               contactFields.customerEmail.trim().toLowerCase() === 'youdiangete@gmail.com' && (
               <div>
                 {!checkoutSnapshot ? <button type="button" onClick={() => void submitConceptBrief(true)}>
@@ -962,10 +968,11 @@ export default function DesignBriefPage() {
                 : <DesignCreditSandboxButton payload={checkoutSnapshot} traditional={locale === 'zh-TW'} />}
               </div>
             )}
+            {verifiedMemberEmail && sandboxCreditState===null && <DesignAllowanceCard allowance={allowance} traditional={locale==='zh-TW'} href={localizePath('/membership#design-uses',locale)} briefPage={true}/>}
             <div className={styles.actions}>
               <button
                 className={styles.primaryButton}
-                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null}
+                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0)}
                 onClick={() => void submitConceptBrief()}
                 type="button"
               >
