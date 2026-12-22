@@ -1,5 +1,7 @@
 "use client";
 import Link from "next/link";
+import {useI18n} from "../../lib/i18n/client";
+import {localizePath} from "../../lib/i18n/routing";
 import MemberDesignHistory from "../../components/MemberDesignHistory";
 import MemberOrders from "../../components/MemberOrders";
 import DesignAllowanceCard,{parseDesignAllowance,type DesignAllowance} from "../../components/DesignAllowanceCard";
@@ -7,6 +9,7 @@ import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
 import { useEffect, useState, type FormEvent } from "react";
 
 export default function Membership() {
+  const {locale}=useI18n();const zh=locale==="zh-TW";const t=(a:string,b:string)=>zh?a:b;
   const [status, setStatus] = useState<"loading" | "off" | "guest" | "member">("loading");
   const [email, setEmail] = useState("");
   const [displayName,setDisplayName]=useState("");
@@ -36,48 +39,48 @@ export default function Membership() {
       });
       if (!result.ok) throw Error();
       if (action === "logout") { setStatus("guest"); setSent(false); setCode(""); setEmail("");setPassword("");setAuthMode("password"); setDisplayName("");setAllowance(null); window.dispatchEvent(new Event("novora:member-changed")); }
-      if (action === "send"||action==="send-reset") { setSent(true); setMessage("請將最新郵件裡的完整驗證碼填入此分頁。"); }
+      if (action === "send"||action==="send-reset") { setSent(true); setMessage(t("請將最新郵件裡的完整驗證碼填入此分頁。","Enter the complete code from the latest email on this page.")); }
       if (action === "verify"||action==="verify-password"||action==="password") { setStatus("member"); setCode("");setPassword("");
         void fetch("/api/membership",{cache:"no-store",credentials:"same-origin"}).then(async r=>{if(r.ok){const x=await r.json();setAllowance(parseDesignAllowance(x.allowance));setDisplayName(typeof x.profile?.name==="string"?x.profile.name:"");}}).catch(()=>{});
         window.dispatchEvent(new Event("novora:member-changed")); }
     } catch {
-      setMessage(action==="password"?"登入未完成，請確認電子郵件與密碼。":action === "verify" || action==="verify-password" ? "驗證未完成，請確認驗證碼及新密碼，或稍後再試。" : "暫時無法完成，請稍後再試。");
+      setMessage(action==="password"?t("登入未完成，請確認電子郵件與密碼。","Sign-in failed. Check your email and password."):action === "verify" || action==="verify-password" ? t("驗證未完成，請確認驗證碼及新密碼，或稍後再試。","Verification failed. Check the code and new password, or try again later.") : t("暫時無法完成，請稍後再試。","Unable to complete the request. Try again shortly."));
     } finally { setBusy(false); }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); void request(authMode==="password"?"password":sent?(authMode==="otp"?"verify":"verify-password"):authMode==="reset"?"send-reset":"send"); };
   const switchMode=(mode:typeof authMode)=>{setAuthMode(mode);setSent(false);setCode("");setPassword("");setMessage("");};
   return (
-    <main className="container" lang="zh-Hant" style={{ maxWidth: 640, paddingBlock: "4rem" }}>
-      <h1>{status === "member" ? "會員中心" : "登入／註冊"}</h1>
-      {status === "loading" && <p role="status">正在讀取會員狀態⋯</p>}
-      {status === "off" && <p>會員功能尚未開放。您仍可使用既有設計需求流程。</p>}
+    <main className="container" lang={locale} style={{ maxWidth: 640, paddingBlock: "4rem" }}>
+      <h1>{status === "member" ? t("會員中心","My account") : t("登入／註冊","Sign in / Register")}</h1>
+      {status === "loading" && <p role="status">{t("正在讀取會員狀態⋯","Checking your account…")}</p>}
+      {status === "off" && <p>{t("會員功能尚未開放。您仍可使用既有設計需求流程。","Membership is not available right now. You can still use the existing design request flow.")}</p>}
       {status === "guest" && <>
-        <nav aria-label="登入選項" style={{display:"flex",flexWrap:"wrap",gap:".5rem",marginBottom:"1rem"}}>
-          <button type="button" disabled={busy} aria-pressed={authMode==="password"} onClick={()=>switchMode("password")}>密碼登入</button>
-          <button type="button" disabled={busy} aria-pressed={authMode==="register"} onClick={()=>switchMode("register")}>註冊／設定密碼</button>
-          <button type="button" disabled={busy} aria-pressed={authMode==="reset"} onClick={()=>switchMode("reset")}>忘記密碼</button>
-          <button type="button" disabled={busy} aria-pressed={authMode==="otp"} onClick={()=>switchMode("otp")}>驗證碼登入</button>
+        <nav aria-label={t("登入選項","Sign-in options")} style={{display:"flex",flexWrap:"wrap",gap:".5rem",marginBottom:"1rem"}}>
+          <button type="button" disabled={busy} aria-pressed={authMode==="password"} onClick={()=>switchMode("password")}>{t("密碼登入","Password sign-in")}</button>
+          <button type="button" disabled={busy} aria-pressed={authMode==="register"} onClick={()=>switchMode("register")}>{t("註冊／設定密碼","Register / Set password")}</button>
+          <button type="button" disabled={busy} aria-pressed={authMode==="reset"} onClick={()=>switchMode("reset")}>{t("忘記密碼","Forgot password")}</button>
+          <button type="button" disabled={busy} aria-pressed={authMode==="otp"} onClick={()=>switchMode("otp")}>{t("驗證碼登入","Email code sign-in")}</button>
         </nav>
         <form onSubmit={submit}>
-          <p><label htmlFor="member-email">電子郵件</label><br/>
+          <p><label htmlFor="member-email">{t("電子郵件","Email")}</label><br/>
           <input id="member-email" type="email" autoComplete="email" value={email} required maxLength={254} readOnly={sent} onChange={e=>setEmail(e.target.value)}/></p>
-          {sent&&<p><label htmlFor="member-code">電子郵件驗證碼</label><br/>
+          {sent&&<p><label htmlFor="member-code">{t("電子郵件驗證碼","Email verification code")}</label><br/>
           <input id="member-code" autoComplete="one-time-code" inputMode="numeric" value={code} required pattern={MEMBER_EMAIL_OTP_PATTERN} onChange={e=>setCode(e.target.value)}/></p>}
-          {(authMode==="password"||(sent&&authMode!=="otp"))&&<p><label htmlFor="member-password">{authMode==="password"?"密碼":"新密碼（至少 10 個字元）"}</label><br/>
+          {(authMode==="password"||(sent&&authMode!=="otp"))&&<p><label htmlFor="member-password">{authMode==="password"?t("密碼","Password"):t("新密碼（至少 10 個字元）","New password (at least 10 characters)")}</label><br/>
           <input id="member-password" type="password" autoComplete={authMode==="password"?"current-password":"new-password"} value={password} required minLength={10} maxLength={72} onChange={e=>setPassword(e.target.value)}/></p>}
-          <button type="submit" disabled={busy} className="btn">{authMode==="password"?"登入":sent?(authMode==="otp"?"驗證並登入":"驗證並設定密碼"):"寄送驗證碼"}</button>
-          {sent&&<button type="button" disabled={busy} onClick={()=>switchMode(authMode)}>重新寄送／更換信箱</button>}
+          <button type="submit" disabled={busy} className="btn">{authMode==="password"?t("登入","Sign in"):sent?(authMode==="otp"?t("驗證並登入","Verify and sign in"):t("驗證並設定密碼","Verify and set password")):t("寄送驗證碼","Send verification code")}</button>
+          {sent&&<button type="button" disabled={busy} onClick={()=>switchMode(authMode)}>{t("重新寄送／更換信箱","Resend / Change email")}</button>}
         </form>
       </>}
-      {status === "member" && <p>已登入{displayName ? "："+displayName : ""}。{email && <span>（{email}）</span>} <button type="button" disabled={busy} onClick={() => void request("logout")}>登出</button></p>}
+      {status === "member" && <p>{t("已登入","Signed in")}{displayName ? ": "+displayName : ""} {email && <span>({email})</span>} <button type="button" disabled={busy} onClick={() => void request("logout")}>{t("登出","Sign out")}</button></p>}
       <p role="status">{message}</p>
-      <p><Link href={hasDraft ? "/design/brief" : "/design/start"}>{hasDraft ? "回到這個分頁的設計草稿" : "開始設計需求"}</Link></p>
+      <p><Link href={localizePath(hasDraft ? "/design/brief" : "/design/start",locale)}>{hasDraft ? t("回到這個分頁的設計草稿","Return to your design draft in this tab") : t("開始設計需求","Start a design")}</Link></p>
       {status==="member"&&<><MemberDesignHistory/><MemberOrders/></>}
-      <h2 id="design-uses">設計次數</h2>
-      {status==="member"&&<DesignAllowanceCard allowance={allowance} traditional={true} href={hasDraft?"/design/brief":"/design/start"}/>} 
-      <p>已驗證會員每天可免費出稿一次，台北時間午夜更新。</p>
-      <ul><li>1 次：NT$130</li><li>3 次：NT$390</li><li>5 次：NT$650</li></ul>
-      <p>購買設計次數暫未開放；此頁不會扣款。</p>
+      <h2 id="design-uses">{t("設計次數","Design credits")}</h2>
+      {status==="member"&&<DesignAllowanceCard allowance={allowance} traditional={zh} href={localizePath(hasDraft?"/design/brief":"/design/start",locale)}/>} 
+      <p>{t("已驗證會員每天可免費出稿一次，台北時間午夜更新。","Verified members receive one free sketch per day, resetting at midnight Taipei time.")}</p>
+      <ul><li>{t("1 次","1 design")}: NT$130</li><li>{t("3 次","3 designs")}: NT$390</li><li>{t("5 次","5 designs")}: NT$650</li></ul>
+      <p>{t("購買設計次數暫未開放；此頁不會扣款。","Design credit purchases are not yet open; this page will not charge you.")}</p>
     </main>
   );
 }
