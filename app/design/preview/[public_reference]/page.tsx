@@ -1,3 +1,4 @@
+import PendingPreviewRefresh from "./PendingPreviewRefresh";
 import { types as nodeUtilTypes } from "node:util";
 
 import Link from "next/link";
@@ -313,6 +314,8 @@ export default async function CustomerPreviewPage({
           <p>{stateCopy.lead}</p>
           <p>{stateCopy.detail}</p>
         </section>
+
+        {preview.state === "pending" && <PendingPreviewRefresh />}
 
         {preview.state === "ready" ? (
           <>
