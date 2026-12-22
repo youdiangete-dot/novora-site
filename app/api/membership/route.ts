@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME } from "../../../lib/server/ai-sketch/first-preview-customer-access-contract";
 import { isMemberEmailOtp } from "../../../lib/membership-email-otp";
 import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMemberEmail, verifyMemberToken } from "../../../lib/server/membership-session";
 
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
   if (body.action === "logout") {
     const response = reply({ ok: true });
     response.cookies.set(MEMBER_SESSION, "", { ...sessionCookie, maxAge: 0 });
+    response.cookies.set(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME, "", { ...sessionCookie, sameSite:"strict", maxAge:0 });
     return response;
   }
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
@@ -107,6 +109,7 @@ export async function POST(request: NextRequest) {
     if (error || !data.session || !data.user?.email_confirmed_at)
       return reply({ message: "Code invalid or expired." }, 401);
     const response = reply({ ok: true });
+    response.cookies.set(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME, "", { ...sessionCookie, sameSite:"strict", maxAge:0 });
     response.cookies.set(MEMBER_SESSION, data.session.access_token, {
       ...sessionCookie, maxAge: Math.max(0, Math.min(3600, data.session.expires_in)),
     });

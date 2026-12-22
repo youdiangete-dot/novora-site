@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import MemberDesignHistory from "../../components/MemberDesignHistory";
 import DesignAllowanceCard,{parseDesignAllowance,type DesignAllowance} from "../../components/DesignAllowanceCard";
 import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
 import { useEffect, useState, type FormEvent } from "react";
@@ -59,6 +60,7 @@ export default function Membership() {
       {status === "member" && <p>已登入{displayName ? "："+displayName : ""}。{email && <span>（{email}）</span>} <button type="button" disabled={busy} onClick={() => void request("logout")}>登出</button></p>}
       <p role="status">{message}</p>
       <p><Link href={hasDraft ? "/design/brief" : "/design/start"}>{hasDraft ? "回到這個分頁的設計草稿" : "開始設計需求"}</Link></p>
+      {status==="member"&&<MemberDesignHistory/>}
       <h2 id="design-uses">設計次數</h2>
       {status==="member"&&<DesignAllowanceCard allowance={allowance} traditional={true} href={hasDraft?"/design/brief":"/design/start"}/>} 
       <p>已驗證會員每天可免費出稿一次，台北時間午夜更新。</p>
