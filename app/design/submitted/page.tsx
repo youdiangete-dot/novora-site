@@ -381,7 +381,7 @@ export default function DesignSubmittedPage() {
                   {copy.sub053}</p>
               </div>
               <Link className={styles.secondaryButton} href={previewHref}>
-                {copy.sub054}</Link>
+                {locale === 'zh-TW' ? '返回出圖等待頁／查看手繪稿' : 'Return to your sketch / waiting page'}</Link>
               <p className={submittedStyles.previewBoundary}>
                 {copy.sub055}</p>
             </div>

@@ -315,7 +315,15 @@ export default async function CustomerPreviewPage({
           <p>{stateCopy.detail}</p>
         </section>
 
-        {preview.state === "pending" && <PendingPreviewRefresh />}
+        {preview.state === "pending" && (
+          <section className={styles.previewCard} aria-label={locale === "zh-TW" ? "等待手繪稿" : "Waiting for your sketch"}>
+            <h2>{locale === "zh-TW" ? "正在準備您的專屬手繪稿" : "Your custom sketch is being prepared"}</h2>
+            <progress aria-label={locale === "zh-TW" ? "出圖處理中" : "Sketch in progress"} />
+            <p>{locale === "zh-TW" ? "請保留此頁。完成後會自動顯示手繪稿，不需要再次提交。" : "Keep this page open. Your sketch will appear automatically when ready. No need to submit again."}</p>
+            <p>{locale === "zh-TW" ? "您也可以稍後在原瀏覽器回到此頁（10 小時內）。" : "You can return to this page later in the same browser (within 10 hours)."}</p>
+            <PendingPreviewRefresh />
+          </section>
+        )}
 
         {preview.state === "ready" ? (
           <>

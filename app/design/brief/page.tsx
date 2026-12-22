@@ -627,7 +627,7 @@ export default function DesignBriefPage() {
     };
 
     window.localStorage.setItem(SUBMITTED_BRIEF_STORAGE_KEY, JSON.stringify(submittedBrief));
-    router.push(localizePath('/design/submitted', locale));
+    router.push(localizePath(`/design/preview/${apiSubmission.publicReference}`, locale));
   }
 
   const aiBrief = useMemo(() => {
