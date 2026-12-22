@@ -554,6 +554,9 @@ export async function readAdminCommercialQuotation(
     if (!basis) return { ok: false, reason: "specification_unconfirmed" };
     const row = await active.repository.findLatestQuotation(basis.id);
     if (row === "unavailable") return { ok: false, reason: "unavailable" };
+    if (!await revalidateAdminBasis(conceptBriefId, journey, basis, active.repository)) {
+      return { ok: false, reason: "journey_unavailable" };
+    }
     if (!row) return { ok: true, quotation: null };
     const quotation = safeQuotationFromRow(row);
     return quotation
@@ -605,16 +608,20 @@ export async function issueCommercialQuotation(
     const exactRow = await active.repository.findExactQuotation(basis.id, quotationSha256);
     if (exactRow === "unavailable") return { ok: false, reason: "unavailable" };
     const existing = safeQuotationFromRow(exactRow);
-    if (existing) {
-      const remainsLatest = await revalidateAdminBasis(
-        record.conceptBriefId,
-        journey,
-        basis,
-        active.repository,
-      );
-      return remainsLatest
+    // Exact history is not necessarily the current quote (A → B → A).
+    // The append-only unique constraint prevents reusing A as a new revision.
+    if (exactRow) {
+      if (!existing) return { ok: false, reason: "unavailable" };
+      const latest = await active.repository.findLatestQuotation(basis.id);
+      if (latest === "unavailable") return { ok: false, reason: "unavailable" };
+      if (!await revalidateAdminBasis(record.conceptBriefId, journey, basis, active.repository)) {
+        return { ok: false, reason: "journey_unavailable" };
+      }
+      const current = safeQuotationFromRow(latest);
+      return current?.quoteReference === existing.quoteReference &&
+        latest?.quotation_sha256 === quotationSha256
         ? { ok: true, status: "already_issued", quotation: existing }
-        : { ok: false, reason: "journey_unavailable" };
+        : { ok: false, reason: "unavailable" };
     }
 
     const remainsLatest = await revalidateAdminBasis(
@@ -636,12 +643,25 @@ export async function issueCommercialQuotation(
       const idempotentRow = await active.repository.findExactQuotation(basis.id, quotationSha256);
       if (idempotentRow === "unavailable") return { ok: false, reason: "unavailable" };
       const idempotent = safeQuotationFromRow(idempotentRow);
-      return idempotent
+      const latest = await active.repository.findLatestQuotation(basis.id);
+      if (latest === "unavailable") return { ok: false, reason: "unavailable" };
+      if (!await revalidateAdminBasis(record.conceptBriefId, journey, basis, active.repository)) {
+        return { ok: false, reason: "journey_unavailable" };
+      }
+      return idempotent && safeQuotationFromRow(latest)?.quoteReference === idempotent.quoteReference &&
+        latest?.quotation_sha256 === quotationSha256
         ? { ok: true, status: "already_issued", quotation: idempotent }
         : { ok: false, reason: "unavailable" };
     }
     const quotation = safeQuotationFromRow(inserted);
-    return quotation
+    if (!quotation || inserted?.quotation_sha256 !== quotationSha256) return { ok: false, reason: "unavailable" };
+    const latest = await active.repository.findLatestQuotation(basis.id);
+    if (latest === "unavailable") return { ok: false, reason: "unavailable" };
+    if (!await revalidateAdminBasis(record.conceptBriefId, journey, basis, active.repository)) {
+      return { ok: false, reason: "journey_unavailable" };
+    }
+    return safeQuotationFromRow(latest)?.quoteReference === quotation.quoteReference &&
+      latest?.quotation_sha256 === quotationSha256
       ? { ok: true, status: "created", quotation }
       : { ok: false, reason: "unavailable" };
   } catch {
@@ -668,9 +688,12 @@ export async function readCustomerCommercialQuotation(
       outputId,
     );
     const basis = await latestBasisForJourney(journey, active.repository);
-    if (!basis || basis === "unavailable") return null;
+    if (!journey || !basis || basis === "unavailable") return null;
     const row = await active.repository.findLatestQuotation(basis.id);
-    return row === "unavailable" ? null : safeQuotationFromRow(row);
+    if (row === "unavailable" || !await revalidateAdminBasis(
+      journey.conceptBriefId, journey, basis, active.repository,
+    )) return null;
+    return safeQuotationFromRow(row);
   } catch {
     return null;
   }

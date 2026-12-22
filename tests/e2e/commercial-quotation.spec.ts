@@ -76,6 +76,7 @@ function dependencies(input: {
   outputId?: string | null;
 } = {}) {
   const writes: Array<Record<string, unknown>> = [];
+  let currentRow = input.exactRow ?? null;
   const latestConfirmationId = Object.prototype.hasOwnProperty.call(input, "latestConfirmationId")
     ? input.latestConfirmationId
     : LATEST_CONFIRMATION_ID;
@@ -106,14 +107,16 @@ function dependencies(input: {
             : null;
         },
         async findLatestQuotation(confirmationId: string) {
-          return input.latestRows?.[confirmationId] ?? null;
+          return input.latestRows && confirmationId in input.latestRows ? input.latestRows[confirmationId] ?? null : currentRow;
         },
         async findExactQuotation() {
           return input.exactRow ?? null;
         },
         async insertQuotation(value: Record<string, unknown>) {
           writes.push(value);
-          return input.insertResult ?? row(value.quotationSnapshot as ReturnType<typeof snapshot>);
+          const result = input.insertResult ?? row(value.quotationSnapshot as ReturnType<typeof snapshot>);
+          if (result && result !== "conflict") currentRow = result;
+          return result;
         },
       },
     },
@@ -393,4 +396,35 @@ test("candidate SQL contains the required RLS, grants, FK, uniqueness, and appen
   expect(sql).toContain("ORDER BY latest.confirmed_at DESC, latest.created_at DESC, latest.id DESC");
   expect(sql).toMatch(/UNIQUE[\s\S]*?\(\s*commercial_specification_confirmation_id,\s*quotation_sha256\s*\)/);
   expect(sql).not.toMatch(/GRANT\s+[^;]*(UPDATE|DELETE)/i);
+});
+
+test("historical exact quote must not report itself current after another quote", async () => {
+  const older = row();
+  const newer = row(snapshot({ note: "Newer pricing" }), "NOVORA-Q-AAAAAAAAAAAAAAAAAAAAAAAA");
+  const fixture = dependencies({ exactRow: older, latestRows: { [LATEST_CONFIRMATION_ID]: newer } });
+  await expect(quotationModule.issueCommercialQuotation(quotationInput(), fixture.value)).resolves.toEqual({ok:false,reason:"unavailable"});
+  expect(fixture.writes).toHaveLength(0);
+});
+test("current quotation is hidden when specification changes during read", async () => {
+  for (const customer of [false,true]) {
+    const fixture = dependencies({ latestRows: { [LATEST_CONFIRMATION_ID]: row() } });
+    const original = fixture.value.repository.findLatestSpecificationConfirmation;
+    let reads = 0;
+    fixture.value.repository.findLatestSpecificationConfirmation = async (journey) => {
+      const basis = await original(journey);
+      return basis && ++reads > 1 ? {...basis,id:OLDER_CONFIRMATION_ID} : basis;
+    };
+    if (customer) await expect(quotationModule.readCustomerCommercialQuotation(REFERENCE,OUTPUT_ID,fixture.value)).resolves.toBeNull();
+    else await expect(quotationModule.readAdminCommercialQuotation(BRIEF_ID,fixture.value)).resolves.toEqual({ok:false,reason:"journey_unavailable"});
+  }
+});
+test("insert response cannot claim current quotation after basis changes", async () => {
+  const fixture = dependencies();
+  const original = fixture.value.repository.findLatestSpecificationConfirmation;
+  fixture.value.repository.findLatestSpecificationConfirmation = async (journey) => {
+    const basis = await original(journey);
+    return basis && fixture.writes.length ? {...basis,id:OLDER_CONFIRMATION_ID} : basis;
+  };
+  await expect(quotationModule.issueCommercialQuotation(quotationInput(),fixture.value)).resolves.toEqual({ok:false,reason:"journey_unavailable"});
+  expect(fixture.writes).toHaveLength(1);
 });
