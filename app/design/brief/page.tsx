@@ -258,6 +258,7 @@ export default function DesignBriefPage() {
   };
   const router = useRouter();
   const [brief, setBrief] = useState<StoredConceptBrief | null>(null);
+  const [verifiedMemberEmail, setVerifiedMemberEmail] = useState<string | null>(null);
   const [contactFields, setContactFields] = useState<ContactFields>(initialContactFields);
   const [contactErrors, setContactErrors] = useState<ContactErrors>({});
   const [referenceFiles, setReferenceFiles] = useState<File[]>([]);
@@ -317,6 +318,24 @@ export default function DesignBriefPage() {
     } finally {
       setIsLoaded(true);
     }
+  }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    if (new URLSearchParams(window.location.search).has('resumeDesignOrder')) return;
+    void fetch('/api/membership', {credentials:'same-origin',cache:'no-store',signal:ctrl.signal})
+      .then(async response => {
+        if (!response.ok) return;
+        const value = await response.json();
+        if (ctrl.signal.aborted || value.authenticated !== true || typeof value.email !== 'string' || !isValidEmail(value.email)) return;
+        setVerifiedMemberEmail(value.email);
+        setContactFields(current => ({...current,customerEmail:value.email,
+          customerName:current.customerName || (typeof value.profile?.name === 'string' ? value.profile.name : ''),
+          customerPhone:current.customerPhone || (typeof value.profile?.phone === 'string' ? value.profile.phone : ''),
+          customerCountry:current.customerCountry || (typeof value.profile?.country === 'string' ? value.profile.country : ''),
+        }));
+      }).catch(()=>{});
+    return () => ctrl.abort();
   }, []);
 
   const displayItems = useMemo(() => {
@@ -408,6 +427,7 @@ export default function DesignBriefPage() {
   }
 
   function updateContactField(field: keyof ContactFields, value: string) {
+    if (field === 'customerEmail' && verifiedMemberEmail) return;
     setCheckoutSnapshot(null);
     setContactFields((current) => ({
       ...current,
@@ -831,6 +851,7 @@ export default function DesignBriefPage() {
                 <p>
                   {copy.db074}</p>
               </div>
+              {verifiedMemberEmail && <p className={styles.readyMessage}>{locale === 'zh-TW' ? '已登入，會自動帶入您的會員聯絡資料，缺少的項目才需補充。' : 'Signed in. Your saved contact details are filled in; only missing information is needed.'}</p>}
               <label className={styles.fieldLabel}>
                 {copy.db075}<input
                   aria-invalid={Boolean(contactErrors.customerName)}
@@ -847,12 +868,13 @@ export default function DesignBriefPage() {
                 ) : null}
               </label>
               <label className={styles.fieldLabel}>
-                {copy.db076}<input
+                {verifiedMemberEmail ? (locale === 'zh-TW' ? '已驗證會員信箱' : 'Verified member email') : copy.db076}<input
                   aria-invalid={Boolean(contactErrors.customerEmail)}
                   aria-describedby={contactErrors.customerEmail ? 'customer-email-error' : undefined}
                   className={styles.input}
                   onChange={(event) => updateContactField('customerEmail', event.target.value)}
                   type="email"
+                  readOnly={Boolean(verifiedMemberEmail)}
                   value={contactFields.customerEmail}
                 />
                 {contactErrors.customerEmail ? (

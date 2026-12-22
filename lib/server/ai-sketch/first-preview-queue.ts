@@ -426,9 +426,12 @@ export async function consumeFirstPreviewQueueMessage(
   const member = dependencies.membership ?? {
     required: membershipRequired, hasReservation: hasMemberSketchReservation, settle: settleMemberSketch,
   };
-  const configuredGate = member.required() && process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true";
-  const hasMemberReservation = configuredGate && await member.hasReservation(briefId);
-  const memberGate = configuredGate;
+  const membershipActive = member.required();
+  const hasMemberReservation = membershipActive && await member.hasReservation(briefId);
+  // Existing guest pilot remains intact in controlled mode, but every member
+  // reservation must still be settled on the same brief.
+  const memberGate = membershipActive &&
+    (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true" || hasMemberReservation);
   if (memberGate && !hasMemberReservation) {
     return { status: "acknowledged", disposition: "permanent_failure" };
   }

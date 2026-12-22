@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMemberEmailOtp } from "../../../lib/membership-email-otp";
-import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMemberEmail } from "../../../lib/server/membership-session";
+import { getMembershipClient, membershipEmailAllowed, MEMBER_SESSION, validMemberEmail, verifyMemberToken } from "../../../lib/server/membership-session";
 
 const reply = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
+import { createSupabaseAdminClientOrNull } from "../../../lib/server/supabase";
 const sessionCookie = { path: "/", secure: true, httpOnly: true, sameSite: "lax" } as const;
 
 export async function GET(request: NextRequest) {
@@ -12,8 +13,26 @@ export async function GET(request: NextRequest) {
   const token = request.cookies.get(MEMBER_SESSION)?.value;
   if (!token) return reply({ enabled: true, authenticated: false });
   try {
-    const { data, error } = await client.auth.getUser(token);
-    return reply({ enabled: true, authenticated: !error && !!data.user?.email_confirmed_at });
+    const member = await verifyMemberToken(token);
+    if (!member || !membershipEmailAllowed(member.email)) return reply({enabled:true, authenticated:false});
+    const db = createSupabaseAdminClientOrNull();
+    const profile: { name?: string; phone?: string; country?: string } = {};
+    if (db) {
+      const {data:history,error:historyError} = await db.from("novora_member_daily_sketch")
+        .select("brief_id").eq("member_id",member.id).not("brief_id","is",null)
+        .order("created_at",{ascending:false}).limit(1).maybeSingle();
+      if (!historyError && history?.brief_id) {
+        const {data:contact,error:contactError}=await db.from("concept_brief_contacts")
+          .select("customer_name,customer_email,phone_whatsapp,country_region")
+          .eq("concept_brief_id",history.brief_id).maybeSingle();
+        if (!contactError && contact?.customer_email?.trim().toLowerCase() === member.email) {
+          profile.name=contact.customer_name || undefined;
+          profile.phone=contact.phone_whatsapp || undefined;
+          profile.country=contact.country_region || undefined;
+        }
+      }
+    }
+    return reply({enabled:true,authenticated:true,email:member.email,profile});
   } catch {
     return reply({ message: "Membership unavailable." }, 503);
   }
