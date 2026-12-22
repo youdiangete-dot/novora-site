@@ -1192,6 +1192,7 @@ function isRepeatedGroup(input:InstantPreviewAgentStructuredInput){
   return input.stones.items.some(stone=>stone.role==="multiple repeated stones");
 }
 function explicitlyRequestedMouse(input:InstantPreviewAgentStructuredInput){return /\b(mouse|mice|rat)\b|老鼠|鼠形/i.test(input.composition.motif??"");}
+function closedTennisTopology(input:InstantPreviewAgentStructuredInput){return /(?:bracelet_tennis|necklace_tennis)/i.test(input.piece.subtype??"");}
 function buildDesignSpec(
   input: InstantPreviewAgentStructuredInput,
   consistency: ReturnType<typeof assertStructuralConsistency>,
@@ -1233,6 +1234,8 @@ function buildDesignSpec(
     ? `Preserve exactly ${consistency.shankCount} ring shank${consistency.shankCount === 1 ? "" : "s"} in the full design and every detail.`
     : "Preserve the same ring-shank count in the full design and every detail.";
   const structureNotes = [
+    ...(closedTennisTopology(input)?["Tennis jewelry is one continuous flexible linked loop in the worn closed state. Exactly one functional closure with its matching two mating ends. Never draw a second gap or open cuff; the main worn view must show a closed connected loop."]:[]),
+    ...(closedTennisTopology(input)?["When shown unfolded, depict the same continuous sequence of links with the two complementary clasp components at opposite ends, not a closed clasp in the middle. Side and detail views must preserve identical row count and link interfaces."]:[]),
     ...(isRepeatedGroup(input)?["Multiple gemstones are mandatory. No single central gemstone or solitaire substitution. Preserve requested stone sizes and all stones; exact count to confirm."] : []),
     ...(isRepeatedGroup(input)&&/full circumference|360 degree/i.test(input.stones.arrangement??"")?["Full eternity ring: continuous gemstones around the complete 360-degree circumference, including both sides and rear. Show an oblique view and a full ring profile demonstrating continuous coverage."]:[]),
     orientationNote,
@@ -1473,13 +1476,13 @@ function buildHandSketchInstruction(
       view_type: "main_hero_view",
       required: true,
       instruction:
-        isRepeatedGroup(input) ? "Main three-quarter view showing multiple gemstones and arrangement; never substitute one center stone." : "Main front view of the complete design; preserve stone orientation, table direction, setting, shank count, and motif placement.",
+        closedTennisTopology(input) ? "Main worn three-quarter view of the single closed continuous flexible tennis loop; show the clasp closed at exactly one location. No open gap anywhere." : isRepeatedGroup(input) ? "Main three-quarter view showing multiple gemstones and arrangement; never substitute one center stone." : "Main front view of the complete design; preserve stone orientation, table direction, setting, shank count, and motif placement.",
     },
     {
       view_type: "optional_side_profile_view",
       required: !consistency.stacking,
       instruction:
-        "Side/profile view of the same design without rotating the directional stone or changing structural components.",
+        closedTennisTopology(input)?"Side/profile of same linked chain: if shown flat, place complementary clasp halves at two ends; do not add a closed clasp in the middle.":"Side/profile view of the same design without rotating the directional stone or changing structural components.",
     },
     {
       view_type: "optional_top_or_detail_view",
@@ -1537,6 +1540,7 @@ function buildHandSketchInstruction(
     ? "main front view plus front-facing stacking elevation and enlarged structural detail"
     : "main front view plus consistent optional profile and enlarged structural detail";
   instruction.negative_constraints = [...new Set([
+    ...(closedTennisTopology(input)?["No opened cuff, broken or floating links, duplicate clasp, or detached end in the worn closed view."]:[]),
     ...(isRepeatedGroup(input)?["No solitaire or single main stone substitution; preserve every requested repeated stone and coverage."]:[]),
     "no 90-degree center-stone rotation between views",
     "no inconsistent center or accent stone-table direction",
