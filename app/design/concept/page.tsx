@@ -1000,7 +1000,7 @@ function DesignConceptIntake() {
       addRequiredItem(items, copy.dc253, optionLabel(stoneTypes, focalStoneType));
       addRequiredItem(items, copy.dc254, optionLabel(stoneColors, focalStoneColor));
       addRequiredItem(items, copy.dc255, optionLabel(cutOptions, focalStoneShape));
-      addRequiredItem(items, copy.dc256, focalStoneSize.trim() || copy.dc010);
+      addRequiredItem(items, copy.dc256, focalStoneSize==="designer_recommend"?(locale==="zh-TW"?"由設計師建議":"Designer recommendation"):focalStoneSize.trim()||copy.dc010);
     }
 
     if (needsMultiStone || needsRepeatedStone) {
@@ -1390,7 +1390,7 @@ function DesignConceptIntake() {
                               earringPairDirection === option.value ? styles.selectedChip : ''
                             }`}
                             key={option.value}
-                            onClick={() => setEarringPairDirection(option.value)}
+                            onClick={() => {if(option.value!==earringPairDirection)setDesignAnswersV3(old=>{const next={...old};delete next.ear_symmetry;return next;});setEarringPairDirection(option.value);}}
                             type="button"
                           >
                             {copy[option.labelKey]}
@@ -1491,10 +1491,12 @@ function DesignConceptIntake() {
                     <label className={styles.field}>
                       <span>{copy.dc256}</span>
                       <input
+                        id="design-question-focalStoneSize"
                         onChange={(event) => setFocalStoneSize(event.target.value)}
                         placeholder={copy.dc325}
-                        value={focalStoneSize}
+                        value={focalStoneSize==="designer_recommend"?"":focalStoneSize}
                       />
+                      <button type="button" aria-pressed={focalStoneSize==="designer_recommend"} className={`${styles.choiceChip} ${focalStoneSize==="designer_recommend"?styles.selectedChip:""}`} onClick={()=>setFocalStoneSize("designer_recommend")}>{locale==="zh-TW"?"由設計師建議":"Designer recommendation"}</button>
                     </label>
                   </div>
                 ) : null}
@@ -1579,7 +1581,10 @@ function DesignConceptIntake() {
                       onChange={(event) => setOptionalStoneDirection(event.target.value)}
                       placeholder={copy.dc331}
                       value={optionalStoneDirection}
+                      id="design-question-optionalStoneDirection"
                     />
+                    <button type="button" className={styles.choiceChip} onClick={()=>setOptionalStoneDirection("No gemstones")}>{locale==="zh-TW"?"不需要寶石":"No gemstones"}</button>
+                    <button type="button" className={styles.choiceChip} onClick={()=>setOptionalStoneDirection("Designer recommendation; pending customer confirmation")}>{locale==="zh-TW"?"由設計師建議":"Designer recommendation"}</button>
                   </label>
                 ) : null}
                 {needsManualReview || isOtherCustom ? renderManualReviewFields() : null}
@@ -1662,7 +1667,7 @@ function DesignConceptIntake() {
                 <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===3)} answers={designAnswersV3} onChange={(id,a)=>{setDesignAnswersV3(old=>({...old,[id]:a}));setIntakeError("");setFocusField(undefined);}} onDelegate={next=>{setDesignAnswersV3(next);setIntakeError("");setFocusField(undefined);}} focusField={focusField} zh={locale==="zh-TW"}/>
 
                 <div className={styles.compactGrid}>
-                  <OptionField title={copy.dc343} options={metalOptions} value={metalDirection} onChange={setMetalDirection} />
+                  <OptionField title={copy.dc343} options={metalOptions} value={metalDirection} onChange={value=>{setMetalDirection(value);if(value!=="14k_gold"&&value!=="18k_gold")setGoldColor("");}} />
                   <OptionField title={copy.dc344} options={finishOptions} value={finishDirection} onChange={setFinishDirection} />
                   {(metalDirection==="14k_gold"||metalDirection==="18k_gold")&&<TextField label={locale==="zh-TW"?"金色（黃金／白金／玫瑰金）":"Gold color (yellow / white / rose)"} value={goldColor} onChange={setGoldColor}/>}
                 </div>
@@ -1921,3 +1926,4 @@ function TextField({
     </label>
   );
 }
+

@@ -44,12 +44,25 @@ export function answerFor(answers:unknown,id:string):DesignAnswer{
  return {status:a.status==="confirmed"||a.status==="designer_recommend"?a.status:"unknown",value:typeof a.value==="string"?a.value.slice(0,240):""};
 }
 export function v3MissingFields(b:Brief):DesignField[]{
- return getV3Fields(b).filter(f=>{if(!f.required)return false;const a=answerFor(b.designAnswersV3,f.id);const source=b.designAnswersV3;const explicitlyAnswered=source&&typeof source==="object"&&!Array.isArray(source)&&Object.prototype.hasOwnProperty.call(source,f.id);return !explicitlyAnswered||(a.status==="confirmed"&&(!a.value.trim()||(f.choices&&!f.choices.some(c=>c[0]===a.value))))});
+ return getV3Fields(b).filter(f=>{if(!f.required)return false;const a=answerFor(b.designAnswersV3,f.id);const source=b.designAnswersV3;const explicitlyAnswered=source&&typeof source==="object"&&!Array.isArray(source)&&Object.prototype.hasOwnProperty.call(source,f.id);const raw=explicitlyAnswered?(source as Record<string,unknown>)[f.id]:null;const valid=raw&&typeof raw==="object"&&!Array.isArray(raw)&&["confirmed","designer_recommend","unknown"].includes(String((raw as Record<string,unknown>).status));return !valid||(a.status==="confirmed"&&(!a.value.trim()||(f.choices&&!f.choices.some(c=>c[0]===a.value))))});
 }
 export function v3Conflicts(b:Brief):string[]{
+ const conflicts:string[]=[];
  const a=answerFor(b.designAnswersV3,"ear_symmetry");
- if(str(b,"pieceType")==="earrings"&&str(b,"earringPairDirection")==="pair"&&a.status==="confirmed"&&a.value==="single")return ["ear_symmetry"];
- return [];
+ const p=str(b,"pieceType"),s=str(b,"structure"),l=str(b,"stoneLogic");
+ const confirmed=(id:string)=>{const x=answerFor(b.designAnswersV3,id);return x.status==="confirmed"?x.value:"";};
+ if(p==="earrings"&&str(b,"earringPairDirection")==="pair"&&a.status==="confirmed"&&a.value==="single")conflicts.push("ear_symmetry");
+ const clasp=confirmed("attachment");
+ if((s==="bracelet_tennis"||s==="necklace_tennis")&&clasp==="none")conflicts.push("attachment");
+ if(clasp==="none"&&confirmed("clasp_stones")==="set")conflicts.push("clasp_stones");
+ if(clasp&&clasp!=="none"&&confirmed("clasp_stones")==="none"&&p==="bracelet_bangle")conflicts.push("clasp_stones");
+ if(s==="bracelet_cuff"&&["closed bangle","hinged opening"].includes(confirmed("bangle_opening")))conflicts.push("bangle_opening");
+ if(s==="bracelet_bangle"&&confirmed("bangle_opening")==="open cuff")conflicts.push("bangle_opening");
+ if(l==="repeated_stone"&&s==="ring_eternity_band"&&confirmed("rows")==="cluster")conflicts.push("rows");
+ if(confirmed("links")==="center accent stone, balanced articulated links"&&str(b,"multiStoneSizeRelationship")==="same_size_stones")conflicts.push("links");
+ const boundary=confirmed("style_boundary");
+ if(boundary==="avoid added accent stones"&&["small accent stones on both shoulders","halo around center stone"].includes(confirmed("accent_stones")))conflicts.push("style_boundary");
+ return [...new Set(conflicts)];
 }
 export function v3GenerationNotes(b:Brief):{confirmed:string[];unknown:string[];avoid:string[]}{
  const confirmed:string[]=[],unknown:string[]=[],avoid:string[]=[];
@@ -57,8 +70,8 @@ export function v3GenerationNotes(b:Brief):{confirmed:string[];unknown:string[];
    const a=answerFor(b.designAnswersV3,f.id);
    if(a.status==="confirmed"&&a.value.trim()){
      const val=f.choices?.find(c=>c[0]===a.value)?.[2]??a.value.trim();
-     if(f.id==="style_boundary")avoid.push(val);else confirmed.push(f.en+": "+val);
-   } else if(a.status==="designer_recommend")unknown.push(f.en+": propose a direction; customer confirmation pending");else if(f.required)unknown.push(f.en+": unknown");
+     if(f.id==="style_boundary")avoid.push(val);else confirmed.push(f.en.replaceAll("/","or")+": "+val);
+   } else if(a.status==="designer_recommend")unknown.push(f.en.replaceAll("/","or")+": propose a direction; customer confirmation pending");else if(f.required)unknown.push(f.en.replaceAll("/","or")+": unknown");
  }
  return {confirmed,unknown,avoid};
 }
@@ -69,3 +82,4 @@ export function delegateUnansweredDesignFields(fields:DesignField[],answers:Desi
  for(const f of fields)if(f.required&&(!Object.prototype.hasOwnProperty.call(next,f.id)))next[f.id]={status:"designer_recommend",value:""};
  return next;
 }
+

@@ -199,11 +199,17 @@ function readStoneString(
 
 function buildStoneInput(brief: Record<string, unknown>): unknown[] {
   const direct = readOwnValue(brief, "stones");
-  if (Array.isArray(direct)) return direct;
+  if (Array.isArray(direct) && readOwnValue(brief,"designAnswersV3")===undefined) return direct;
 
   const logic=readString(brief,"stoneLogic",500);
   const structure=readString(brief,"structure",500);
   if(logic==="none")return [];
+  if(structure==="necklace_station"){
+    const station=readStoneString(brief,"stationType");
+    if(station==="metal_motif_stations")return [];
+    return [{role:"multiple repeated stones",type:station==="pearl_bead_stations"?"pearl or bead stations":station==="small_stone_stations"?"gemstone stations, type to confirm":"mixed station elements; exact stone selection to confirm",shape:null,color:null,setting:readStoneString(brief,"stationSetting"),orientation:null,sizeRelationship:readStoneString(brief,"stationDetailSize"),relationshipToOtherStones:readStoneString(brief,"stationSpacing")}];
+  }
+  if(logic==="optional_stone"&&!readStoneString(brief,"focalStoneType"))return [];
   if(structure==="ring_multi_stone"||structure==="ring_eternity_band"||logic==="multi_stone"||logic==="repeated_stone"){
     const cut=readStoneString(brief,"multiStoneShapeMix")??readStoneString(brief,"focalStoneShape");
     const shape=cut==="designer_recommend"?"designer recommendation; exact shape not confirmed":cut==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":cut==="other_fancy_cut"||cut==="custom"||cut==="same_shape"||cut==="mixed_shapes"?readStoneString(brief,"multiStoneLayout")??"fancy cut, exact shape to confirm":cut;
@@ -223,7 +229,8 @@ function buildStoneInput(brief: Record<string, unknown>): unknown[] {
   const color = readStoneString(brief, "focalStoneColor");
   const rawShape=readStoneString(brief,"focalStoneShape");
   const shape=rawShape==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":rawShape==="custom"||rawShape==="other_fancy_cut"?readStoneString(brief,"stoneDirection")??rawShape:rawShape;
-  const size = readStoneString(brief, "focalStoneSize");
+  const rawSize = readStoneString(brief, "focalStoneSize");
+  const size = rawSize==="designer_recommend"?"designer recommendation; exact main stone size pending":rawSize;
   const setting =
     readStoneString(brief,"settingPreference") ?? readStoneString(brief, "stationSetting") ??
     readStoneString(brief, "repeatedSettingStyle");
@@ -331,7 +338,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     materialDirection: compact([
       ...readStringList(brief, "materialDirection"),
       readString(brief, "metalDirection", 500),
-      readString(brief,"goldColor",500),
+      ["14k_gold","18k_gold"].includes(readString(brief,"metalDirection",500)??"")?readString(brief,"goldColor",500):null,
       readString(brief, "customMetalDirection", 500),
     ]),
     stones: buildStoneInput(brief),
@@ -382,7 +389,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
       ...readStringList(brief, "manufacturingConstraints"),
       readString(brief, "productionConcernNote", 500),
       readString(brief,"mustInclude",500),
-      readStoneString(brief,"earringPairDirection")==="single_earring"?"single earring only":readStoneString(brief,"earringPairDirection")==="pair"?"matching earring pair":null,
+      readStoneString(brief,"earringPairDirection")==="single_earring"?"single earring only":readStoneString(brief,"earringPairDirection")==="pair"?"earring pair; matching or asymmetric according to confirmed left/right arrangement":null,
     ]),
     referenceObservations: compact([
       ...readStringList(brief, "referenceObservations"),
@@ -561,3 +568,4 @@ export function buildFirstPreviewStructuredGenerationInput(input: {
     };
   }
 }
+
