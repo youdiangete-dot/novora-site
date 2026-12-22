@@ -9,6 +9,8 @@ import { formatMessage } from '../../../lib/i18n/format';
 import type { Dictionary } from '../../../lib/i18n/dictionaries';
 import { localizePath } from '../../../lib/i18n/routing';
 
+import DesignIntakeV3Fields from "../../../components/DesignIntakeV3Fields";
+import {getV3Fields,answerFor,type DesignAnswers} from "../../../lib/design-intake-v3";
 import { getIntakeIssues } from "../../../lib/design-intake-completeness";
 
 type ConceptCopy = Dictionary['designConcept'];
@@ -75,6 +77,7 @@ type StoredConceptBrief = {
   repeatedStoneCoverage: string;
   repeatedStoneFeeling: string;
   repeatedStoneSize: string;
+  designAnswersV3: DesignAnswers;
   individualStoneSizeMode: string;
   individualStoneSize: string;
   settingPreference: string;
@@ -600,6 +603,7 @@ function DesignConceptIntake() {
   const [pieceFit,setPieceFit]=useState('');
   const [goldColor,setGoldColor]=useState('');
   const [intakeError,setIntakeError]=useState('');
+  const [designAnswersV3,setDesignAnswersV3]=useState<DesignAnswers>({});
   const [repeatedSettingStyle, setRepeatedSettingStyle] = useState('not_sure');
   const [optionalStoneDirection, setOptionalStoneDirection] = useState('');
   const [stoneDirection, setStoneDirection] = useState('');
@@ -732,6 +736,7 @@ function DesignConceptIntake() {
     return selectedStructure?.stoneLogic || '';
   }, [branch, pieceType, selectedStructure?.stoneLogic, selectedSubStructure?.stoneLogic, structure]);
 
+  const v3Fields=getV3Fields({pieceType,structure,subStructure,stoneLogic,branch,chainIncluded,pieceFit,earringPairDirection});
   const needsFocalStone = stoneLogic === 'center_stone';
   const needsMultiStone = stoneLogic === 'multi_stone';
   const needsRepeatedStone = stoneLogic === 'repeated_stone';
@@ -854,6 +859,8 @@ function DesignConceptIntake() {
   }
 
   function handlePieceTypeChange(nextPieceType: string) {
+    if(nextPieceType===pieceType)return;
+    setDesignAnswersV3({});
     setPieceType(nextPieceType);
     setBranch('');
     setStructure('');
@@ -869,6 +876,8 @@ function DesignConceptIntake() {
   }
 
   function handleBranchChange(nextBranch: string) {
+    if(nextBranch===branch)return;
+    setDesignAnswersV3(old=>Object.fromEntries(Object.entries(old).filter(([key])=>["style_source","style_element","style_boundary","metal_detail"].includes(key))));
     setBranch(nextBranch);
     setStructure('');
     setSubStructure('');
@@ -893,7 +902,7 @@ function DesignConceptIntake() {
     const preserveRepeated=(structure==="ring_multi_stone"||structure==="ring_eternity_band")&&(nextStructure==="ring_multi_stone"||nextStructure==="ring_eternity_band");
     setStructure(nextStructure);
     setSubStructure('');
-    if(!preserveRepeated)resetStoneFields();
+    if(!preserveRepeated){resetStoneFields();setDesignAnswersV3(old=>Object.fromEntries(Object.entries(old).filter(([key])=>["style_source","style_element","style_boundary","metal_detail"].includes(key))));}
     resetStationFields();
     if (nextStructure !== 'bracelet_chain') {
       resetBraceletFields();
@@ -919,6 +928,8 @@ function DesignConceptIntake() {
   }
 
   function handleSubStructureChange(nextSubStructure: string) {
+    if(nextSubStructure===subStructure)return;
+    setDesignAnswersV3(old=>Object.fromEntries(Object.entries(old).filter(([key])=>["style_source","style_element","style_boundary","metal_detail"].includes(key))));
     setSubStructure(nextSubStructure);
     resetStoneFields();
 
@@ -1079,8 +1090,15 @@ function DesignConceptIntake() {
       addItem(items, copy.dc308, productionConcernNote);
     }
 
+    for(const field of getV3Fields({pieceType,structure,subStructure,stoneLogic,branch,chainIncluded,pieceFit,earringPairDirection})){
+      const answer=answerFor(designAnswersV3,field.id);
+      if(!field.required&&answer.status==="unknown")continue;
+      const value=answer.status==="confirmed"?(field.choices?.find(c=>c[0]===answer.value)?.[locale==="zh-TW"?1:2]??answer.value):answer.status==="designer_recommend"?(locale==="zh-TW"?"設計師建議（待確認）":"Designer recommendation (pending)"):copy.dc010;
+      addRequiredItem(items,locale==="zh-TW"?field.zh:field.en,value);
+    }
     return items;
   }, [
+    designAnswersV3,chainIncluded,
     branch,
     bandProfileDirection,
     bandWidthDirection,
@@ -1209,7 +1227,7 @@ function DesignConceptIntake() {
       multiStoneLayout,
       repeatedStoneCoverage,
       repeatedStoneFeeling,
-      repeatedStoneSize,individualStoneSizeMode,individualStoneSize,settingPreference,pieceFit,goldColor,
+      repeatedStoneSize,individualStoneSizeMode,individualStoneSize,settingPreference,pieceFit,goldColor,designAnswersV3,
       repeatedSettingStyle,
       optionalStoneDirection,
       stoneDirection,
@@ -1566,6 +1584,7 @@ function DesignConceptIntake() {
                   </label>
                 ) : null}
 
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===1)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 {needsManualReview || isOtherCustom ? renderManualReviewFields() : null}
               </section>
             ) : null}
@@ -1599,6 +1618,7 @@ function DesignConceptIntake() {
                   <textarea onChange={(event) => setReferenceDetails(event.target.value)} value={referenceDetails} />
                 </label>
 
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===2)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 <section className={`${styles.repeatedStonePanel} ${styles.referencePanel}`}>
                   <div className={styles.sectionHeading}>
                     <h2>{copy.dc335}</h2>
@@ -1656,6 +1676,7 @@ function DesignConceptIntake() {
                   {(metalDirection==="14k_gold"||metalDirection==="18k_gold")&&<TextField label={locale==="zh-TW"?"金色（黃金／白金／玫瑰金）":"Gold color (yellow / white / rose)"} value={goldColor} onChange={setGoldColor}/>}
                 </div>
 
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===3)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 {pieceType==="ring" ? (
                   <section className={styles.repeatedStonePanel}>
                     <div className={styles.sectionHeading}>
@@ -1746,6 +1767,7 @@ function DesignConceptIntake() {
                 />
                 <p className={styles.helperNote}>
                   {copy.dc352}</p>
+                <div style={{display:"flex",flexWrap:"wrap",gap:".5rem"}}>{conceptSteps.slice(0,4).map((step,i)=><button key={step.labelKey} type="button" onClick={()=>setActiveStep(i)}>{locale==="zh-TW"?"修改":"Edit"} {copy[step.labelKey]}</button>)}</div>
               </section>
             ) : (
               <div className={styles.stepActions}>

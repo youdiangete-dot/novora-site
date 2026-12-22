@@ -1,4 +1,5 @@
 import "server-only";
+import {v3GenerationNotes} from "../../design-intake-v3";
 import { formatIndividualStoneSize,getIntakeIssues } from "../../design-intake-completeness";
 
 import { createHash } from "node:crypto";
@@ -283,6 +284,8 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
       `${pieceType} concept direction`,
     );
 
+  const v3=v3GenerationNotes(brief);
+  if(v3.confirmed.join("; ").length>1400)return null;
   const customJewelryStructure = readString(brief, "structure", 500);
   const otherJewelryType =
     pieceType === "custom jewelry"
@@ -300,6 +303,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     designIntent,
     designDescription: joinBounded(
       [
+        ...v3.confirmed,
         readString(brief, "designDescription"),
         readString(brief, "emotionalStory"),
         readString(brief, "customLook"),
@@ -309,6 +313,13 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
         readString(brief,"stationNote",500),
         readString(brief,"braceletStructureNote",500),
         readString(brief,"chainNote",500),
+        readStoneString(brief,"chainStyle")?"chain style: "+readStoneString(brief,"chainStyle"):null,
+        readStoneString(brief,"stationType")?"station type: "+readStoneString(brief,"stationType"):null,
+        readStoneString(brief,"stationSpacing")?"station spacing: "+readStoneString(brief,"stationSpacing"):null,
+        readStoneString(brief,"stationDetailSize")?"station stone scale: "+readStoneString(brief,"stationDetailSize"):null,
+        readStoneString(brief,"engravingDirection")?"engraving: "+readStoneString(brief,"engravingDirection"):null,
+        readStoneString(brief,"customTextPattern")?"custom text pattern: "+readStoneString(brief,"customTextPattern"):null,
+        readStoneString(brief,"optionalStoneDirection"),
       ],
       "Concept direction supplied through NOVORA guided intake.",
     ),
@@ -381,10 +392,12 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     unknowns: compact([
       ...readStringList(brief, "unknowns"),
       readString(brief, "manualConfirmation", 500),
+      ...v3.unknown,
     ]),
     avoid: compact([
       ...readStringList(brief, "avoid"),
       readString(brief, "mustAvoid", 500),
+      ...v3.avoid,
     ]),
     requestedViews:
       readStringList(brief, "requestedViews").length > 0

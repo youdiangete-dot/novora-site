@@ -487,14 +487,6 @@ export function validateNovoraDesignSpec(value: unknown): NovoraDesignSpecValida
   const stones = readRecord(value.stones);
   const specialStoneRules = readStringArray(stones.special_stone_rules);
 
-  if (!specialStoneRules.includes(ZODIAC_MOUSE_EYE_GEMSTONE_RULE)) {
-    pushIssue(
-      issues,
-      "missing_zodiac_mouse_rule",
-      "$.stones.special_stone_rules",
-      "NOVORA Design Spec must include the locked zodiac mouse eye gemstone rule.",
-    );
-  }
 
   if (specialStoneRules.some(isContradictoryZodiacMouseEyeRule)) {
     pushIssue(

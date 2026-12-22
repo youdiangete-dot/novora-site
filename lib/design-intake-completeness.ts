@@ -1,3 +1,4 @@
+import {v3MissingFields,v3Conflicts} from "./design-intake-v3";
 // Shared client/server minimum for a coherent concept; unknown production details may be delegated explicitly.
 export type IntakeIssue = {field:string;step:0|1|2|3;zh:string;en:string};
 type Brief=Record<string,unknown>;
@@ -34,6 +35,8 @@ export function getIntakeIssues(b:Brief):IntakeIssue[]{
   need(chosen(b,"focalStoneShape"),"focalStoneShape",1,"請確認主石切割","Confirm center stone cut");
   if(["other_fancy_cut","custom"].includes(field(b,"focalStoneShape")))need(!!field(b,"stoneDirection"),"stoneDirection",1,"請描述主石的具體切割","Describe the actual fancy cut");
  }
+ for(const key of v3Conflicts(b))need(false,key,1,"請確認單隻或一對：左右耳設定有衝突","Confirm earring count: conflicting left/right arrangement");
+ if(b.designAnswersV3!==undefined)for(const f of v3MissingFields(b))need(false,f.id,f.step,"請確認："+f.zh,"Confirm: "+f.en);
  return result;
 }
 export function formatIndividualStoneSize(b:Brief):string{

@@ -1191,6 +1191,7 @@ function boundedSettingTypes(
 function isRepeatedGroup(input:InstantPreviewAgentStructuredInput){
   return input.stones.items.some(stone=>stone.role==="multiple repeated stones");
 }
+function explicitlyRequestedMouse(input:InstantPreviewAgentStructuredInput){return /\b(mouse|mice|rat)\b|老鼠|鼠形/i.test(input.composition.motif??"");}
 function buildDesignSpec(
   input: InstantPreviewAgentStructuredInput,
   consistency: ReturnType<typeof assertStructuralConsistency>,
@@ -1382,7 +1383,7 @@ function buildDesignSpec(
       special_stone_rules: [
         orientationNote,
         tableNote,
-        ZODIAC_MOUSE_EYE_GEMSTONE_RULE,
+        ...(explicitlyRequestedMouse(input)?[ZODIAC_MOUSE_EYE_GEMSTONE_RULE]:[]),
       ],
     },
     motifs: {
@@ -1542,7 +1543,8 @@ function buildHandSketchInstruction(
     "no prong passing through a stone and no unexplained prong-count change",
     "no change between single, split, double, or paired-prong construction",
     "no extra or missing ring shank",
-    ZODIAC_MOUSE_EYE_GEMSTONE_RULE,
+    ...(explicitlyRequestedMouse(input)?[ZODIAC_MOUSE_EYE_GEMSTONE_RULE]:[]),
+    "Preserve only explicitly requested motifs; style alone never creates an animal or other motif.",
     ...allNegativeDesignText(input).map((value) =>
       preservedNegativeConstraint(input, value),
     ),
@@ -1569,7 +1571,7 @@ function buildHandSketchInstruction(
     "stacking clearance and component consistency",
     "motif placement and wearability",
     "manufacturability review without guarantee",
-    ZODIAC_MOUSE_EYE_GEMSTONE_RULE,
+    ...(explicitlyRequestedMouse(input)?[ZODIAC_MOUSE_EYE_GEMSTONE_RULE]:[]),
   ];
   return instruction;
 }
