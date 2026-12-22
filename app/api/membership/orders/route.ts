@@ -16,6 +16,15 @@ export async function GET(request:NextRequest){
     if(own.error)return reply({error:"Orders unavailable."},503);
     let jewelry:object[]=[];
     const briefIds=own.data?.map(r=>r.brief_id)??[];
+    if(process.env.VERCEL_ENV==="production"&&process.env.NOVORA_DESIGN_CREDIT_CONTROLLED_ENABLED==="true"){
+      const paid=await db.from("novora_credit_order").select("id").eq("member_id",member.id).eq("environment","production").limit(100);
+      if(paid.error)return reply({error:"Orders unavailable."},503);
+      if(paid.data?.length){
+        const attempts=await db.from("novora_credit_attempt").select("brief_id").in("order_id",paid.data.map(o=>o.id)).not("brief_id","is",null);
+        if(attempts.error)return reply({error:"Orders unavailable."},503);
+        for(const a of attempts.data??[])if(!briefIds.includes(a.brief_id))briefIds.push(a.brief_id);
+      }
+    }
     if(briefIds.length){
       const [contacts,briefs]=await Promise.all([
         db.from("concept_brief_contacts").select("concept_brief_id,customer_email").in("concept_brief_id",briefIds),

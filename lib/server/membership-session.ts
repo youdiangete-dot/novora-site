@@ -24,7 +24,9 @@ export function validMemberEmail(email: unknown): email is string {
 export function membershipEmailAllowed(email: string | null) {
   if (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true") return true;
   const configured = process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL?.trim().toLowerCase();
-  return Boolean(configured && email?.trim().toLowerCase() === configured);
+  const acceptance=process.env.NOVORA_MEMBERSHIP_ACCEPTANCE_EMAIL?.trim().toLowerCase();
+  const normalized=email?.trim().toLowerCase();
+  return Boolean(normalized&&((configured&&normalized===configured)||(acceptance&&normalized===acceptance)));
 }
 
 export function membershipRequired() {

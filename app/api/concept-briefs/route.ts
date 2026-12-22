@@ -258,7 +258,8 @@ export function createConceptBriefPostHandler(
       "Cache-Control": "private, no-store",
     });
   let memberAttempt: string | null = null;
-  if (membership.required() && membershipEmailAllowed(normalizedEmail)) {
+  if (membership.required()) {
+    if(!membershipEmailAllowed(normalizedEmail))return admissionError("membership_required",401,"Membership is currently limited to invited accounts.");
     try {
       if (request.headers.get("origin") !== new URL(request.url).origin)
         return admissionError("invalid_origin", 403, "Submit your brief from NOVORA.");

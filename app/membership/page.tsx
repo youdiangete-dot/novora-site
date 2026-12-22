@@ -46,6 +46,7 @@ export default function Membership() {
       });
       if(!result.ok){const data=await result.json().catch(()=>null);
         if(result.status===429){const stamp=Date.now();setNow(stamp);setResendUntil(stamp+60000);setMessage(t("發送過於頻繁，請稍後再試。請檢查收件匣及垃圾郵件。","Too many requests. Wait before retrying; check your inbox and spam folder."));return;}
+        if(data?.code==="invitation_required"){setMessage(t("目前會員註冊僅開放受邀測試帳戶，請聯絡客服。","Membership registration is currently invitation-only. Please contact support."));return;}
         if(data?.code==="email_send_failed"){setMessage(t("郵件服務暫時無法寄送，請稍後再試或聯絡客服。","Email delivery is temporarily unavailable. Try later or contact support."));return;}
         if(data?.code==="password_update_failed"){setMessage(t("密碼未設定成功，請取得新驗證碼再試。","Password was not set. Request a new verification code."));return;}
         throw Error();
@@ -60,7 +61,7 @@ export default function Membership() {
     } finally { setBusy(false); }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); void request(authMode==="password"?"password":sent?(authMode==="otp"?"verify":"verify-password"):authMode==="reset"?"send-reset":"send"); };
-  const switchMode=(mode:typeof authMode)=>{setAuthMode(mode);setSent(false);setCode("");setPassword("");setMessage("");};
+  const switchMode=(mode:typeof authMode)=>{setAuthMode(mode);setSent(false);setCode("");setPassword("");setConfirmPassword("");setMessage("");};
   return (
     <main className="container" lang={locale} style={{ maxWidth: 640, paddingBlock: "4rem" }}>
       <h1>{status === "member" ? t("會員中心","My account") : t("登入／註冊","Sign in / Register")}</h1>

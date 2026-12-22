@@ -435,10 +435,8 @@ export async function consumeFirstPreviewQueueMessage(
   const paidGate=paidState==="reserved";
   const membershipActive = member.required();
   const hasMemberReservation = membershipActive && await member.hasReservation(briefId);
-  // Existing guest pilot remains intact in controlled mode, but every member
-  // reservation must still be settled on the same brief.
-  const memberGate = !paidGate && membershipActive &&
-    (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true" || hasMemberReservation);
+  // No guest-generation bypass when membership is enabled.
+  const memberGate = !paidGate && membershipActive;
   if (paidGate && hasMemberReservation) throw Error('ambiguous entitlement');
   if (memberGate && !hasMemberReservation) {
     return { status: "acknowledged", disposition: "permanent_failure" };

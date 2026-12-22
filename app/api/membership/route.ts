@@ -44,7 +44,13 @@ export async function GET(request: NextRequest) {
           else {
             const {data:grant,error:grantError}=await db.from("novora_credit_grant")
               .select("units").eq("order_id",orders![0].id).maybeSingle();
-            if(!grantError) creditedDesigns=grant?.units??0;
+            if(!grantError){
+              if(!grant)creditedDesigns=0;
+              else{
+                const {data:attempt,error:attemptError}=await db.from("novora_credit_attempt").select("state").eq("order_id",orders![0].id).in("state",["reserved","used"]).maybeSingle();
+                if(!attemptError)creditedDesigns=attempt?0:grant.units;
+              }
+            }
           }
         }
       }
@@ -64,7 +70,7 @@ export async function GET(request: NextRequest) {
     }
     return reply({enabled:true,authenticated:true,email:member.email,profile,allowance:{
       freeRemaining,freeState,creditedDesigns,unlimitedTest,
-      paidUsable:false,
+      paidUsable:process.env.NOVORA_FORMAL_PAID_CONSUME_ENABLED==="true"&&(creditedDesigns??0)>0&&member.email==="youdiangete@gmail.com",
       purchaseAvailable:member.email==="youdiangete@gmail.com"&&(unlimitedTest||freeState==="delivered")&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
       resetTimezone:"Asia/Taipei"
     }});
@@ -99,7 +105,7 @@ export async function POST(request: NextRequest) {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
   if (!validMemberEmail(email)) return reply({ message: "Enter a valid email." }, 400);
 
-  if (!membershipEmailAllowed(email)) return reply({ message: "Membership is currently limited to invited testers." }, 403);
+  if (!membershipEmailAllowed(email)) return reply({ code:"invitation_required",message: "Membership is currently limited to invited testers." }, 403);
   try {
     if (body.action === "send" || body.action === "send-reset") {
       const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: body.action==="send" } });
