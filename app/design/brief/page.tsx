@@ -1,12 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import DesignCreditSandboxButton from '../../../components/DesignCreditSandboxButton';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import styles from './brief.module.css';
 import { useI18n } from '../../../lib/i18n/client';
 import { formatMessage } from '../../../lib/i18n/format';
 import { localizePath } from '../../../lib/i18n/routing';
+import { loadDesignCreditDraft, matchesResumedReferenceSelection } from '../../../lib/design-credit-resume-client';
 
 type StoneLogic = 'none' | 'center_stone' | 'multi_stone' | 'repeated_stone' | 'optional_stone' | 'manual_review' | '';
 
@@ -262,10 +264,48 @@ export default function DesignBriefPage() {
   const [referenceUploadMessage, setReferenceUploadMessage] = useState('');
   const [submissionError, setSubmissionError] = useState('');
   const [designAdmission, setDesignAdmission] = useState('');
+  const [checkoutSnapshot, setCheckoutSnapshot] = useState<Record<string, unknown> | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [resumeError, setResumeError] = useState('');
+  const [sandboxCreditState, setSandboxCreditState] = useState<'pending' | 'settled' | null>(null);
+  const [resumeReferences, setResumeReferences] = useState<{ count: number; names: string[] } | null>(null);
+  const mustReselectReferences = resumeReferences !== null &&
+    !matchesResumedReferenceSelection(resumeReferences, referenceFiles);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('resumeDesignOrder')) {
+      const controller = new AbortController();
+      const order = params.getAll('resumeDesignOrder');
+      const timeout = window.setTimeout(() => {
+        setResumeError('unavailable');
+        setIsLoaded(true);
+        controller.abort();
+      }, 10000);
+      void loadDesignCreditDraft(order.length === 1 ? order[0] : '', controller.signal)
+        .then(result => {
+          if (controller.signal.aborted) return;
+          setBrief(result.brief as StoredConceptBrief);
+          setContactFields(result.contact);
+          setResumeReferences(result.references);
+          setSandboxCreditState(result.state);
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            setResumeError(error instanceof Error ? error.message : 'unavailable');
+          }
+        })
+        .finally(() => {
+          window.clearTimeout(timeout);
+          if (!controller.signal.aborted) setIsLoaded(true);
+        });
+      return () => {
+        window.clearTimeout(timeout);
+        controller.abort();
+      };
+    }
+
     try {
       const rawBrief = window.sessionStorage.getItem(STORAGE_KEY);
 
@@ -368,6 +408,7 @@ export default function DesignBriefPage() {
   }
 
   function updateContactField(field: keyof ContactFields, value: string) {
+    setCheckoutSnapshot(null);
     setContactFields((current) => ({
       ...current,
       [field]: value,
@@ -382,6 +423,7 @@ export default function DesignBriefPage() {
   }
 
   function updateReferenceFiles(files: FileList | null) {
+    setCheckoutSnapshot(null);
     const nextFiles = Array.from(files || []);
 
     setReferenceFiles(nextFiles);
@@ -464,12 +506,12 @@ export default function DesignBriefPage() {
     }
   }
 
-  async function submitConceptBrief() {
+  async function submitConceptBrief(paymentTrial = false) {
     if (!brief) {
       return;
     }
 
-    if (isSubmitting) {
+    if (isSubmitting || mustReselectReferences || sandboxCreditState !== null) {
       return;
     }
 
@@ -480,6 +522,7 @@ export default function DesignBriefPage() {
     setIsSubmitting(true);
     setSubmissionError('');
     setDesignAdmission('');
+    setCheckoutSnapshot(null);
 
     const customerName = contactFields.customerName.trim();
     const customerEmail = contactFields.customerEmail.trim();
@@ -514,6 +557,13 @@ export default function DesignBriefPage() {
       subStructure: brief.subStructure || '',
       aiSketchInstruction: brief.aiSketchInstruction || '',
     };
+    if(paymentTrial) {
+      const savedBrief={...brief,referenceImageCount:referenceFiles.length || brief.referenceImageCount || 0,
+        referenceImageNames:referenceFiles.length ? referenceFiles.map(file=>file.name) : brief.referenceImageNames || []};
+      setCheckoutSnapshot({...apiPayload,brief:savedBrief,conceptBrief:savedBrief});
+      setIsSubmitting(false);
+      return;
+    }
     const apiSubmission = await postConceptBriefSkeleton(apiPayload);
 
     if (apiSubmission.rateLimited) {
@@ -527,6 +577,13 @@ export default function DesignBriefPage() {
         apiSubmission.admissionCode === 'member_email_mismatch' ||
         apiSubmission.admissionCode === 'quota_unavailable') {
       setDesignAdmission(apiSubmission.admissionCode);
+      if (apiSubmission.admissionCode === 'daily_design_limit' && !resumeReferences) {
+        const savedBrief = {...brief,
+          referenceImageCount: referenceFiles.length || brief.referenceImageCount || 0,
+          referenceImageNames: referenceFiles.length ? referenceFiles.map(file=>file.name) : brief.referenceImageNames || [],
+        };
+        setCheckoutSnapshot({...apiPayload,brief:savedBrief,conceptBrief:savedBrief});
+      }
       setIsSubmitting(false);
       return;
     }
@@ -700,6 +757,23 @@ export default function DesignBriefPage() {
     return <main className={styles.pageBackground} />;
   }
 
+  if (resumeError) {
+    return (
+      <main className={styles.pageBackground}>
+        <section className={`${styles.shell} ${styles.emptyShell}`}>
+          <div className={styles.emptyPanel}>
+            <p role="alert">{resumeError === 'sign_in'
+              ? (locale === 'zh-TW' ? '請以原會員帳號登入，再回到本分頁重新整理。' : 'Sign in with the original member account, then refresh this tab.')
+              : (locale === 'zh-TW' ? '無法開啟這份草稿。請返回原付款流程或稍後重新整理。' : 'This draft could not be opened. Return to the original checkout or refresh later.')}</p>
+            {resumeError === 'sign_in' ? <Link href={localizePath('/membership', locale)} target="_blank" rel="noopener noreferrer">
+              {locale === 'zh-TW' ? '另開分頁登入' : 'Sign in in a new tab'}
+            </Link> : null}
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   if (!brief) {
     return (
       <main className={styles.pageBackground}>
@@ -835,6 +909,9 @@ export default function DesignBriefPage() {
                 ) : null}
                 <p className={styles.placeholderMessage}>
                   {copy.db086}</p>
+                {mustReselectReferences ? <p role="alert">{locale === 'zh-TW'
+                  ? '參考圖原檔未隨草稿恢復。請重新選取原本的參考圖，再提交。'
+                  : 'The original files were not restored. Select the original reference images again before submitting.'}</p> : null}
                 {referenceUploadMessage ? <p className={styles.readyMessage}>{referenceUploadMessage}</p> : null}
               </section>
             </section>
@@ -846,11 +923,28 @@ export default function DesignBriefPage() {
                 {locale === 'zh-TW' ? '服務條款與退款政策（另開視窗）' : 'Terms & refund policy (opens in a new tab)'}
               </Link>
             </p>
+            {sandboxCreditState !== null && <div role="status" className={styles.readyMessage}>
+              <p>{sandboxCreditState === 'settled'
+                ? (locale === 'zh-TW' ? '付款已核驗，已入帳 1 次設計額度。原需求已恢復。' : 'Payment verified: one design credit recorded. Your original draft has been restored.')
+                : (locale === 'zh-TW' ? '目前尚無已核驗的付款通知，未入帳。' : 'No verified payment notification has arrived. No credit has been recorded.')}</p>
+              {sandboxCreditState === 'pending' && <button type="button" onClick={() => window.location.reload()}>
+                {locale === 'zh-TW' ? '重新確認付款狀態' : 'Check payment status again'}
+              </button>}
+              <p>{locale === 'zh-TW' ? '這是受控付款驗收，不會啟動出稿。' : 'This is the controlled payment acceptance. No image will be generated.'}</p>
+            </div>}
+            {process.env.NEXT_PUBLIC_NOVORA_MPG_CONTROLLED_BUTTON === 'true' && sandboxCreditState === null &&
+              contactFields.customerEmail.trim().toLowerCase() === 'youdiangete@gmail.com' && (
+              <div>
+                {!checkoutSnapshot ? <button type="button" onClick={() => void submitConceptBrief(true)}>
+                  {locale === 'zh-TW' ? '準備 NT$130 受控付款（不出稿）' : 'Prepare NT$130 controlled payment (no image)'}</button>
+                : <DesignCreditSandboxButton payload={checkoutSnapshot} traditional={locale === 'zh-TW'} />}
+              </div>
+            )}
             <div className={styles.actions}>
               <button
                 className={styles.primaryButton}
-                disabled={isSubmitting}
-                onClick={submitConceptBrief}
+                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null}
+                onClick={() => void submitConceptBrief()}
                 type="button"
               >
                 {isSubmitting ? copy.db087 : copy.db088}
@@ -907,3 +1001,4 @@ export default function DesignBriefPage() {
     </main>
   );
 }
+
