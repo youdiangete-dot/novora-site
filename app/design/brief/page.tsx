@@ -9,6 +9,7 @@ import styles from './brief.module.css';
 import { useI18n } from '../../../lib/i18n/client';
 import { formatMessage } from '../../../lib/i18n/format';
 import { localizePath } from '../../../lib/i18n/routing';
+import {loadReferenceDraft,saveReferenceDraft,clearReferenceDraft,validReferenceSelection,referenceManifest,sameReferenceManifest,type ReferenceManifestEntry} from '../../../lib/reference-draft-files';
 import { loadDesignCreditDraft, matchesResumedReferenceSelection } from '../../../lib/design-credit-resume-client';
 
 type StoneLogic = 'none' | 'center_stone' | 'multi_stone' | 'repeated_stone' | 'optional_stone' | 'manual_review' | '';
@@ -37,6 +38,8 @@ type ConceptBriefApiSubmissionMetadata = {
   conceptBriefId?: string;
   rateLimited?: boolean;
   admissionCode?: string;
+  referenceReview?: 'received' | 'upload_failed';
+  referenceUploadedCount?: number;
 };
 
 type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetadata & {
@@ -47,6 +50,8 @@ type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetad
 
 type ConceptBriefApiResponse = {
   code?: unknown;
+  referenceReview?: unknown;
+  referenceUploadedCount?: unknown;
   ok?: unknown;
   persisted?: unknown;
   mode?: unknown;
@@ -127,6 +132,8 @@ type StoredConceptBrief = {
   referenceDetails?: string;
   referenceImageCount?: number;
   referenceImageNames?: string[];
+  referenceDraftId?: string;
+  referenceManifest?: ReferenceManifestEntry[];
   referenceNotes?: string;
   mustInclude?: string;
   mustAvoid?: string;
@@ -146,7 +153,7 @@ type StoredConceptBrief = {
 
 const STORAGE_KEY = 'novora_concept_brief';
 const SUBMITTED_BRIEF_STORAGE_KEY = 'novora_submitted_concept_brief';
-const CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS = 15000;
+const CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS = 60000;
 const initialContactFields: ContactFields = {
   customerName: '',
   customerEmail: '',
@@ -220,7 +227,7 @@ export default function DesignBriefPage() {
     addBriefItem(items, copy.chainLengthLabel, labelRequired('chainLength', value.chainLength));
     addBriefItem(items, copy.chainNoteLabel, value.chainNote?.trim() || copy.notSureYet);
   };
-  const postConceptBriefSkeleton = async (payload: Record<string, unknown>): Promise<ConceptBriefApiSubmissionMetadata> => {
+  const postConceptBriefSkeleton = async (payload: Record<string, unknown>, files:File[]): Promise<ConceptBriefApiSubmissionMetadata> => {
     const fallbackMetadata: ConceptBriefApiSubmissionMetadata = {
       ok: false,
       persisted: false,
@@ -230,10 +237,11 @@ export default function DesignBriefPage() {
     const timeoutId = window.setTimeout(() => controller.abort(), CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS);
 
     try {
+      const form=new FormData();
+      if(files.length){form.append('payload',JSON.stringify(payload));files.forEach(file=>form.append('referenceImages',file));}
       const response = await fetch('/api/concept-briefs', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        ...(files.length?{body:form}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),
         signal: controller.signal,
       });
       const data = (await response.json().catch(() => null)) as ConceptBriefApiResponse | null;
@@ -255,6 +263,8 @@ export default function DesignBriefPage() {
         message: locale === 'zh-TW' ? copy.skeletonReceivedFallback : readApiString(data.message) || copy.skeletonReceivedFallback,
         publicReference: readApiString(data.publicReference),
         conceptBriefId: readApiString(data.conceptBriefId),
+        referenceReview: data.referenceReview==='received'||data.referenceReview==='upload_failed'?data.referenceReview:undefined,
+        referenceUploadedCount: typeof data.referenceUploadedCount==='number'?data.referenceUploadedCount:undefined,
       };
     } catch {
       return fallbackMetadata;
@@ -278,8 +288,10 @@ export default function DesignBriefPage() {
   const [resumeError, setResumeError] = useState('');
   const [sandboxCreditState, setSandboxCreditState] = useState<'pending' | 'settled' | null>(null);
   const [resumeReferences, setResumeReferences] = useState<{ count: number; names: string[] } | null>(null);
-  const mustReselectReferences = resumeReferences !== null &&
-    !matchesResumedReferenceSelection(resumeReferences, referenceFiles);
+  const [originalReferencesMissing,setOriginalReferencesMissing]=useState(false);
+  const [restoringReferences,setRestoringReferences]=useState(false);
+  const mustReselectReferences = originalReferencesMissing || restoringReferences || (resumeReferences !== null &&
+    !matchesResumedReferenceSelection(resumeReferences, referenceFiles));
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -318,7 +330,19 @@ export default function DesignBriefPage() {
       const rawBrief = window.sessionStorage.getItem(STORAGE_KEY);
 
       if (rawBrief) {
-        setBrief(JSON.parse(rawBrief) as StoredConceptBrief);
+        const restored=JSON.parse(rawBrief) as StoredConceptBrief;
+        setBrief(restored);
+        if((restored.referenceImageCount??0)>0){
+          setRestoringReferences(true);
+          setOriginalReferencesMissing(true);
+          if(restored.referenceDraftId && restored.referenceManifest){
+            void loadReferenceDraft(restored.referenceDraftId).then(async files=>{
+              if(sameReferenceManifest(await referenceManifest(files),restored.referenceManifest??[])){
+                setReferenceFiles(files);setOriginalReferencesMissing(false);
+              }
+            }).catch(()=>{}).finally(()=>setRestoringReferences(false));
+          }else setRestoringReferences(false);
+        }
       }
     } catch {
       setBrief(null);
@@ -454,88 +478,38 @@ export default function DesignBriefPage() {
     }
   }
 
-  function updateReferenceFiles(files: FileList | null) {
+  async function updateReferenceFiles(files: FileList | null) {
     setCheckoutSnapshot(null);
     const nextFiles = Array.from(files || []);
-
-    setReferenceFiles(nextFiles);
+    if(!validReferenceSelection(nextFiles)){
+      setReferenceUploadMessage(locale==='zh-TW'?'最多 3 張 JPG、PNG 或 WebP，合計不超過 4 MB。':'Up to 3 JPG, PNG or WebP files, 4 MB total.');
+      return;
+    }
+    if(!nextFiles.length)return;
+    if(restoringReferences || isSubmitting || !brief)return;
+    setRestoringReferences(true);
+    try{
+      const nextManifest=await referenceManifest(nextFiles);
+      if(originalReferencesMissing && brief.referenceManifest && !sameReferenceManifest(nextManifest,brief.referenceManifest)){
+        setReferenceUploadMessage(locale==='zh-TW'?'請重新選取與原始需求完全相同的參考圖。':'Select the exact original reference images.');return;
+      }
+      if(originalReferencesMissing && !brief.referenceManifest && !matchesResumedReferenceSelection({count:brief.referenceImageCount??0,names:brief.referenceImageNames??[]},nextFiles)){
+        setReferenceUploadMessage(locale==='zh-TW'?'請重新選取原本的參考圖片。':'Select the original reference images.');return;
+      }
+      const newId=crypto.randomUUID();
+      await saveReferenceDraft(newId,nextFiles);
+      const summary=brief.summaryItems?.filter(item=>item.label!==copy.db031&&item.label!==copy.db033);
+      const nextBrief={...brief,referenceDraftId:newId,referenceManifest:nextManifest,referenceImageCount:nextFiles.length,referenceImageNames:nextFiles.map(file=>file.name),...(summary?{summaryItems:[...summary,{label:copy.db031,value:String(nextFiles.length)},{label:copy.db033,value:nextFiles.map(f=>f.name).join(', ')}]}:{})};
+      window.sessionStorage.setItem(STORAGE_KEY,JSON.stringify(nextBrief));
+      if(brief.referenceDraftId)void clearReferenceDraft(brief.referenceDraftId).catch(()=>{});
+      setBrief(nextBrief);setOriginalReferencesMissing(false);setReferenceFiles(nextFiles);
+    }catch{setReferenceUploadMessage(locale==='zh-TW'?'無法保存參考圖，請重試。':'Could not retain reference files. Please retry.');return;}
+    finally{setRestoringReferences(false);}
     setReferenceUploadMessage(
       nextFiles.length
         ? formatMessage(copy.db040, { value0: nextFiles.length, value1: nextFiles.length === 1 ? '' : 's' })
         : '',
     );
-  }
-
-  async function uploadReferenceImages(
-    apiSubmission: ConceptBriefApiSubmissionMetadata,
-  ): Promise<ReferenceAssetUploadMetadata> {
-    if (!referenceFiles.length) {
-      return {
-        ok: true,
-        uploaded: false,
-        message: copy.db041,
-        uploadedCount: 0,
-        fileNames: [],
-      };
-    }
-
-    if (!hasConfirmedServerReceipt(apiSubmission)) {
-      return {
-        ok: false,
-        uploaded: false,
-        message: copy.db042,
-        uploadedCount: 0,
-        fileNames: referenceFiles.map((file) => file.name),
-      };
-    }
-
-    const formData = new FormData();
-
-    formData.append('conceptBriefId', apiSubmission.conceptBriefId);
-    formData.append('publicReference', apiSubmission.publicReference);
-    for (const file of referenceFiles) {
-      formData.append('referenceImages', file);
-    }
-
-    try {
-      const response = await fetch('/api/concept-brief-reference-assets', {
-        method: 'POST',
-        body: formData,
-      });
-      const result = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        message?: string;
-        assets?: Array<{
-          originalFilename?: string;
-        }>;
-      } | null;
-
-      if (!response.ok || !result?.ok) {
-        return {
-          ok: false,
-          uploaded: false,
-          message: locale === 'zh-TW' ? copy.db043 : readApiString(result?.message) || copy.db043,
-          uploadedCount: 0,
-          fileNames: referenceFiles.map((file) => file.name),
-        };
-      }
-
-      return {
-        ok: true,
-        uploaded: true,
-        message: locale === 'zh-TW' ? copy.db044 : readApiString(result.message) || copy.db044,
-        uploadedCount: result.assets?.length || referenceFiles.length,
-        fileNames: result.assets?.map((asset) => asset.originalFilename || '').filter(Boolean) || referenceFiles.map((file) => file.name),
-      };
-    } catch {
-      return {
-        ok: false,
-        uploaded: false,
-        message: copy.db043,
-        uploadedCount: 0,
-        fileNames: referenceFiles.map((file) => file.name),
-      };
-    }
   }
 
   async function submitConceptBrief(paymentTrial = false) {
@@ -561,6 +535,13 @@ export default function DesignBriefPage() {
     const customerPhone = contactFields.customerPhone.trim();
     const customerCountry = contactFields.customerCountry.trim();
     const contactNote = contactFields.contactNote.trim();
+    let manifest:ReferenceManifestEntry[];
+    try{manifest=await referenceManifest(referenceFiles);}catch{
+      setSubmissionError(locale==='zh-TW'?'無法讀取參考圖，請重新選取。':'Could not read reference images. Select them again.');
+      setIsSubmitting(false);return;
+    }
+    const {referenceDraftId:localDraftId,...briefFields}=brief;
+    const submittedConcept={...briefFields,referenceImageCount:referenceFiles.length,referenceImageNames:referenceFiles.map(file=>file.name),referenceManifest:manifest};
     const apiPayload = {
       customerName,
       customerEmail,
@@ -576,8 +557,8 @@ export default function DesignBriefPage() {
         customerCountry,
         contactNote,
       },
-      brief,
-      conceptBrief: brief,
+      brief:submittedConcept,
+      conceptBrief: submittedConcept,
       startSelection: brief.startSelection,
       summaryItems: displayItems,
       recipient: brief.startSelection?.recipient || '',
@@ -590,14 +571,17 @@ export default function DesignBriefPage() {
       aiSketchInstruction: brief.aiSketchInstruction || '',
     };
     if(paymentTrial) {
-      const savedBrief={...brief,referenceImageCount:referenceFiles.length || brief.referenceImageCount || 0,
-        referenceImageNames:referenceFiles.length ? referenceFiles.map(file=>file.name) : brief.referenceImageNames || []};
-      setCheckoutSnapshot({...apiPayload,brief:savedBrief,conceptBrief:savedBrief});
+      if(referenceFiles.length){
+        setSubmissionError(locale==='zh-TW'?'附圖需求暫不進入受控付款測試，請先確認人工審稿。':'Requests with images are not eligible for this controlled payment test.');
+      }else setCheckoutSnapshot(apiPayload);
       setIsSubmitting(false);
       return;
     }
-    const apiSubmission = await postConceptBriefSkeleton(apiPayload);
+    const apiSubmission = await postConceptBriefSkeleton(apiPayload,referenceFiles);
 
+    if(apiSubmission.admissionCode==='reference_files_invalid'){
+      setSubmissionError(locale==='zh-TW'?'參考圖缺失或檔案不符，請重新選取原圖。':'Reference files are missing or invalid. Select the originals again.');setIsSubmitting(false);return;
+    }
     if (apiSubmission.rateLimited) {
       setSubmissionError(apiSubmission.message);
       setIsSubmitting(false);
@@ -612,12 +596,8 @@ export default function DesignBriefPage() {
       if(apiSubmission.admissionCode==='daily_design_limit') {
         void fetch('/api/membership',{cache:'no-store',credentials:'same-origin'}).then(async r=>{if(r.ok){const x=await r.json();setAllowance(parseDesignAllowance(x.allowance));}}).catch(()=>{});
       }
-      if (apiSubmission.admissionCode === 'daily_design_limit' && !resumeReferences) {
-        const savedBrief = {...brief,
-          referenceImageCount: referenceFiles.length || brief.referenceImageCount || 0,
-          referenceImageNames: referenceFiles.length ? referenceFiles.map(file=>file.name) : brief.referenceImageNames || [],
-        };
-        setCheckoutSnapshot({...apiPayload,brief:savedBrief,conceptBrief:savedBrief});
+      if (apiSubmission.admissionCode === 'daily_design_limit' && !resumeReferences && !referenceFiles.length) {
+        setCheckoutSnapshot(apiPayload);
       }
       setIsSubmitting(false);
       return;
@@ -628,7 +608,11 @@ export default function DesignBriefPage() {
       return;
     }
 
-    const referenceUpload = await uploadReferenceImages(apiSubmission);
+    const referenceUpload:ReferenceAssetUploadMetadata=referenceFiles.length?{
+      ok:apiSubmission.referenceReview==='received',uploaded:apiSubmission.referenceReview==='received',
+      message:apiSubmission.referenceReview==='received'?'Reference images received for manual review.':'Reference upload failed; manual follow-up required.',
+      uploadedCount:apiSubmission.referenceUploadedCount??0,fileNames:submittedConcept.referenceImageNames,
+    }:{ok:true,uploaded:false,message:copy.db041,uploadedCount:0,fileNames:[]};
     await notifyAdminConceptBrief(apiSubmission);
     const finalReferenceImageNames = referenceFiles.length
       ? referenceUpload.fileNames
@@ -658,11 +642,13 @@ export default function DesignBriefPage() {
       referenceImageNames: finalReferenceImageNames,
       referenceNotes: brief.referenceNotes || '',
       referenceUpload,
+      referenceReview:apiSubmission.referenceReview,
       ...(brief.aiSketchInstruction ? { aiSketchInstruction: brief.aiSketchInstruction } : {}),
     };
 
     window.localStorage.setItem(SUBMITTED_BRIEF_STORAGE_KEY, JSON.stringify(submittedBrief));
-    router.push(localizePath(`/design/preview/${apiSubmission.publicReference}`, locale));
+    if(localDraftId && apiSubmission.referenceReview==='received')void clearReferenceDraft(localDraftId).catch(()=>{});
+    router.push(localizePath(referenceFiles.length?'/design/submitted':`/design/preview/${apiSubmission.publicReference}`, locale));
   }
 
   const aiBrief = useMemo(() => {
@@ -932,7 +918,8 @@ export default function DesignBriefPage() {
                     accept="image/jpeg,image/png,image/webp"
                     className={styles.input}
                     multiple
-                    onChange={(event) => updateReferenceFiles(event.target.files)}
+                    disabled={restoringReferences || isSubmitting}
+                    onChange={(event) => void updateReferenceFiles(event.target.files)}
                     type="file"
                   />
                 </label>
@@ -945,8 +932,8 @@ export default function DesignBriefPage() {
                   </ul>
                 ) : null}
                 <p className={styles.placeholderMessage}>
-                  {copy.db086}</p>
-                {mustReselectReferences ? <p role="alert">{locale === 'zh-TW'
+                  {locale==='zh-TW'?'最多 3 張圖片，合計 4 MB。附圖需求由設計師審閱，暫不自動扣除出稿次數。':'Up to 3 images, 4 MB total. Image-reference requests go to designer review and do not automatically consume a sketch credit.'}</p>
+                {restoringReferences ? <p role="status">{locale==='zh-TW'?'正在讀取參考圖原檔…':'Restoring original reference images…'}</p> : mustReselectReferences ? <p role="alert">{locale === 'zh-TW'
                   ? '參考圖原檔未隨草稿恢復。請重新選取原本的參考圖，再提交。'
                   : 'The original files were not restored. Select the original reference images again before submitting.'}</p> : null}
                 {referenceUploadMessage ? <p className={styles.readyMessage}>{referenceUploadMessage}</p> : null}
@@ -981,7 +968,7 @@ export default function DesignBriefPage() {
             <div className={styles.actions}>
               <button
                 className={styles.primaryButton}
-                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0 && !allowance?.unlimitedTest)}
+                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0 && !allowance?.unlimitedTest && !referenceFiles.length)}
                 onClick={() => void submitConceptBrief()}
                 type="button"
               >

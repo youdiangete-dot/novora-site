@@ -5,6 +5,7 @@ import { DESIGN_ONE } from "../../../lib/server/design-credit-checkout";
 import { creditCheckoutRepository, saveCreditDraftSnapshot } from "../../../lib/server/design-credit-repository";
 import { membershipEmailAllowed, membershipEnvironmentBound, MEMBER_SESSION,
   verifyMemberToken } from "../../../lib/server/membership-session";
+import { validateReferenceSubmission } from "../../../lib/server/reference-submission";
 import { validateConceptBriefSubmission } from "../../../lib/server/concept-brief-validation";
 import { createPrepareHostedCheckout } from "../../../lib/server/prepare.mjs";
 import { createMpgSandbox } from "../../../lib/server/mpg.mjs";
@@ -21,7 +22,11 @@ const handlers = designCreditHttp({
   },
   id: randomUUID,
   validate: validateConceptBriefSubmission,
-  save: saveCreditDraftSnapshot,
+  save: async(member,id,revision,payload) => {
+    const references=await validateReferenceSubmission(payload,[]);
+    if(!references.ok || references.count!==0)return false;
+    return saveCreditDraftSnapshot(member,id,revision,payload);
+  },
   begin: async (member, draft, sku, origin) => {
     const cfg = readDesignCreditMpgSettings();
     if (!cfg || sku !== DESIGN_ONE.sku || origin !== cfg.shopOrigin) return null;

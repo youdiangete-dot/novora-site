@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { validateReferenceSubmission } from "../../../lib/server/reference-submission";
+import { uploadConceptBriefReferenceAssets } from "../../../lib/server/concept-brief-reference-assets";
 import { membershipEmailAllowed, membershipRequired, MEMBER_SESSION, verifyMemberToken } from "../../../lib/server/membership-session";
 import { bindMemberSketch, reserveMemberSketch, settleMemberSketch } from "../../../lib/server/member-daily-sketch";
 
@@ -39,6 +41,8 @@ type ConceptBriefResponse = {
   conceptBriefId?: string;
   errors?: string[];
   code?: string;
+  referenceReview?: 'received' | 'upload_failed';
+  referenceUploadedCount?: number;
 };
 
 const CONCEPT_BRIEF_ROUTE_NAME = "/api/concept-briefs";
@@ -137,6 +141,7 @@ type ConceptBriefPostDependencies = Readonly<{
 export function createPersistedConceptBriefResponse(
   persistence: PersistedConceptBriefIdentity,
   dependencies: FirstPreviewSessionRouteDependencies = {},
+  referenceResult?: {referenceReview:'received'|'upload_failed';referenceUploadedCount:number},
 ) {
   const response = jsonResponse(
     {
@@ -147,6 +152,7 @@ export function createPersistedConceptBriefResponse(
         "Concept Brief submitted for NOVORA review. This is not CAD approval, pricing approval, sourcing confirmation, or production confirmation.",
       publicReference: persistence.publicReference,
       conceptBriefId: persistence.conceptBriefId,
+      ...referenceResult,
     },
     201,
   );
@@ -187,9 +193,18 @@ export function createConceptBriefPostHandler(
   }
 
   let payload: unknown;
+  let referenceFiles: File[] = [];
 
   try {
-    payload = await request.json();
+    if(request.headers.get('content-type')?.toLowerCase().startsWith('multipart/form-data')){
+      if(request.headers.get('origin')!==new URL(request.url).origin) return jsonResponse({ok:false,mode:'supabase',persisted:false,message:'Invalid origin.'},403);
+      const form=await request.formData();
+      if(form.getAll('payload').length!==1 || [...form.keys()].some(k=>k!=='payload'&&k!=='referenceImages'))throw Error('invalid form');
+      const raw=form.get('payload');if(typeof raw!=='string')throw Error('invalid payload');
+      payload=JSON.parse(raw);
+      const files=form.getAll('referenceImages');if(!files.every((v):v is File=>v instanceof File))throw Error('invalid files');
+      referenceFiles=files;
+    }else payload = await request.json();
   } catch {
     return jsonResponse(
       {
@@ -218,6 +233,9 @@ export function createConceptBriefPostHandler(
     );
   }
 
+  const referenceCheck=await validateReferenceSubmission(payload,referenceFiles);
+  if(!referenceCheck.ok)return jsonResponse({ok:false,mode:'supabase',persisted:false,code:'reference_files_invalid',message:'Reference images are missing, changed or invalid. Select original images again.'},400);
+  const manualReferenceReview=referenceCheck.count>0;
   const normalizedEmail = normalizePublicApiRateLimitEmail(
     readPayloadString(payload as ConceptBriefSubmissionPayload, "customerEmail"),
   );
@@ -250,8 +268,10 @@ export function createConceptBriefPostHandler(
       if (!member) return admissionError("membership_required", 401, "Sign in to use your daily design.");
       if (normalizedEmail !== member.email)
         return admissionError("member_email_mismatch", 403, "Use your verified membership email.");
-      memberAttempt = await membership.reserve(member.id, process.env.VERCEL_ENV==="production" && member.email==="youdiangete@gmail.com");
-      if (!memberAttempt) return admissionError("daily_design_limit", 409, "Your daily free design is used or in progress.");
+      if(!manualReferenceReview){
+        memberAttempt = await membership.reserve(member.id, process.env.VERCEL_ENV==="production" && member.email==="youdiangete@gmail.com");
+        if (!memberAttempt) return admissionError("daily_design_limit", 409, "Your daily free design is used or in progress.");
+      }
     } catch {
       return admissionError("quota_unavailable", 503, "We could not confirm your daily design allowance.");
     }
@@ -289,6 +309,20 @@ export function createConceptBriefPostHandler(
     publicReference: persistence.publicReference,
     conceptBriefId: persistence.conceptBriefId,
   } as const;
+  // The current provider accepts text only. Do not silently ignore images,
+  // dispatch a sketch, or consume a credit. Persist originals for manual review.
+  if(manualReferenceReview){
+    const form=new FormData();
+    form.append('conceptBriefId',persistedIdentity.conceptBriefId);
+    form.append('publicReference',persistedIdentity.publicReference);
+    referenceFiles.forEach(f=>form.append('referenceImages',f));
+    let uploadedCount=0;
+    try{const result=await uploadConceptBriefReferenceAssets(form);if(result.ok)uploadedCount=result.assets.length;}
+    catch{console.error('Reference upload needs manual follow-up.');}
+    return createPersistedConceptBriefResponse(persistedIdentity,dependencies.sessionDependencies,{
+      referenceReview:uploadedCount===referenceCheck.count?'received':'upload_failed',referenceUploadedCount:uploadedCount,
+    });
+  }
   const response = createPersistedConceptBriefResponse(
     persistedIdentity,
     dependencies.sessionDependencies,

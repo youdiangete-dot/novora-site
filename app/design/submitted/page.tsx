@@ -43,6 +43,7 @@ type SubmittedConceptBrief = {
   referenceImageCount?: number;
   referenceImageNames?: string[];
   referenceNotes?: string;
+  referenceReview?: 'received'|'upload_failed';
   referenceUpload?: {
     uploaded?: boolean;
     message?: string;
@@ -226,7 +227,9 @@ export default function DesignSubmittedPage() {
           <p className={styles.eyebrow}>{copy.sub001}</p>
           <h1>{copy.sub008}</h1>
           <p className={styles.successLead}>
-            {copy.sub009}</p>
+            {submittedBrief.referenceReview
+              ? (locale==='zh-TW'?'需求已提交，附圖案件由設計師審閱，不會自動生成手繪稿或扣除出稿次數。':'Your request has been submitted for designer review of the reference images. No automatic sketch or credit deduction.')
+              :copy.sub009}</p>
 
           <dl className={styles.submittedDetails}>
             <div>
@@ -305,7 +308,9 @@ export default function DesignSubmittedPage() {
             <section className={styles.boundaryCard}>
               <h2>{copy.sub024}</h2>
               <p>
-                {submittedBrief.referenceUpload.uploaded
+                {submittedBrief.referenceReview==='upload_failed'
+                  ? (locale==='zh-TW'?'參考圖未完整收到，請保留原檔並以此需求編號聯絡客服 privacy@novora.design。請勿重複提交。':'Not all reference files were received. Keep the originals and contact privacy@novora.design with this request reference. Please do not submit again.')
+                  :submittedBrief.referenceUpload.uploaded
                   ? formatMessage(copy.sub025, { value0: submittedBrief.referenceUpload.uploadedCount || 0 })
                   : locale === 'zh-TW'
                     ? copy.sub026
@@ -373,7 +378,7 @@ export default function DesignSubmittedPage() {
             </ol>
             <p className={submittedStyles.contactExpectation}>
               {copy.sub050}</p>
-            <div className={submittedStyles.previewEntry}>
+            {!submittedBrief.referenceReview && <div className={submittedStyles.previewEntry}>
               <div>
                 <p className={submittedStyles.previewLabel}>{copy.sub051}</p>
                 <h3>{copy.sub052}</h3>
@@ -384,7 +389,7 @@ export default function DesignSubmittedPage() {
                 {locale === 'zh-TW' ? '返回出圖等待頁／查看手繪稿' : 'Return to your sketch / waiting page'}</Link>
               <p className={submittedStyles.previewBoundary}>
                 {copy.sub055}</p>
-            </div>
+            </div>}
           </section>
 
           <div className={styles.actions}>

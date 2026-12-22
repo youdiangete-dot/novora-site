@@ -11,6 +11,7 @@ import { localizePath } from '../../../lib/i18n/routing';
 
 import DesignIntakeV3Fields from "../../../components/DesignIntakeV3Fields";
 import {getV3Fields,answerFor,type DesignAnswers} from "../../../lib/design-intake-v3";
+import {saveReferenceDraft,validReferenceSelection,referenceManifest,type ReferenceManifestEntry} from "../../../lib/reference-draft-files";
 import { getIntakeIssues } from "../../../lib/design-intake-completeness";
 
 type ConceptCopy = Dictionary['designConcept'];
@@ -34,6 +35,7 @@ type SummaryItem = {
 type ReferenceImage = {
   name: string;
   previewUrl: string;
+  file: File;
 };
 
 type StartSelection = {
@@ -101,6 +103,8 @@ type StoredConceptBrief = {
   referenceDetails: string;
   referenceImageCount: number;
   referenceImageNames: string[];
+  referenceDraftId?: string;
+  referenceManifest?: ReferenceManifestEntry[];
   referenceNotes: string;
   mustInclude: string;
   mustAvoid: string;
@@ -603,6 +607,7 @@ function DesignConceptIntake() {
   const [pieceFit,setPieceFit]=useState('');
   const [goldColor,setGoldColor]=useState('');
   const [intakeError,setIntakeError]=useState('');
+  const [savingReferences,setSavingReferences]=useState(false);
   const [focusField,setFocusField]=useState<string|undefined>(undefined);
   const [designAnswersV3,setDesignAnswersV3]=useState<DesignAnswers>({});
   const [repeatedSettingStyle, setRepeatedSettingStyle] = useState('not_sure');
@@ -945,9 +950,14 @@ function DesignConceptIntake() {
       return;
     }
 
-    const images = Array.from(files)
-      .filter((file) => file.type.startsWith('image/'))
-      .map((file) => ({
+    const selected=Array.from(files);
+    if(!validReferenceSelection(selected)){
+      setIntakeError(locale==='zh-TW'?'請選擇最多 3 張 JPG、PNG 或 WebP 圖片，合計不超過 4 MB。':'Choose up to 3 JPG, PNG or WebP images, 4 MB total.');
+      return;
+    }
+    setIntakeError('');
+    const images = selected.map((file) => ({
+        file,
         name: file.name,
         previewUrl: URL.createObjectURL(file),
       }));
@@ -1197,7 +1207,8 @@ function DesignConceptIntake() {
     setIntakeError("");setFocusField(undefined);setActiveStep((step) => Math.max(step - 1, 0));
   }
 
-  function continueToBrief() {
+  async function continueToBrief() {
+    if(savingReferences)return;
     const conceptBrief: StoredConceptBrief = {
       pieceType,
       startSelection,
@@ -1267,8 +1278,20 @@ function DesignConceptIntake() {
 
     const issues=getIntakeIssues(conceptBrief as unknown as Record<string,unknown>);
     if(issues.length){const issue=issues[0];setIntakeError(locale==="zh-TW"?issue.zh:issue.en);setFocusField(issue.field);setActiveStep(issue.step);setTimeout(()=>{const target=document.getElementById("design-question-"+issue.field)??document.getElementById("design-step-content");target?.scrollIntoView({behavior:"smooth",block:"start"});},50);return;}
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(conceptBrief));
-    router.push(localizePath('/design/brief', locale));
+    setSavingReferences(true);
+    try {
+      if(referenceImages.length){
+        const id=crypto.randomUUID();
+        const files=referenceImages.map(image=>image.file);
+        conceptBrief.referenceManifest=await referenceManifest(files);
+        await saveReferenceDraft(id,files);
+        conceptBrief.referenceDraftId=id;
+      }
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(conceptBrief));
+      router.push(localizePath('/design/brief', locale));
+    }catch{
+      setIntakeError(locale==='zh-TW'?'無法保留參考圖原檔，請重新選取後再繼續。':'Could not retain your original images. Select them again before continuing.');
+    }finally{setSavingReferences(false);}
   }
 
   return (
@@ -1626,7 +1649,7 @@ function DesignConceptIntake() {
                   <label className={styles.referenceUpload}>
                     <span>{copy.dc337}</span>
                     <input
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       multiple
                       onChange={(event) => handleReferenceImageChange(event.target.files)}
                       type="file"
@@ -1802,7 +1825,7 @@ function DesignConceptIntake() {
                   {copy.dc354}</button>
                 <Link className="btnSecondary" href={localizePath('/design/start', locale)}>
                   {copy.dc353}</Link>
-                <button className="btn" onClick={continueToBrief} type="button">
+                <button className="btn" onClick={() => void continueToBrief()} disabled={savingReferences} type="button">
                   {copy.dc360}</button>
               </div>
             ) : null}
@@ -1843,7 +1866,7 @@ function DesignConceptIntake() {
           <label className={styles.referenceUpload}>
             <span>{copy.dc337}</span>
             <input
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               multiple
               onChange={(event) => handleReferenceImageChange(event.target.files)}
               type="file"
