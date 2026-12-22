@@ -473,7 +473,7 @@ function boundedStatements(value: string): string[] {
     .trim()
     .replace(/\s+/g, " ")
     .split(
-      /(?:[.!?;]+\s*|,?\s+\b(?:but|however)\b\s+|,?\s+\band\b\s+(?=(?:do\s+not|don't|avoid|without|never|must\s+not|should\s+not|cannot|can't|no|not)\b))/i,
+      /(?:!(?:\s*)|\?(?:\s*)|;(?:\s*)|(?<!\d)\.(?:\s*)|\.(?!\d)(?:\s*)|,?\s+\b(?:but|however)\b\s+|,?\s+\band\b\s+(?=(?:do\s+not|don't|avoid|without|never|must\s+not|should\s+not|cannot|can't|no|not)\b))/i,
     )
     .map((statement) => statement.trim())
     .filter(Boolean);

@@ -1,4 +1,5 @@
 import "server-only";
+import { formatIndividualStoneSize,getIntakeIssues } from "../../design-intake-completeness";
 
 import { createHash } from "node:crypto";
 
@@ -204,25 +205,26 @@ function buildStoneInput(brief: Record<string, unknown>): unknown[] {
   if(logic==="none")return [];
   if(structure==="ring_multi_stone"||structure==="ring_eternity_band"||logic==="multi_stone"||logic==="repeated_stone"){
     const cut=readStoneString(brief,"multiStoneShapeMix")??readStoneString(brief,"focalStoneShape");
-    const shape=cut==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":cut==="other_fancy_cut"||cut==="custom"?readStoneString(brief,"multiStoneLayout")??"fancy cut, exact shape to confirm":cut;
+    const shape=cut==="designer_recommend"?"designer recommendation; exact shape not confirmed":cut==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":cut==="other_fancy_cut"||cut==="custom"||cut==="same_shape"||cut==="mixed_shapes"?readStoneString(brief,"multiStoneLayout")??"fancy cut, exact shape to confirm":cut;
     const coverage=readStoneString(brief,"repeatedStoneCoverage");
     const size=readStoneString(brief,"multiStoneSizeRelationship");
-    const group={role:"multiple repeated stones",type:readStoneString(brief,"multiStoneTypeMix"),
+    const group={role:"multiple repeated stones",type:readStoneString(brief,"multiStoneTypeMix")==="designer_recommend"?"designer recommendation; stone type not confirmed":readStoneString(brief,"multiStoneTypeMix"),
       color:readStoneString(brief,"focalStoneColor"),shape,
-      sizeRelationship:size==="same_size_stones"?"equal sized stones":size??readStoneString(brief,"repeatedStoneSize"),
-      relationshipToOtherStones:coverage==="full_coverage"?"continuous full circumference, 360 degree eternity ring":readStoneString(brief,"multiStoneLayout")??coverage,
+      sizeRelationship:joinBounded([size==="same_size_stones"?"equal sized stones":size,formatIndividualStoneSize(brief)],"per-stone size to confirm"),
+      relationshipToOtherStones:coverage==="full_coverage"?(readString(brief,"pieceType")==="ring"?"continuous full circumference, 360 degree eternity ring":"continuous stone coverage along full intended jeweled length"):readStoneString(brief,"multiStoneLayout")??coverage,
       orientation:readStoneString(brief,"stoneDirection"),
-      setting:(readStoneString(brief,"repeatedSettingStyle")??readStoneString(brief,"stationSetting"))?.replaceAll("_"," ")??null};
-    if(size==="center_larger_side_stones"&&logic==="multi_stone")return [{...group,role:"center",sizeRelationship:"larger center stone"},{...group,role:"side stones",sizeRelationship:"smaller side stones"}];
+      setting:(readStoneString(brief,"repeatedSettingStyle")??readStoneString(brief,"settingPreference")??readStoneString(brief,"stationSetting"))?.replaceAll("_"," ")??null};
+    if(size==="center_larger_side_stones"&&logic==="multi_stone")return [{...group,role:"center",sizeRelationship:"larger center stone; "+formatIndividualStoneSize(brief)},{...group,role:"side stones",sizeRelationship:"smaller side stones; exact individual size to confirm"}];
     return [group];
   }
 
   const type = readStoneString(brief, "focalStoneType");
   const color = readStoneString(brief, "focalStoneColor");
-  const shape = readStoneString(brief, "focalStoneShape");
+  const rawShape=readStoneString(brief,"focalStoneShape");
+  const shape=rawShape==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":rawShape==="custom"||rawShape==="other_fancy_cut"?readStoneString(brief,"stoneDirection")??rawShape:rawShape;
   const size = readStoneString(brief, "focalStoneSize");
   const setting =
-    readStoneString(brief, "stationSetting") ??
+    readStoneString(brief,"settingPreference") ?? readStoneString(brief, "stationSetting") ??
     readStoneString(brief, "repeatedSettingStyle");
   const hasRequestedCenter =
     readString(brief, "stoneLogic", 500) === "center_stone" ||
@@ -254,6 +256,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
   if (requestedLanguage && requestedLanguage !== "en") return null;
 
   const ringStructure=readString(brief,"structure",500);
+  if(typeof readOwnValue(brief,"stoneLogic")==="string"&&getIntakeIssues(brief).length)return null;
   if(ringStructure==="ring_multi_stone"||ringStructure==="ring_eternity_band"){
     const cut=readStoneString(brief,"multiStoneShapeMix");
     const coverage=readStoneString(brief,"repeatedStoneCoverage");
@@ -269,7 +272,6 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     readString(brief, "designIntent") ?? readString(payload, "designIntent");
   const designIntent =
     directDesignIntent ??
-    readString(brief, "aiSketchInstruction") ??
     joinBounded(
       [
         pieceType,
@@ -303,6 +305,10 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
         readString(brief, "customLook"),
         readString(brief, "referenceDetails"),
         readString(brief, "customUse", 500),
+        readString(brief,"mustInclude",500),
+        readString(brief,"stationNote",500),
+        readString(brief,"braceletStructureNote",500),
+        readString(brief,"chainNote",500),
       ],
       "Concept direction supplied through NOVORA guided intake.",
     ),
@@ -314,6 +320,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     materialDirection: compact([
       ...readStringList(brief, "materialDirection"),
       readString(brief, "metalDirection", 500),
+      readString(brief,"goldColor",500),
       readString(brief, "customMetalDirection", 500),
     ]),
     stones: buildStoneInput(brief),
@@ -329,16 +336,20 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
       [
         readString(brief, "stoneArrangement"),
         readString(brief, "multiStoneLayout"),
-        readStoneString(brief, "repeatedStoneCoverage")==="full_coverage"?"continuous full circumference with multiple stones on all sides":readStoneString(brief,"repeatedStoneCoverage"),
+        readStoneString(brief, "repeatedStoneCoverage")==="full_coverage"?(pieceType==="ring"?"continuous full circumference with multiple stones on all sides":"continuous stones along full intended jeweled length"):readStoneString(brief,"repeatedStoneCoverage"),
       ],
       "stone arrangement to confirm",
     ),
     dimensions: compact([
       ...readStringList(brief, "dimensions"),
       readString(brief, "sizeDirection", 500),
+      readStoneString(brief,"pieceFit")?(readString(brief,"pieceType")==="ring"?"ring size: ":"wearer size or length: ")+readStoneString(brief,"pieceFit"):null,
+      readStoneString(brief,"bandWidthDirection")?"band width: "+readStoneString(brief,"bandWidthDirection"):null,
+      readStoneString(brief,"bandProfileDirection")?"band profile: "+readStoneString(brief,"bandProfileDirection"):null,
       readString(brief, "focalStoneSize", 500),
       readString(brief, "customScale", 500),
-      readString(brief, "chainLength", 500),
+      readStoneString(brief, "chainLength"),
+      readStoneString(brief,"chainThickness")?"chain thickness: "+readStoneString(brief,"chainThickness"):null,
     ]),
     composition:
       readString(brief, "composition", 500) ??
@@ -359,6 +370,8 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     manufacturingConstraints: compact([
       ...readStringList(brief, "manufacturingConstraints"),
       readString(brief, "productionConcernNote", 500),
+      readString(brief,"mustInclude",500),
+      readStoneString(brief,"earringPairDirection")==="single_earring"?"single earring only":readStoneString(brief,"earringPairDirection")==="pair"?"matching earring pair":null,
     ]),
     referenceObservations: compact([
       ...readStringList(brief, "referenceObservations"),

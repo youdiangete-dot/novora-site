@@ -104,6 +104,11 @@ type StoredConceptBrief = {
   repeatedStoneCoverage?: string;
   repeatedStoneFeeling?: string;
   repeatedStoneSize?: string;
+  individualStoneSizeMode?:string;
+  individualStoneSize?:string;
+  settingPreference?:string;
+  pieceFit?:string;
+  goldColor?:string;
   repeatedSettingStyle?: string;
   optionalStoneDirection?: string;
   stoneDirection?: string;
@@ -376,7 +381,7 @@ export default function DesignBriefPage() {
       addChainBriefItems(items, brief);
     }
     addBriefItem(items, copy.db015, label('stoneLogic', brief.stoneLogic));
-    if (brief.stoneLogic === 'multi_stone') {
+    if (brief.stoneLogic === 'multi_stone' || brief.stoneLogic === 'repeated_stone') {
       addBriefItem(items, copy.db016, labelRequired('multiStoneTypeMix', brief.multiStoneTypeMix));
       addBriefItem(items, copy.db017, labelRequired('focalStoneColor', brief.focalStoneColor));
       addBriefItem(items, copy.db018, labelRequired('multiStoneShapeMix', brief.multiStoneShapeMix));
@@ -386,6 +391,7 @@ export default function DesignBriefPage() {
         labelRequired('multiStoneSizeRelationship', brief.multiStoneSizeRelationship),
       );
       addBriefItem(items, copy.db020, brief.multiStoneLayout?.trim() || copy.db009);
+      addBriefItem(items,locale==='zh-TW'?'單顆寶石大小':'Per-stone size',brief.individualStoneSizeMode==='designer_recommend'?(locale==='zh-TW'?'由設計師建議':'Designer recommendation'):brief.individualStoneSize?`${brief.individualStoneSize} ${brief.individualStoneSizeMode}`:copy.db009);
     }
     addBriefItem(items, copy.db021, brief.visualFocus);
     addBriefItem(items, copy.db022, label('styleDirection', brief.styleDirection));
@@ -404,10 +410,13 @@ export default function DesignBriefPage() {
       addBriefItem(items, copy.db033, brief.referenceImageNames.join(', '));
     }
     addBriefItem(items, copy.db034, brief.referenceNotes?.trim() || copy.db009);
+    addBriefItem(items,locale==="zh-TW"?"佩戴尺寸／長度":"Wearer size / length",brief.pieceFit);
+    addBriefItem(items,locale==="zh-TW"?"鑲嵌方式偏好":"Setting preference",brief.settingPreference);
+    addBriefItem(items,locale==="zh-TW"?"金屬顏色":"Metal color",brief.goldColor);
     addBriefItem(items, copy.db035, brief.mustInclude);
     addBriefItem(items, copy.db036, brief.mustAvoid);
     return items;
-  }, [brief, copy]);
+  }, [brief, copy, locale]);
 
   function validateContactFields() {
     const nextErrors: ContactErrors = {};
@@ -713,7 +722,7 @@ export default function DesignBriefPage() {
       addBriefItem(items, copy.db020, brief.multiStoneLayout?.trim() || copy.db009);
     }
 
-    if (brief.stoneLogic === 'repeated_stone') {
+    if (brief.stoneLogic === 'repeated_stone' || (brief.stoneLogic==='multi_stone'&&brief.pieceType==='ring')) {
       addBriefItem(
         items,
         copy.db049,

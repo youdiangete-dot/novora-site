@@ -9,6 +9,8 @@ import { formatMessage } from '../../../lib/i18n/format';
 import type { Dictionary } from '../../../lib/i18n/dictionaries';
 import { localizePath } from '../../../lib/i18n/routing';
 
+import { getIntakeIssues } from "../../../lib/design-intake-completeness";
+
 type ConceptCopy = Dictionary['designConcept'];
 type ConceptCopyKey = keyof ConceptCopy;
 
@@ -73,6 +75,11 @@ type StoredConceptBrief = {
   repeatedStoneCoverage: string;
   repeatedStoneFeeling: string;
   repeatedStoneSize: string;
+  individualStoneSizeMode: string;
+  individualStoneSize: string;
+  settingPreference: string;
+  pieceFit: string;
+  goldColor: string;
   repeatedSettingStyle: string;
   optionalStoneDirection: string;
   stoneDirection: string;
@@ -366,6 +373,7 @@ const stoneTypes: Option[] = [
 
 const multiStoneTypeMixes: Option[] = [
   ...stoneTypes.slice(0, -1),
+  {labelKey:'dc010',value:'designer_recommend',customLabel:['由設計師建議寶石種類','Designer recommends stone type']},
   { labelKey: 'dc181', value: 'mixed_stones' },
   { labelKey: 'dc010', value: 'not_sure' },
 ];
@@ -397,6 +405,7 @@ const cutOptions: Option[] = [
 ];
 
 const multiStoneShapeMixes: Option[] = [
+  {labelKey:'dc010',value:'designer_recommend',customLabel:['由設計師建議切割','Designer recommends cut']},
   { labelKey: 'dc199', value: 'same_shape' },
   { labelKey: 'dc200', value: 'mixed_shapes' },
   ...cutOptions.slice(0, -1),
@@ -404,6 +413,7 @@ const multiStoneShapeMixes: Option[] = [
 ];
 
 const multiStoneSizeRelationships: Option[] = [
+  {labelKey:'dc010',value:'designer_recommend',customLabel:['由設計師建議大小搭配','Designer recommends relative sizes']},
   { labelKey: 'dc201', value: 'same_size_stones' },
   { labelKey: 'dc202', value: 'center_larger_side_stones' },
   { labelKey: 'dc203', value: 'graduated_sizes' },
@@ -584,6 +594,12 @@ function DesignConceptIntake() {
   const [repeatedStoneCoverage, setRepeatedStoneCoverage] = useState('not_sure');
   const [repeatedStoneFeeling, setRepeatedStoneFeeling] = useState('not_sure');
   const [repeatedStoneSize, setRepeatedStoneSize] = useState('not_sure');
+  const [individualStoneSizeMode,setIndividualStoneSizeMode]=useState('');
+  const [individualStoneSize,setIndividualStoneSize]=useState('');
+  const [settingPreference,setSettingPreference]=useState('');
+  const [pieceFit,setPieceFit]=useState('');
+  const [goldColor,setGoldColor]=useState('');
+  const [intakeError,setIntakeError]=useState('');
   const [repeatedSettingStyle, setRepeatedSettingStyle] = useState('not_sure');
   const [optionalStoneDirection, setOptionalStoneDirection] = useState('');
   const [stoneDirection, setStoneDirection] = useState('');
@@ -780,6 +796,7 @@ function DesignConceptIntake() {
     setRepeatedStoneCoverage('not_sure');
     setRepeatedStoneFeeling('not_sure');
     setRepeatedStoneSize('not_sure');
+    setIndividualStoneSizeMode('');setIndividualStoneSize('');setSettingPreference('');
     setRepeatedSettingStyle('not_sure');
     setOptionalStoneDirection('');
     setStoneDirection('');
@@ -820,7 +837,7 @@ function DesignConceptIntake() {
     setVisualFocus('');
     setStyleDirection('not_sure');
     setSilhouette('');
-    setSizeDirection('');
+    setSizeDirection('');setPieceFit('');setGoldColor('');
     setMetalDirection('not_sure');
     setFinishDirection('not_sure');
     setBandWidthDirection('not_sure');
@@ -872,9 +889,11 @@ function DesignConceptIntake() {
   }
 
   function handleStructureChange(nextStructure: string) {
+    if(nextStructure===structure)return;
+    const preserveRepeated=(structure==="ring_multi_stone"||structure==="ring_eternity_band")&&(nextStructure==="ring_multi_stone"||nextStructure==="ring_eternity_band");
     setStructure(nextStructure);
     setSubStructure('');
-    resetStoneFields();
+    if(!preserveRepeated)resetStoneFields();
     resetStationFields();
     if (nextStructure !== 'bracelet_chain') {
       resetBraceletFields();
@@ -973,6 +992,7 @@ function DesignConceptIntake() {
     }
 
     if (needsMultiStone || needsRepeatedStone) {
+      addRequiredItem(items,locale==="zh-TW"?"單顆寶石重量／尺寸":"Per-stone size",individualStoneSizeMode==="designer_recommend"?(locale==="zh-TW"?"由設計師建議":"Designer recommendation"):individualStoneSize?`${individualStoneSize} ${individualStoneSizeMode}`:copy.dc010);
       addRequiredItem(items, copy.dc257, optionLabel(multiStoneTypeMixes, multiStoneTypeMix));
       addRequiredItem(items, copy.dc254, optionLabel(stoneColors, focalStoneColor));
       addRequiredItem(items, copy.dc258, optionLabel(multiStoneShapeMixes, multiStoneShapeMix));
@@ -1023,7 +1043,10 @@ function DesignConceptIntake() {
     addItem(items, copy.dc280, optionLabel(styleDirections, styleDirection));
     addItem(items, copy.dc281, silhouette);
     addItem(items, copy.dc282, sizeDirection);
-    if (isSimpleBand) {
+    addRequiredItem(items,locale==="zh-TW"?"佩戴尺寸／長度":"Wearer size / length",pieceFit||copy.dc010);
+    addRequiredItem(items,locale==="zh-TW"?"鑲嵌方式偏好":"Setting preference",settingPreference||copy.dc010);
+    addItem(items,locale==="zh-TW"?"金屬顏色":"Metal color",goldColor);
+    if (pieceType==="ring") {
       addRequiredItem(items, copy.dc283, optionLabel(bandWidthDirections, bandWidthDirection));
       addRequiredItem(items, copy.dc284, optionLabel(bandProfileDirections, bandProfileDirection));
       addRequiredItem(items, copy.dc285, optionLabel(engravingDirections, engravingDirection));
@@ -1099,7 +1122,7 @@ function DesignConceptIntake() {
     multiStoneShapeMix,
     multiStoneSizeRelationship,
     multiStoneTypeMix,
-    multiStoneLayout,
+    multiStoneLayout,individualStoneSizeMode,individualStoneSize,settingPreference,pieceFit,goldColor,locale,
     mustAvoid,
     mustInclude,
     needsFocalStone,
@@ -1156,13 +1179,6 @@ function DesignConceptIntake() {
   }
 
   function continueToBrief() {
-    if ((needsMultiStone||needsRepeatedStone)&&pieceType==="ring"&&
-      (repeatedStoneCoverage==="not_sure"||multiStoneShapeMix==="not_sure"||
-       ((multiStoneShapeMix==="other_fancy_cut"||multiStoneShapeMix==="custom")&&!multiStoneLayout.trim())||(repeatedStoneCoverage==="full_coverage"&&multiStoneSizeRelationship==="center_larger_side_stones"))) {
-      setActiveStep(1);
-      window.alert(locale==="zh-TW"?"請先確認多石戒的寶石切割與覆蓋範圍（全圈／半圈／正面）。其他花式切割請填寫具體形狀。":"Please specify the stone cut and coverage (full, half or front). Describe the exact shape for other fancy cuts.");
-      return;
-    }
     const conceptBrief: StoredConceptBrief = {
       pieceType,
       startSelection,
@@ -1193,7 +1209,7 @@ function DesignConceptIntake() {
       multiStoneLayout,
       repeatedStoneCoverage,
       repeatedStoneFeeling,
-      repeatedStoneSize,
+      repeatedStoneSize,individualStoneSizeMode,individualStoneSize,settingPreference,pieceFit,goldColor,
       repeatedSettingStyle,
       optionalStoneDirection,
       stoneDirection,
@@ -1230,6 +1246,8 @@ function DesignConceptIntake() {
       summaryItems,
     };
 
+    const issues=getIntakeIssues(conceptBrief as unknown as Record<string,unknown>);
+    if(issues.length){setIntakeError(issues.map(x=>locale==="zh-TW"?x.zh:x.en).join("；"));setActiveStep(issues[0].step);return;}
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(conceptBrief));
     router.push(localizePath('/design/brief', locale));
   }
@@ -1262,6 +1280,7 @@ function DesignConceptIntake() {
 
         <div className={`${styles.layout} ${activeStep === 4 ? styles.reviewLayout : ''}`}>
           <form className={styles.form}>
+            {intakeError&&<p role="alert" style={{color:"#962f25"}}>{intakeError}</p>}
             {activeStep === 0 ? (
               <section className={`${styles.panel} ${styles.stepPanel}`}>
                 <div className={styles.sectionHeading}>
@@ -1476,6 +1495,11 @@ function DesignConceptIntake() {
                         onChange={setMultiStoneSizeRelationship}
                       />
                     </div>
+                    <fieldset className={styles.fieldset}><legend>{locale==="zh-TW"?"每一顆寶石的大小":"Size of each gemstone"}</legend>
+                      <div className={styles.optionRow}>{[["ct",locale==="zh-TW"?"單顆克拉 (ct)":"Carat per stone (ct)"],["mm",locale==="zh-TW"?"單顆尺寸 (mm)":"Dimensions per stone (mm)"],["designer_recommend",locale==="zh-TW"?"由設計師建議":"Designer recommendation"]].map(([v,l])=><button key={v} type="button" aria-pressed={individualStoneSizeMode===v} className={`${styles.choiceChip} ${individualStoneSizeMode===v?styles.selectedChip:""}`} onClick={()=>{if(individualStoneSizeMode!==v)setIndividualStoneSize("");setIndividualStoneSizeMode(v);setIntakeError("");}}>{l}</button>)}</div>
+                      {individualStoneSizeMode==="ct"&&<div className={styles.optionRow}>{["0.05","0.10","0.20","0.30","0.50","0.75","1.00","1.50","2.00"].map(v=><button type="button" key={v} className={`${styles.choiceChip} ${individualStoneSize===v?styles.selectedChip:""}`} onClick={()=>setIndividualStoneSize(v)}>{v} ct</button>)}</div>}
+                      {(individualStoneSizeMode==="ct"||individualStoneSizeMode==="mm")&&<label className={styles.field}><span>{individualStoneSizeMode==="ct"?(locale==="zh-TW"?"例如 0.30（不是總克拉）":"e.g. 0.30, not total carat"):locale==="zh-TW"?"例如 5 × 3（異形鑽長×寬）":"e.g. 5 × 3 (length × width)"}</span><input value={individualStoneSize} maxLength={100} onChange={e=>{setIndividualStoneSize(e.target.value);setIntakeError("");}}/></label>}
+                    </fieldset>
                     <label className={styles.field}>
                       <span>{copy.dc260}</span>
                       <textarea
@@ -1496,7 +1520,7 @@ function DesignConceptIntake() {
                   </div>
                 ) : null}
 
-                {needsRepeatedStone ? (
+                {(needsRepeatedStone||needsMultiStone||needsFocalStone) ? (
                   <label className={styles.field}>
                     <span>{copy.dc265}</span>
                     <textarea
@@ -1507,6 +1531,7 @@ function DesignConceptIntake() {
                   </label>
                 ) : null}
 
+                {showStoneStep&&!needsManualReview&&<TextField label={locale==="zh-TW"?"鑲嵌方式／特殊要求（如四爪、包鑲、共爪）":"Setting preference or special requirements (e.g. four prongs, bezel, shared prongs)"} value={settingPreference} onChange={setSettingPreference}/>}
                 {isStationNecklace ? (
                   <section className={styles.repeatedStonePanel}>
                     <div className={styles.sectionHeading}>
@@ -1564,6 +1589,7 @@ function DesignConceptIntake() {
                   <span>{copy.dc281}</span>
                   <textarea onChange={(event) => setSilhouette(event.target.value)} value={silhouette} />
                 </label>
+                <TextField label={pieceType==="ring"?(locale==="zh-TW"?"戒圍（含港圍/美圍等制式），未知可填待確認":"Ring size and sizing system; enter unknown if undecided"):pieceType==="bracelet_bangle"?(locale==="zh-TW"?"手圍／手鏈總長（cm）":"Wrist size / bracelet length (cm)"):pieceType==="earrings"?(locale==="zh-TW"?"耳飾整體長度／直徑（mm）":"Earring length / diameter (mm)"):(locale==="zh-TW"?"吊墜尺寸／項鏈長度（mm/cm）":"Pendant dimensions / necklace length (mm/cm)")} value={pieceFit} onChange={setPieceFit}/>
                 <label className={styles.field}>
                   <span>{copy.dc334}</span>
                   <textarea onChange={(event) => setSizeDirection(event.target.value)} value={sizeDirection} />
@@ -1627,9 +1653,10 @@ function DesignConceptIntake() {
                 <div className={styles.compactGrid}>
                   <OptionField title={copy.dc343} options={metalOptions} value={metalDirection} onChange={setMetalDirection} />
                   <OptionField title={copy.dc344} options={finishOptions} value={finishDirection} onChange={setFinishDirection} />
+                  {(metalDirection==="14k_gold"||metalDirection==="18k_gold")&&<TextField label={locale==="zh-TW"?"金色（黃金／白金／玫瑰金）":"Gold color (yellow / white / rose)"} value={goldColor} onChange={setGoldColor}/>}
                 </div>
 
-                {isSimpleBand ? (
+                {pieceType==="ring" ? (
                   <section className={styles.repeatedStonePanel}>
                     <div className={styles.sectionHeading}>
                       <h2>{copy.dc345}</h2>
