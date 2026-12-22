@@ -42,6 +42,12 @@ export const POST=paidCreditSubmit({
  if(b.error||!b.data)throw Error('brief unavailable');
  return {state:data.state as Attempt['state'],receipt:{conceptBriefId:b.data.id,publicReference:b.data.public_reference,created:false}};
  },
+ resumeOwnedOrder:process.env.VERCEL_ENV==="production"?async(member,order,reference)=>{
+ const {data,error}=await db().rpc("novora_credit_resume_owned_order",{p_member:member,p_order:order,p_reference:reference});
+ if(error)throw Error("resume unavailable");
+ if(!data||!["reserved","used"].includes(data.state))return null;
+ return {state:data.state,receipt:{conceptBriefId:data.conceptBriefId,publicReference:data.publicReference,created:data.created}} as Attempt;
+ }:undefined,
  persist:async(member,order,attempt,reference)=>{
  const {data,error}=await db().rpc('novora_credit_persist_brief',{p_member:member,p_order:order,p_attempt:attempt,p_reference:reference});
  if(error)throw Error('reservation unavailable');return data as Receipt|null;

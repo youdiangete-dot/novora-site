@@ -12,6 +12,7 @@ export interface PaidSubmitDeps{
  validate(payload:Record<string,unknown>):Promise<boolean>;
  readAttempt(member:string,order:string):Promise<Attempt|null>;
  persist(member:string,order:string,attempt:string,reference:string):Promise<Receipt|null>;
+ resumeOwnedOrder?(member:string,order:string,reference:string):Promise<Attempt|null>;
  respond(receipt:Receipt):Response;
  dispatch(receipt:Receipt,payload:Record<string,unknown>):Promise<'enqueued'|'ambiguous'|'rejected'>;
 }
@@ -33,10 +34,19 @@ export function paidCreditSubmit(d:PaidSubmitDeps){return async(request:Request)
   const contact=record(snapshot.contact);const email=snapshot.customerEmail??contact?.customerEmail;
   if(typeof email!=='string'||email.trim().toLowerCase()!==member.email|| (contact?.customerEmail!==undefined && (typeof contact.customerEmail!=='string'||contact.customerEmail.trim().toLowerCase()!==member.email)))return out(403,'member_email_mismatch');
   if(!await d.validate(snapshot))return out(409,'invalid_snapshot');
-  const prior=await d.readAttempt(member.id,order);
-  if(prior?.state==='used')return exactReceipt(prior.receipt)?d.respond(prior.receipt):out(503,'inconsistent_attempt');
-  if(prior?.state==='returned')return out(409,'returned_credit_needs_new_attempt');
-  const receipt=prior?.receipt??await d.persist(member.id,order,order,newReference());
+  let receipt:Receipt|null;
+  if(d.resumeOwnedOrder){
+   const active=await d.resumeOwnedOrder(member.id,order,newReference());
+   if(!active||!exactReceipt(active.receipt))return out(503,'reservation_unavailable');
+   if(active.state==='used')return d.respond(active.receipt);
+   if(active.state!=='reserved')return out(409,'invalid_attempt_state');
+   receipt=active.receipt;
+  }else{
+   const prior=await d.readAttempt(member.id,order);
+   if(prior?.state==='used')return exactReceipt(prior.receipt)?d.respond(prior.receipt):out(503,'inconsistent_attempt');
+   if(prior?.state==='returned')return out(409,'returned_credit_needs_new_attempt');
+   receipt=prior?.receipt??await d.persist(member.id,order,order,newReference());
+  }
   if(!exactReceipt(receipt))return out(503,'reservation_unavailable');
   // Same immutable snapshot + same brief + deterministic queue key on replay.
   // Never refund on an ambiguous acknowledgement or dispatch a second paid brief.
