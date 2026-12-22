@@ -1,4 +1,6 @@
 import "server-only";
+import { answerFor, getV3Fields } from "../design-intake-v3";
+import { formatIndividualStoneSize } from "../design-intake-completeness";
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { types as nodeUtilTypes } from "node:util";
@@ -44,6 +46,7 @@ const MATERIAL_SPECIFICATION_KEYS = [
   "metalDirection",
   "finishDirection",
   "customMetalDirection",
+  "goldColor",
 ] as const;
 const GEMSTONE_SPECIFICATION_KEYS = [
   "stoneLogic",
@@ -66,9 +69,12 @@ const GEMSTONE_SPECIFICATION_KEYS = [
   "stationDetailSize",
   "stationSetting",
   "stationNote",
+  "individualStoneSizeDescription",
+  "settingPreference",
 ] as const;
 const SIZE_AND_WEAR_SPECIFICATION_KEYS = [
   "sizeDirection",
+  "pieceFit",
   "bandWidthDirection",
   "bandProfileDirection",
   "chainStyle",
@@ -90,6 +96,31 @@ const CONSTRAINT_SPECIFICATION_KEYS = [
   "customTextPattern",
   "productionConcernNote",
   "manualConfirmation",
+  "intakeVersion",
+  "intake_accent_stones",
+  "intake_center_orientation",
+  "intake_stone_count",
+  "intake_rows",
+  "intake_ring_size",
+  "intake_band_surface",
+  "intake_ring_components",
+  "intake_pendant_dimensions",
+  "intake_bail",
+  "intake_attachment",
+  "intake_chain_adjustment",
+  "intake_station_layout",
+  "intake_bracelet_fit",
+  "intake_clasp_stones",
+  "intake_links",
+  "intake_bangle_opening",
+  "intake_ear_symmetry",
+  "intake_ear_fastening",
+  "intake_ear_size",
+  "intake_custom_back",
+  "intake_style_source",
+  "intake_style_element",
+  "intake_style_boundary",
+  "intake_metal_detail",
 ] as const;
 export const COMMERCIAL_SPECIFICATION_INPUT_KEYS = [
   ...PIECE_SPECIFICATION_KEYS,
@@ -137,6 +168,8 @@ export type CommercialSpecificationDisplayItem = Readonly<{
   maxLength: number;
   multiline: boolean;
   required: boolean;
+  readOnly?: boolean;
+  labelZh?: string;
 }>;
 
 export type CommercialSpecificationConfirmationBindingClaims = Readonly<{
@@ -247,7 +280,7 @@ function hasExactKeys(
 }
 
 function specificationValueMaxLength(key: CommercialSpecificationInputKey) {
-  return LONG_SPECIFICATION_KEYS.includes(key)
+  return key.startsWith("intake_") || LONG_SPECIFICATION_KEYS.includes(key)
     ? LONG_SPECIFICATION_VALUE_MAX_LENGTH
     : DEFAULT_SPECIFICATION_VALUE_MAX_LENGTH;
 }
@@ -286,6 +319,44 @@ export function commercialSpecificationPrefillFromBrief(
       typeof value === "boolean"
     ) {
       prefill[key] = value ? "yes" : "no";
+    }
+  }
+  // Old briefs keep the prior schema and behavior. V3 briefs carry the same
+  // confirmed design facts and explicit pending/delegated status into quotation.
+  if (brief.designAnswersV3 !== undefined) {
+    prefill.intakeVersion = "v3";
+    const fields = getV3Fields(brief);
+    const original = brief.designAnswersV3;
+    for (const field of fields) {
+      const key = ("intake_" + field.id) as CommercialSpecificationInputKey;
+      if (!COMMERCIAL_SPECIFICATION_INPUT_KEYS.includes(key)) continue;
+      const answer = answerFor(original,field.id);
+      if (answer.status === "confirmed" && answer.value.trim()) {
+        prefill[key] = "Confirmed at intake: " + (field.choices?.find(c=>c[0]===answer.value)?.[2] ?? answer.value.trim());
+      } else if (answer.status === "designer_recommend") {
+        prefill[key] = "Designer recommendation pending customer confirmation";
+      } else if (field.required) {
+        prefill[key] = "Not yet confirmed";
+      }
+    }
+    const logic = brief.stoneLogic;
+    const repeated = logic === "multi_stone" || logic === "repeated_stone";
+    if (repeated) prefill.individualStoneSizeDescription = formatIndividualStoneSize(brief);
+    for(const key of ["goldColor","pieceFit","settingPreference"] as const) {
+      if (!prefill[key] && (key!=="goldColor" || /gold/i.test(prefill.metalDirection??"")) && (key!=="settingPreference" || repeated || logic==="center_stone")) prefill[key]="To confirm";
+    }
+    // Remove irrelevant legacy placeholders, never discard a meaningful note.
+    const irrelevant = new Set<string>();
+    if (logic !== "center_stone") for (const k of ["focalStoneType","focalStoneColor","focalStoneShape","focalStoneSize"]) irrelevant.add(k);
+    if (!repeated) for (const k of ["multiStoneTypeMix","multiStoneShapeMix","multiStoneSizeRelationship","multiStoneLayout","repeatedStoneCoverage","repeatedStoneFeeling","repeatedStoneSize","repeatedSettingStyle"]) irrelevant.add(k);
+    if (brief.structure !== "necklace_station") for (const k of ["stationType","stationSpacing","stationDetailSize","stationSetting","stationNote"]) irrelevant.add(k);
+    if (brief.pieceType !== "pendant_necklace" || (brief.chainIncluded === false && !String(brief.structure).startsWith("necklace"))) for (const k of ["chainStyle","chainIncluded","chainThickness","chainLength","chainNote","manualChainConfirmationRequired"]) irrelevant.add(k);
+    if (brief.pieceType !== "ring") for (const k of ["bandWidthDirection","bandProfileDirection"]) irrelevant.add(k);
+    if (brief.pieceType !== "earrings") irrelevant.add("earringPairDirection");
+    const placeholder = /^(?:not_sure|not sure|unknown|none|no|not_applicable|not applicable)$/i;
+    for (const k of irrelevant) {
+      const key = k as CommercialSpecificationInputKey;
+      if (!prefill[key] || placeholder.test(prefill[key]!)) delete prefill[key];
     }
   }
   return normalizeCommercialSpecificationInput(prefill);
@@ -344,6 +415,10 @@ export function hashCommercialSpecificationSnapshot(
 }
 
 const DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  goldColor: "Gold color",
+  pieceFit: "Wearer size / finished length",
+  individualStoneSizeDescription: "Individual stone weight / dimensions",
+  settingPreference: "Setting preference",
   pieceType: "Piece type",
   branch: "Piece direction",
   structure: "Structure",
@@ -398,6 +473,43 @@ const DISPLAY_LABELS: Readonly<Record<string, string>> = {
   manualConfirmation: "To-confirm note",
 };
 
+const V3_EXTRA_LABELS_ZH: Readonly<Record<string,string>> = {
+ goldColor:"金色",pieceFit:"佩戴尺寸／總長",individualStoneSizeDescription:"單顆寶石重量／尺寸",settingPreference:"鑲嵌要求",
+ intake_accent_stones:"配石規格",intake_center_orientation:"主石朝向及高度",intake_stone_count:"寶石數量／排列",intake_rows:"排列層數",
+ intake_ring_size:"戒圍",intake_band_surface:"戒面及刻字",intake_ring_components:"組件與疊戴",
+ intake_pendant_dimensions:"吊墜尺寸及方向",intake_bail:"穿鏈方式",intake_attachment:"扣件方式",intake_chain_adjustment:"鏈長及調節段",
+ intake_station_layout:"站鑲配置",intake_bracelet_fit:"手圍／總長",intake_clasp_stones:"扣頭鑲鑽",intake_links:"節間連接／中心裝飾",
+ intake_bangle_opening:"手鐲開口／鉸鏈",intake_ear_symmetry:"左右耳關係",intake_ear_fastening:"耳針耳迫／扣件",intake_ear_size:"耳飾大小",
+ intake_custom_back:"正背結構／固定方式",intake_style_source:"設計靈感",intake_style_element:"指定元素",intake_style_boundary:"禁忌元素",intake_metal_detail:"特殊材質和表面",
+};
+const V3_EXTRA_LABELS_EN: Readonly<Record<string,string>> = {
+ intake_accent_stones:"Accent stones",intake_center_orientation:"Center orientation / height",intake_stone_count:"Stone count / arrangement",intake_rows:"Stone rows",
+ intake_ring_size:"Ring size",intake_band_surface:"Band surface / engraving",intake_ring_components:"Components and stacking",
+ intake_pendant_dimensions:"Pendant dimensions / orientation",intake_bail:"Pendant attachment",intake_attachment:"Clasp / connection",intake_chain_adjustment:"Chain adjustment",
+ intake_station_layout:"Station layout",intake_bracelet_fit:"Bracelet size",intake_clasp_stones:"Clasp stones",intake_links:"Link connection / central decoration",
+ intake_bangle_opening:"Bangle opening / hinge",intake_ear_symmetry:"Earring arrangement",intake_ear_fastening:"Earring fastening",intake_ear_size:"Earring size",
+ intake_custom_back:"Back / fixing",intake_style_source:"Inspiration",intake_style_element:"Design elements",intake_style_boundary:"Elements to avoid",intake_metal_detail:"Special material / finish",
+};
+const immutableDesignKeys = new Set([
+ "pieceType","structure","stoneLogic","subStructure","earringPairDirection",
+ "focalStoneShape","multiStoneShapeMix","multiStoneSizeRelationship","multiStoneLayout","repeatedStoneCoverage"
+]);
+export function mergeV3SpecificationAuthority(original:CommercialSpecificationInput, submitted:CommercialSpecificationInput):CommercialSpecificationInput|null {
+ if (original.intakeVersion !== "v3") return submitted;
+ // Keep every prefilled fact. Read-only source facts may not be added/changed
+ // by a browser; quotation corrections belong in the visible editable fields or note.
+ const merged={...original,...submitted};
+ for(const k of Object.keys(submitted) as CommercialSpecificationInputKey[]) if (!(k in original) && k!=="productionConcernNote" && k!=="manualConfirmation") return null;
+ for (const key of COMMERCIAL_SPECIFICATION_INPUT_KEYS) {
+  if (key === "intakeVersion" || key.startsWith("intake_") || immutableDesignKeys.has(key)) {
+   if (submitted[key] !== undefined && submitted[key] !== original[key]) return null;
+   if (original[key]) merged[key]=original[key]; else delete merged[key];
+  }
+ }
+ // No silent deletion of a confirmed source fact. Explicit "to confirm" is
+ // accepted as a quotation-basis correction, not manufactured certainty.
+ return normalizeCommercialSpecificationInput(merged);
+}
 export function commercialSpecificationDisplayItems(
   input: CommercialSpecificationInput,
 ): CommercialSpecificationDisplayItem[] {
@@ -407,11 +519,13 @@ export function commercialSpecificationDisplayItems(
   // Always give the customer a bounded place to record a missing specification
   // detail, even when the original Concept Brief did not contain one.
   visibleKeys.add("productionConcernNote");
-  return COMMERCIAL_SPECIFICATION_INPUT_KEYS.filter((key) => visibleKeys.has(key)).map(
+  return COMMERCIAL_SPECIFICATION_INPUT_KEYS.filter((key) => visibleKeys.has(key) && key !== "intakeVersion").map(
     (key) => ({
       key,
-      label: DISPLAY_LABELS[key] ?? key,
-      value: /^[a-z0-9_]+$/.test(input[key] ?? "")
+      label: DISPLAY_LABELS[key] ?? V3_EXTRA_LABELS_EN[key] ?? key,
+      labelZh: V3_EXTRA_LABELS_ZH[key],
+      readOnly: input.intakeVersion === "v3" && (key.startsWith("intake_") || immutableDesignKeys.has(key)),
+      value: input.intakeVersion !== "v3" && /^[a-z0-9_]+$/.test(input[key] ?? "")
         ? (input[key] ?? "")
             .split("_")
             .map((part) => (/^\d+k$/.test(part) ? part.toUpperCase() : part))
@@ -777,7 +891,15 @@ export async function persistCommercialSpecificationConfirmation(
       authority.outputId !== claims.outputId
     ) return { ok: false, reason: "unavailable" };
 
-    const snapshot = buildCommercialSpecificationSnapshot(normalized.specification);
+    const sourceSpecification = commercialSpecificationPrefillFromBrief(authority.briefPayload);
+    const normalizedSpecification = sourceSpecification
+      ? mergeV3SpecificationAuthority(sourceSpecification, normalized.specification)
+      : normalized.specification;
+    if (!normalizedSpecification || (!sourceSpecification && normalized.specification.intakeVersion)) return { ok:false,reason:"invalid" };
+    // Do not accept V3 metadata injected by a caller on a legacy request.
+    if (sourceSpecification?.intakeVersion !== "v3" &&
+      Object.keys(normalized.specification).some(k=>k==="intakeVersion"||k.startsWith("intake_"))) return {ok:false,reason:"invalid"};
+    const snapshot = buildCommercialSpecificationSnapshot(normalizedSpecification);
     const specificationSha256 = hashCommercialSpecificationSnapshot(snapshot);
     const hasM3Confirmation =
       await active.repository.hasExactDesignDirectionConfirmation(
@@ -822,3 +944,4 @@ export async function persistCommercialSpecificationConfirmation(
     return { ok: false, reason: "unavailable" };
   }
 }
+

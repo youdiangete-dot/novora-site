@@ -293,3 +293,21 @@ test("customer copy keeps quotation, payment, order, CAD, and production separat
   expect(source).toContain("binding: confirmationbinding");
   expect(source).toContain("specification,");
 });
+
+test("V3 quotation basis carries per-stone, rows, clasp, material and pending status from exact brief", async () => {
+  const payload = {brief: {pieceType:"bracelet_bangle",structure:"bracelet_tennis",stoneLogic:"repeated_stone",metalDirection:"14k_gold",goldColor:"Yellow",pieceFit:"16.5 cm",individualStoneSize:"0.30",individualStoneSizeMode:"ct",settingPreference:"shared prongs",stationType:"not_sure",focalStoneType:"not_sure",designAnswersV3:{rows:{status:"confirmed",value:"double"},attachment:{status:"confirmed",value:"hidden_box"},clasp_stones:{status:"confirmed",value:"set"},stone_count:{status:"designer_recommend",value:""}}}};
+  const p=specificationModule.commercialSpecificationPrefillFromBrief(payload)!;
+  expect(p).toMatchObject({goldColor:"Yellow",pieceFit:"16.5 cm",individualStoneSizeDescription:"Per stone: 0.30 ct",intake_rows:"Confirmed at intake: Double row",intake_attachment:"Confirmed at intake: Hidden box clasp",intake_clasp_stones:"Confirmed at intake: Stone-set clasp face",intake_stone_count:"Designer recommendation pending customer confirmation"});
+  expect(p).not.toHaveProperty("stationType");
+  expect(p).not.toHaveProperty("focalStoneType");
+  const fixture=dependencies({briefPayload:payload});
+  const partial={pieceType:p.pieceType!,structure:p.structure!,productionConcernNote:"Confirm exact number of stones"};
+  await expect(specificationModule.persistCommercialSpecificationConfirmation(REFERENCE,body(partial),fixture.value)).resolves.toEqual({ok:true,status:"created"});
+  expect(fixture.writes[0]).toMatchObject({specificationSnapshot:{material:{goldColor:"Yellow"},gemstones:{individualStoneSizeDescription:"Per stone: 0.30 ct"},sizeAndWear:{pieceFit:"16.5 cm"},constraints:{intake_attachment:p.intake_attachment,intake_rows:p.intake_rows,intake_stone_count:p.intake_stone_count}}});
+  for (const change of [{intake_attachment:"Lobster clasp"},{structure:"bracelet_cuff"},{stoneLogic:"center_stone"},{intake_ear_size:"injected"}]) {
+    const attack=dependencies({briefPayload:payload});
+    await expect(specificationModule.persistCommercialSpecificationConfirmation(REFERENCE,body({...partial,...change}),attack.value)).resolves.toEqual({ok:false,reason:"invalid"});
+    expect(attack.writes).toHaveLength(0);
+  }
+});
+

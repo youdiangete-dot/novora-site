@@ -7,7 +7,9 @@ import { useI18n } from '../../../../lib/i18n/client';
 import type { Dictionary } from '../../../../lib/i18n/dictionaries';
 
 type CommercialSpecificationInputField = Readonly<{
-  key: keyof Dictionary['commercialSpecification']['fieldLabels'];
+  key: string;
+  labelZh?: string;
+  readOnly?: boolean;
   label: string;
   value: string;
   maxLength: number;
@@ -91,12 +93,15 @@ export default function CommercialSpecificationConfirmation({
                 [item.key]: event.target.value,
               })),
               required: item.required,
+              readOnly: item.readOnly,
               value: specification[item.key] ?? "",
             };
             return (
               <div key={item.key}>
-                <label htmlFor={fieldId}>{copy.fieldLabels[item.key]}</label>
-                {item.multiline ? (
+                <label htmlFor={fieldId}>{(locale==="zh-TW"?item.labelZh:undefined) ?? copy.fieldLabels[item.key as keyof Dictionary['commercialSpecification']['fieldLabels']] ?? item.label}{item.readOnly ? (locale==="zh-TW"?"（原需求；若需改動請填下方備註）":" (original design; use note for changes)") : ""}</label>
+                {item.readOnly ? (
+                  <p id={fieldId} style={{margin:"0.5em 0",whiteSpace:"pre-wrap"}}>{locale==="zh-TW" ? (item.value==="Designer recommendation pending customer confirmation"?"由設計師建議，尚待客戶確認":item.value==="Not yet confirmed"?"尚未確認":item.value.replace(/^Confirmed at intake: /,"原需求已確認：")) : item.value}</p>
+                ) : item.multiline ? (
                   <textarea {...sharedProps} rows={3} />
                 ) : (
                   <input {...sharedProps} type="text" />
@@ -129,3 +134,4 @@ export default function CommercialSpecificationConfirmation({
     </section>
   );
 }
+
