@@ -78,6 +78,7 @@ export default function CommercialSpecificationConfirmation({
       <h2 id="commercial-specification-heading">{copy.cs005}</h2>
       <p>
         {copy.cs006}</p>
+      {items.some(item=>item.key.startsWith("intake_")) && <p>{locale==="zh-TW"?"原始設計與最終規格分開保存。材質、佩戴尺寸、寶石規格與結構尚待確認時，不會產生正式報價。":"Original design intent and final specifications are saved separately. Unconfirmed material, size, stone or structural details prevent a binding quotation."}</p>}
       <form className={styles.specificationForm} onSubmit={confirm}>
         <div className={styles.specificationList}>
           {items.map((item) => {

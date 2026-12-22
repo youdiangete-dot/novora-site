@@ -311,3 +311,13 @@ test("V3 quotation basis carries per-stone, rows, clasp, material and pending st
   }
 });
 
+
+test("V3 pending structural fields can be explicitly resolved without overwriting original intake",()=>{
+ const p=specificationModule.commercialSpecificationPrefillFromBrief({brief:{pieceType:"ring",structure:"ring_center_stone",stoneLogic:"center_stone",metalDirection:"18k_gold",goldColor:"yellow",finishDirection:"high_polish",focalStoneType:"lab_diamond",focalStoneShape:"oval",focalStoneSize:"1.50 ct",pieceFit:"US 6.5",settingPreference:"bezel",designAnswersV3:{accent_stones:{status:"confirmed",value:"none"},center_orientation:{status:"designer_recommend",value:""}}}})!;
+ const pending=specificationModule.pendingCommercialQuoteFields(specificationModule.buildCommercialSpecificationSnapshot(p));
+ expect(pending).toEqual(["intake_center_orientation"]);
+ const resolved=specificationModule.mergeV3SpecificationAuthority(p,{...p,resolved_intake_center_orientation:"Low vertical bezel"})!;
+ expect(resolved.intake_center_orientation).toBe(p.intake_center_orientation);
+ expect(specificationModule.pendingCommercialQuoteFields(specificationModule.buildCommercialSpecificationSnapshot(resolved))).toEqual([]);
+ expect(specificationModule.mergeV3SpecificationAuthority(p,{...p,resolved_intake_accent_stones:"halo"})).toBeNull();
+});

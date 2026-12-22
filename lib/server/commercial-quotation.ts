@@ -6,6 +6,7 @@ import { types as nodeUtilTypes } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createSupabaseAdminClientOrNull } from "./supabase";
+import { pendingCommercialQuoteFields, hashCommercialSpecificationSnapshot, type CommercialSpecificationSnapshot } from "./commercial-specification-confirmation";
 import {
   isValidFirstPreviewAssetUuid,
   isValidFirstPreviewPublicReference,
@@ -56,6 +57,7 @@ type SpecificationConfirmation = Readonly<{
   conceptBriefId: string;
   outputId: string;
   specificationSha256: string;
+  specificationSnapshot?: unknown;
 }>;
 
 type QuotationRow = Readonly<{
@@ -419,7 +421,7 @@ export function createSupabaseCommercialQuotationRepository(
       try {
         const { data, error } = await supabase
           .from("commercial_specification_confirmations")
-          .select("id, concept_brief_id, ai_sketch_output_id, specification_sha256, confirmed_at, created_at")
+          .select("id, concept_brief_id, ai_sketch_output_id, specification_sha256, specification_snapshot, confirmed_at, created_at")
           .eq("concept_brief_id", journey.conceptBriefId)
           .eq("ai_sketch_output_id", journey.outputId)
           .order("confirmed_at", { ascending: false })
@@ -434,6 +436,7 @@ export function createSupabaseCommercialQuotationRepository(
           isValidFirstPreviewAssetUuid(confirmation.id) &&
           confirmation.concept_brief_id === journey.conceptBriefId &&
           confirmation.ai_sketch_output_id === journey.outputId &&
+          confirmation.specification_snapshot !== null && typeof confirmation.specification_snapshot === "object" &&
           typeof confirmation.specification_sha256 === "string" &&
           /^[0-9a-f]{64}$/.test(confirmation.specification_sha256)
           ? {
@@ -441,6 +444,7 @@ export function createSupabaseCommercialQuotationRepository(
               conceptBriefId: journey.conceptBriefId,
               outputId: journey.outputId,
               specificationSha256: confirmation.specification_sha256,
+              specificationSnapshot: hashCommercialSpecificationSnapshot(confirmation.specification_snapshot as CommercialSpecificationSnapshot)===confirmation.specification_sha256?confirmation.specification_snapshot:null,
             }
           : "unavailable";
       } catch {
@@ -551,7 +555,7 @@ export async function readAdminCommercialQuotation(
     if (!journey) return { ok: false, reason: "journey_unavailable" };
     const basis = await latestBasisForJourney(journey, active.repository);
     if (basis === "unavailable") return { ok: false, reason: "unavailable" };
-    if (!basis) return { ok: false, reason: "specification_unconfirmed" };
+    if (!basis || (basis.specificationSnapshot!==undefined&&pendingCommercialQuoteFields(basis.specificationSnapshot).length)) return { ok: false, reason: "specification_unconfirmed" };
     const row = await active.repository.findLatestQuotation(basis.id);
     if (row === "unavailable") return { ok: false, reason: "unavailable" };
     if (!await revalidateAdminBasis(conceptBriefId, journey, basis, active.repository)) {
@@ -603,7 +607,7 @@ export async function issueCommercialQuotation(
     if (!journey) return { ok: false, reason: "journey_unavailable" };
     const basis = await latestBasisForJourney(journey, active.repository);
     if (basis === "unavailable") return { ok: false, reason: "unavailable" };
-    if (!basis) return { ok: false, reason: "specification_unconfirmed" };
+    if (!basis || (basis.specificationSnapshot!==undefined&&pendingCommercialQuoteFields(basis.specificationSnapshot).length)) return { ok: false, reason: "specification_unconfirmed" };
     const quotationSha256 = hashCommercialQuotationSnapshot(snapshot);
     const exactRow = await active.repository.findExactQuotation(basis.id, quotationSha256);
     if (exactRow === "unavailable") return { ok: false, reason: "unavailable" };
@@ -688,7 +692,7 @@ export async function readCustomerCommercialQuotation(
       outputId,
     );
     const basis = await latestBasisForJourney(journey, active.repository);
-    if (!journey || !basis || basis === "unavailable") return null;
+    if (!journey || !basis || basis === "unavailable" || (basis.specificationSnapshot!==undefined&&pendingCommercialQuoteFields(basis.specificationSnapshot).length)) return null;
     const row = await active.repository.findLatestQuotation(basis.id);
     if (row === "unavailable" || !await revalidateAdminBasis(
       journey.conceptBriefId, journey, basis, active.repository,

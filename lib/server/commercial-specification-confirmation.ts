@@ -121,6 +121,11 @@ const CONSTRAINT_SPECIFICATION_KEYS = [
   "intake_style_element",
   "intake_style_boundary",
   "intake_metal_detail",
+  "resolved_intake_accent_stones","resolved_intake_center_orientation","resolved_intake_stone_count","resolved_intake_rows",
+  "resolved_intake_ring_size","resolved_intake_band_surface","resolved_intake_ring_components",
+  "resolved_intake_pendant_dimensions","resolved_intake_bail","resolved_intake_attachment","resolved_intake_chain_adjustment",
+  "resolved_intake_station_layout","resolved_intake_bracelet_fit","resolved_intake_clasp_stones","resolved_intake_links",
+  "resolved_intake_bangle_opening","resolved_intake_ear_symmetry","resolved_intake_ear_fastening","resolved_intake_ear_size","resolved_intake_custom_back",
 ] as const;
 export const COMMERCIAL_SPECIFICATION_INPUT_KEYS = [
   ...PIECE_SPECIFICATION_KEYS,
@@ -204,6 +209,7 @@ export interface CommercialSpecificationConfirmationRepository {
     specificationSnapshot: CommercialSpecificationSnapshot;
     specificationSha256: string;
   }>): Promise<"inserted" | "already_confirmed" | "unavailable">;
+  readLatestHash?(conceptBriefId:string,outputId:string):Promise<string|null|"unavailable">;
 }
 
 type Dependencies = Readonly<{
@@ -280,7 +286,7 @@ function hasExactKeys(
 }
 
 function specificationValueMaxLength(key: CommercialSpecificationInputKey) {
-  return key.startsWith("intake_") || LONG_SPECIFICATION_KEYS.includes(key)
+  return key.startsWith("intake_") || key.startsWith("resolved_intake_") || LONG_SPECIFICATION_KEYS.includes(key)
     ? LONG_SPECIFICATION_VALUE_MAX_LENGTH
     : DEFAULT_SPECIFICATION_VALUE_MAX_LENGTH;
 }
@@ -312,6 +318,7 @@ export function commercialSpecificationPrefillFromBrief(
   if (!brief) return null;
   const prefill: Partial<Record<CommercialSpecificationInputKey, string>> = {};
   for (const key of COMMERCIAL_SPECIFICATION_INPUT_KEYS) {
+    if(key.startsWith("resolved_intake_"))continue;
     const value = brief[key];
     if (typeof value === "string") prefill[key] = value;
     if (
@@ -339,11 +346,16 @@ export function commercialSpecificationPrefillFromBrief(
         prefill[key] = "Not yet confirmed";
       }
     }
+    // Quote-stage fields are explicitly different from the immutable creative
+    // intake. Preserve pending values, but provide a final choice field.
+    for(const key of ["metalDirection","finishDirection","pieceFit"] as const) if(!prefill[key])prefill[key]="To confirm";
     const logic = brief.stoneLogic;
     const repeated = logic === "multi_stone" || logic === "repeated_stone";
     if (repeated) prefill.individualStoneSizeDescription = formatIndividualStoneSize(brief);
+    if(logic==="center_stone"){for(const k of ["focalStoneType","focalStoneShape","focalStoneSize"] as const)if(!prefill[k])prefill[k]="To confirm";}
+    if(repeated){for(const k of ["multiStoneTypeMix","multiStoneShapeMix","individualStoneSizeDescription"] as const)if(!prefill[k])prefill[k]="To confirm";}
     for(const key of ["goldColor","pieceFit","settingPreference"] as const) {
-      if (!prefill[key] && (key!=="goldColor" || /gold/i.test(prefill.metalDirection??"")) && (key!=="settingPreference" || repeated || logic==="center_stone")) prefill[key]="To confirm";
+      if (!prefill[key] && (key!=="goldColor" || /gold/i.test(prefill.metalDirection??"") || isPending(prefill.metalDirection)) && (key!=="settingPreference" || repeated || logic==="center_stone")) prefill[key]="To confirm";
     }
     // Remove irrelevant legacy placeholders, never discard a meaningful note.
     const irrelevant = new Set<string>();
@@ -490,6 +502,9 @@ const V3_EXTRA_LABELS_EN: Readonly<Record<string,string>> = {
  intake_bangle_opening:"Bangle opening / hinge",intake_ear_symmetry:"Earring arrangement",intake_ear_fastening:"Earring fastening",intake_ear_size:"Earring size",
  intake_custom_back:"Back / fixing",intake_style_source:"Inspiration",intake_style_element:"Design elements",intake_style_boundary:"Elements to avoid",intake_metal_detail:"Special material / finish",
 };
+const isPending=(value:unknown):boolean=>typeof value!=="string"||!value.trim()||/^(?:not[_ ]sure|unknown|to confirm|not yet confirmed|designer[_ ]recommend(?:ation)?(?: pending customer confirmation)?|pending|待確認|待确认|未知|不確定|不确定|由設計師建議|由设计师建议)$/i.test(value.trim())||/\b(?:to be confirmed|designer recommendation|not yet confirmed)\b|尚待確認|待定|設計師建議|设计师建议/i.test(value);
+const resolutionSourceKeys=COMMERCIAL_SPECIFICATION_INPUT_KEYS.filter(key=>key.startsWith("resolved_intake_")).map(key=>key.slice("resolved_".length));
+const pendingEditableDesignKeys=new Set(["focalStoneShape","multiStoneShapeMix","multiStoneSizeRelationship","multiStoneLayout","repeatedStoneCoverage"]);
 const immutableDesignKeys = new Set([
  "pieceType","structure","stoneLogic","subStructure","earringPairDirection",
  "focalStoneShape","multiStoneShapeMix","multiStoneSizeRelationship","multiStoneLayout","repeatedStoneCoverage"
@@ -499,11 +514,19 @@ export function mergeV3SpecificationAuthority(original:CommercialSpecificationIn
  // Keep every prefilled fact. Read-only source facts may not be added/changed
  // by a browser; quotation corrections belong in the visible editable fields or note.
  const merged={...original,...submitted};
- for(const k of Object.keys(submitted) as CommercialSpecificationInputKey[]) if (!(k in original) && k!=="productionConcernNote" && k!=="manualConfirmation") return null;
+ for(const k of Object.keys(submitted) as CommercialSpecificationInputKey[]) {
+  if(k.startsWith("resolved_intake_")){
+    const source=k.slice("resolved_".length) as CommercialSpecificationInputKey;
+    if(!original[source]||!isPending(original[source]))return null;
+    continue;
+  }
+  if(!(k in original)&&k!=="productionConcernNote"&&k!=="manualConfirmation")return null;
+ }
  for (const key of COMMERCIAL_SPECIFICATION_INPUT_KEYS) {
   if (key === "intakeVersion" || key.startsWith("intake_") || immutableDesignKeys.has(key)) {
-   if (submitted[key] !== undefined && submitted[key] !== original[key]) return null;
-   if (original[key]) merged[key]=original[key]; else delete merged[key];
+   if (submitted[key] !== undefined && submitted[key] !== original[key] && !(pendingEditableDesignKeys.has(key)&&isPending(original[key]))) return null;
+   if(pendingEditableDesignKeys.has(key)&&isPending(original[key])&&submitted[key])merged[key]=submitted[key];
+   else if (original[key]) merged[key]=original[key]; else delete merged[key];
   }
  }
  // No silent deletion of a confirmed source fact. Explicit "to confirm" is
@@ -519,12 +542,16 @@ export function commercialSpecificationDisplayItems(
   // Always give the customer a bounded place to record a missing specification
   // detail, even when the original Concept Brief did not contain one.
   visibleKeys.add("productionConcernNote");
+  if(input.intakeVersion==="v3") for(const source of resolutionSourceKeys){
+    const k=source as CommercialSpecificationInputKey;
+    if(input[k]&&isPending(input[k]))visibleKeys.add(("resolved_"+source) as CommercialSpecificationInputKey);
+  }
   return COMMERCIAL_SPECIFICATION_INPUT_KEYS.filter((key) => visibleKeys.has(key) && key !== "intakeVersion").map(
     (key) => ({
       key,
-      label: DISPLAY_LABELS[key] ?? V3_EXTRA_LABELS_EN[key] ?? key,
-      labelZh: V3_EXTRA_LABELS_ZH[key],
-      readOnly: input.intakeVersion === "v3" && (key.startsWith("intake_") || immutableDesignKeys.has(key)),
+      label: key.startsWith("resolved_intake_") ? "Final confirmation: "+(V3_EXTRA_LABELS_EN[key.slice(9)]??key) : DISPLAY_LABELS[key] ?? V3_EXTRA_LABELS_EN[key] ?? key,
+      labelZh: key.startsWith("resolved_intake_") ? "最終確認："+(V3_EXTRA_LABELS_ZH[key.slice(9)]??key) : V3_EXTRA_LABELS_ZH[key],
+      readOnly: input.intakeVersion === "v3" && (key.startsWith("intake_") || (immutableDesignKeys.has(key)&&!(pendingEditableDesignKeys.has(key)&&isPending(input[key])))),
       value: input.intakeVersion !== "v3" && /^[a-z0-9_]+$/.test(input[key] ?? "")
         ? (input[key] ?? "")
             .split("_")
@@ -532,12 +559,54 @@ export function commercialSpecificationDisplayItems(
             .join(" ")
         : input[key] ?? "",
       maxLength: specificationValueMaxLength(key),
-      multiline: LONG_SPECIFICATION_KEYS.includes(key),
+      multiline: LONG_SPECIFICATION_KEYS.includes(key)||key.startsWith("resolved_intake_"),
       required: REQUIRED_SPECIFICATION_KEYS.includes(
         key as (typeof REQUIRED_SPECIFICATION_KEYS)[number],
       ),
     }),
   );
+}
+
+
+// A conceptual preference or explicit delegation is not a confirmed commercial
+// quote basis. Validate only relevant manufacturing/price fields, not optional
+// aesthetic inspiration. Existing V1 snapshots retain their former behavior.
+export function pendingCommercialQuoteFields(snapshot:unknown):string[] {
+ const root=snapshotOwnDataRecord(snapshot);
+ if(!root||root.specificationVersion!==COMMERCIAL_SPECIFICATION_SNAPSHOT_VERSION)return ["specification"];
+ const constraints=snapshotOwnDataRecord(root.constraints);
+ if(!constraints)return ["specification"];
+ if(constraints.intakeVersion!=="v3")return [];
+ const piece=snapshotOwnDataRecord(root.piece),material=snapshotOwnDataRecord(root.material),stones=snapshotOwnDataRecord(root.gemstones),wear=snapshotOwnDataRecord(root.sizeAndWear);
+ if(!piece||!material||!stones||!wear)return ["specification"];
+ const pending:string[]=[];
+ const required=(key:string,value:unknown)=>{if(isPending(value))pending.push(key);};
+ const physical=(key:string,value:unknown)=>{if(isPending(value)||typeof value!=="string"||!/[0-9]/.test(value))pending.push(key);};
+ const sourceOrResolved=(key:string)=>constraints[key]===undefined?undefined:isPending(constraints[key])?constraints["resolved_"+key]:String(constraints[key]).replace(/^Confirmed at intake: /,"");
+ const relevant=(key:string)=>constraints[key]!==undefined;
+ required("metalDirection",material.metalDirection);
+ if(typeof material.metalDirection==="string"&&/\b10\s*k\b|10k_gold/i.test(material.metalDirection))pending.push("metalDirection");
+ if(typeof material.metalDirection==="string"&&/gold|金/i.test(material.metalDirection))required("goldColor",material.goldColor);
+ required("finishDirection",material.finishDirection);
+ const fit=piece.pieceType==="ring"?"intake_ring_size":piece.pieceType==="bracelet_bangle"?"intake_bracelet_fit":piece.pieceType==="earrings"?"intake_ear_size":"intake_pendant_dimensions";
+ const fitValue=isPending(wear.pieceFit)?(sourceOrResolved(fit)??sourceOrResolved("intake_chain_adjustment")):wear.pieceFit;
+ physical("pieceFit",fitValue);
+ const logic=stones.stoneLogic;
+ if(logic==="center_stone"){
+  required("focalStoneType",stones.focalStoneType);required("focalStoneShape",stones.focalStoneShape);physical("focalStoneSize",stones.focalStoneSize);
+  required("settingPreference",stones.settingPreference);
+ }
+ if(logic==="multi_stone"||logic==="repeated_stone"){
+  required("multiStoneTypeMix",stones.multiStoneTypeMix);required("multiStoneShapeMix",stones.multiStoneShapeMix);
+  physical("individualStoneSizeDescription",stones.individualStoneSizeDescription);
+  required("settingPreference",isPending(stones.settingPreference)?stones.repeatedSettingStyle:stones.settingPreference);
+ }
+ for(const key of resolutionSourceKeys) {
+  if(!relevant(key) || key===fit && !isPending(wear.pieceFit))continue;
+  // All listed fields are physical/structural (not stylistic).
+  required(key,sourceOrResolved(key));
+ }
+ return [...new Set(pending)];
 }
 
 function isUsableSigningSecret(value: unknown): value is string {
@@ -764,6 +833,15 @@ export function createSupabaseCommercialSpecificationConfirmationRepository(
         return false;
       }
     },
+    async readLatestHash(conceptBriefId,outputId){
+      try{
+        const {data,error}=await supabase.from("commercial_specification_confirmations")
+          .select("specification_sha256").eq("concept_brief_id",conceptBriefId).eq("ai_sketch_output_id",outputId)
+          .order("confirmed_at",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1);
+        if(error||!Array.isArray(data))return "unavailable";
+        return data.length===0?null:typeof data[0].specification_sha256==="string"&&/^[0-9a-f]{64}$/.test(data[0].specification_sha256)?data[0].specification_sha256:"unavailable";
+      }catch{return "unavailable";}
+    },
     async insertExactConfirmation(input) {
       try {
         const { error } = await supabase
@@ -819,8 +897,25 @@ export async function prepareCommercialSpecificationConfirmation(
     outputId,
   );
   if (!authority) return null;
-  const prefill = commercialSpecificationPrefillFromBrief(authority.briefPayload);
+  let prefill = commercialSpecificationPrefillFromBrief(authority.briefPayload);
   if (!prefill) return null;
+  if(prefill.intakeVersion==="v3"){
+    const {data,error}=await supabase.from("commercial_specification_confirmations")
+      .select("specification_snapshot,specification_sha256").eq("concept_brief_id",authority.conceptBriefId).eq("ai_sketch_output_id",outputId)
+      .order("confirmed_at",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1);
+    if(!error&&data?.length===1){
+      const old=data[0].specification_snapshot;
+      const record=snapshotOwnDataRecord(old);
+      if(record?.specificationVersion===COMMERCIAL_SPECIFICATION_SNAPSHOT_VERSION){
+        const flattened=Object.assign({},...["piece","material","gemstones","sizeAndWear","constraints"].map(k=>snapshotOwnDataRecord(record[k])??{}));
+        const normalized=normalizeCommercialSpecificationInput(flattened);
+        if(normalized&&hashCommercialSpecificationSnapshot(buildCommercialSpecificationSnapshot(normalized))===data[0].specification_sha256){
+          const merged=mergeV3SpecificationAuthority(prefill,normalized);
+          if(merged)prefill=merged;
+        }
+      }
+    }
+  }
   const binding = createCommercialSpecificationConfirmationBinding(
     {
       publicReference,
@@ -898,7 +993,7 @@ export async function persistCommercialSpecificationConfirmation(
     if (!normalizedSpecification || (!sourceSpecification && normalized.specification.intakeVersion)) return { ok:false,reason:"invalid" };
     // Do not accept V3 metadata injected by a caller on a legacy request.
     if (sourceSpecification?.intakeVersion !== "v3" &&
-      Object.keys(normalized.specification).some(k=>k==="intakeVersion"||k.startsWith("intake_"))) return {ok:false,reason:"invalid"};
+      Object.keys(normalized.specification).some(k=>k==="intakeVersion"||k.startsWith("intake_")||k.startsWith("resolved_intake_"))) return {ok:false,reason:"invalid"};
     const snapshot = buildCommercialSpecificationSnapshot(normalizedSpecification);
     const specificationSha256 = hashCommercialSpecificationSnapshot(snapshot);
     const hasM3Confirmation =
@@ -935,6 +1030,10 @@ export async function persistCommercialSpecificationConfirmation(
       specificationSnapshot: snapshot,
       specificationSha256,
     });
+    if ((inserted==="inserted"||inserted==="already_confirmed")&&active.repository.readLatestHash){
+      const newest=await active.repository.readLatestHash(authority.conceptBriefId,authority.outputId);
+      if(newest!==specificationSha256)return {ok:false,reason:"unavailable"};
+    }
     if (inserted === "inserted") return { ok: true, status: "created" };
     if (inserted === "already_confirmed") {
       return { ok: true, status: "already_confirmed" };
