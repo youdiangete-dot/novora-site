@@ -38,9 +38,11 @@ import {
 } from "./openai-first-preview-client";
 import {
   createOpenAiFirstPreviewTrustedOutputEvaluator,
+  VISUAL_REVIEW_COST_RESERVE_MICROS,
 } from "./openai-first-preview-trusted-output";
 import {
   OPENAI_FIRST_PREVIEW_TIMEOUT_MS,
+  buildPrivacyMinimizedVisualReviewSpec,
   type OpenAiFirstPreviewAdapterResult,
 } from "./openai-first-preview-provider";
 
@@ -123,6 +125,9 @@ export type FirstPreviewTrustedOutputEvaluator = (
     mimeType: "image/png";
     widthPx: 1024;
     heightPx: 1024;
+    visualReviewSpec?: string | null;
+    onVisualReviewDispatched?: () => boolean;
+    onVisualReviewUsage?: (micros: number) => void;
   }>,
   context: Readonly<{ signal: AbortSignal }>,
 ) => Promise<unknown>;
@@ -231,6 +236,9 @@ async function readTrustedOutputEvidence(
   subject: FirstPreviewTrustedOutputSubject,
   imageBytes: Uint8Array,
   attemptSignal: AbortSignal,
+  visualReviewSpec: string | null,
+  onVisualReviewDispatched: () => boolean,
+  onVisualReviewUsage: (micros: number) => void,
 ): Promise<TrustedOutputEvidenceResult> {
   if (!dependencies.evaluateTrustedOutput) {
     return { ok: false, reason: "unavailable" };
@@ -283,6 +291,9 @@ async function readTrustedOutputEvidence(
               mimeType: "image/png",
               widthPx: 1024,
               heightPx: 1024,
+              visualReviewSpec,
+              onVisualReviewDispatched,
+              onVisualReviewUsage,
             },
             { signal: evaluatorController.signal },
           ),
@@ -610,6 +621,7 @@ async function runAutomaticFirstPreviewWorkerUnsafe(
   const outputId = (dependencies.outputIdSource ?? randomUUID)();
   let adapterResult: OpenAiFirstPreviewAdapterResult | null = null;
   let trustedEvidence: FirstPreviewTrustedOutputEvidence | null = null;
+  let visualReviewCostMicros = 0;
   let trustedEvidenceFailureCategory: FirstPreviewFailureCategory | null = null;
   const provider: FirstPreviewProvider = {
     async generateFirstPreview(request, context) {
@@ -651,6 +663,16 @@ async function runAutomaticFirstPreviewWorkerUnsafe(
         subject,
         imageBytes,
         context.signal,
+        buildPrivacyMinimizedVisualReviewSpec(request),
+        () => {
+          const generationCost = reconcileFirstPreviewActualCost({dispatched: true, usage: safeReadUsage(binding!)});
+          if (visualReviewCostMicros !== 0 || generationCost.actualCostMicros + VISUAL_REVIEW_COST_RESERVE_MICROS > FIRST_PREVIEW_COST_CONTRACT.perAttemptReservationLimitMicros) return false;
+          visualReviewCostMicros = VISUAL_REVIEW_COST_RESERVE_MICROS;
+          return true;
+        },
+        (micros) => {
+          if (visualReviewCostMicros > 0 && Number.isSafeInteger(micros) && micros > 0) visualReviewCostMicros = micros;
+        },
       );
       if (evidenceResult.ok === false) {
         trustedEvidenceFailureCategory = mapTrustedOutputEvidenceFailure(
@@ -703,10 +725,11 @@ async function runAutomaticFirstPreviewWorkerUnsafe(
     },
   );
 
-  const cost = reconcileFirstPreviewActualCost({
+  const generationCost = reconcileFirstPreviewActualCost({
     dispatched: runtime.providerInvoked,
     usage: safeReadUsage(binding),
   });
+  const cost = { ...generationCost, actualCostMicros: generationCost.actualCostMicros + visualReviewCostMicros };
   const providerRequestId = safeReadProviderRequestId(binding, adapterResult);
   if (providerRequestId) {
     const recorded = await dependencies.repository.recordProviderRequest(
@@ -926,7 +949,8 @@ export function createProductionAutomaticFirstPreviewWorkerDependencies(
       createFirstPreviewGeneratedAssetStore({
         authorizer: createFirstPreviewCustomerAccessAuthorizer(),
       }),
-    evaluateTrustedOutput: createOpenAiFirstPreviewTrustedOutputEvaluator(),
+    evaluateTrustedOutput: createOpenAiFirstPreviewTrustedOutputEvaluator({ requireVisualReview: true }),
+    trustedOutputEvidenceTimeoutMs: 30_000,
   };
 }
 

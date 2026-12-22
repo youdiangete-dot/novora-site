@@ -375,6 +375,23 @@ function sortJsonValue(value: JsonValue): JsonValue {
   return value;
 }
 
+export function buildPrivacyMinimizedVisualReviewSpec(request: FirstPreviewProviderRequest): string | null {
+  try {
+    if (request.contractVersion !== FIRST_PREVIEW_PROVIDER_CONTRACT_VERSION || request.purpose !== "first_preview" || request.imageCount !== 1) return null;
+    const allowed = selectAllowedHandSketchInstruction(request);
+    if (!isSupportedJsonValue(allowed) || containsSensitiveValue(allowed) || !isRecord(allowed)) return null;
+    const spec = JSON.stringify(sortJsonValue({
+      jewelry: allowed.jewelry_rendering_instructions as JsonValue,
+      stones: allowed.stone_and_setting_instructions as JsonValue,
+      motifs: allowed.motif_instructions as JsonValue,
+      views: allowed.views as JsonValue,
+      dimensions: allowed.dimension_and_scale_notes as JsonValue,
+      negative_constraints: allowed.negative_constraints as JsonValue,
+    }));
+    return Buffer.byteLength(spec, "utf8") <= 10000 ? spec : null;
+  } catch { return null; }
+}
+
 function buildOpenAiRequest(
   request: FirstPreviewProviderRequest,
 ): OpenAiImageGenerateRequest | null {
