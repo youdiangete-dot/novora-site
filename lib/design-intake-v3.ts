@@ -62,3 +62,10 @@ export function v3GenerationNotes(b:Brief):{confirmed:string[];unknown:string[];
  }
  return {confirmed,unknown,avoid};
 }
+
+/** Explicit customer delegation only; preserves every answer already supplied. */
+export function delegateUnansweredDesignFields(fields:DesignField[],answers:DesignAnswers):DesignAnswers{
+ const next={...answers};
+ for(const f of fields)if(f.required&&(!Object.prototype.hasOwnProperty.call(next,f.id)))next[f.id]={status:"designer_recommend",value:""};
+ return next;
+}

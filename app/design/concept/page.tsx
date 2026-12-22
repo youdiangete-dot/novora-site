@@ -603,6 +603,7 @@ function DesignConceptIntake() {
   const [pieceFit,setPieceFit]=useState('');
   const [goldColor,setGoldColor]=useState('');
   const [intakeError,setIntakeError]=useState('');
+  const [focusField,setFocusField]=useState<string|undefined>(undefined);
   const [designAnswersV3,setDesignAnswersV3]=useState<DesignAnswers>({});
   const [repeatedSettingStyle, setRepeatedSettingStyle] = useState('not_sure');
   const [optionalStoneDirection, setOptionalStoneDirection] = useState('');
@@ -1181,7 +1182,7 @@ function DesignConceptIntake() {
     wearability,
   ]);
 
-  const visibleSummaryItems = activeStep === 4 ? summaryItems : summaryItems.slice(0, 9);
+  const visibleSummaryItems = summaryItems;
   const canMoveForward = Boolean(pieceType);
 
   function goToNextStep() {
@@ -1189,11 +1190,11 @@ function DesignConceptIntake() {
       return;
     }
 
-    setActiveStep((step) => Math.min(step + 1, conceptSteps.length - 1));
+    setIntakeError("");setFocusField(undefined);setActiveStep((step) => Math.min(step + 1, conceptSteps.length - 1));
   }
 
   function goToPreviousStep() {
-    setActiveStep((step) => Math.max(step - 1, 0));
+    setIntakeError("");setFocusField(undefined);setActiveStep((step) => Math.max(step - 1, 0));
   }
 
   function continueToBrief() {
@@ -1265,7 +1266,7 @@ function DesignConceptIntake() {
     };
 
     const issues=getIntakeIssues(conceptBrief as unknown as Record<string,unknown>);
-    if(issues.length){setIntakeError(issues.map(x=>locale==="zh-TW"?x.zh:x.en).join("；"));setActiveStep(issues[0].step);return;}
+    if(issues.length){const issue=issues[0];setIntakeError(locale==="zh-TW"?issue.zh:issue.en);setFocusField(issue.field);setActiveStep(issue.step);setTimeout(()=>{const target=document.getElementById("design-question-"+issue.field)??document.getElementById("design-step-content");target?.scrollIntoView({behavior:"smooth",block:"start"});},50);return;}
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(conceptBrief));
     router.push(localizePath('/design/brief', locale));
   }
@@ -1286,7 +1287,7 @@ function DesignConceptIntake() {
               <button
                 className={`${styles.progressStep} ${activeStep === index ? styles.activeProgressStep : ''}`}
                 key={step.visualClass}
-                onClick={() => setActiveStep(index)}
+                onClick={() => {setIntakeError("");setFocusField(undefined);setActiveStep(index);}}
                 type="button"
               >
                 <span>{index + 1}</span>
@@ -1297,7 +1298,7 @@ function DesignConceptIntake() {
         ) : null}
 
         <div className={`${styles.layout} ${activeStep === 4 ? styles.reviewLayout : ''}`}>
-          <form className={styles.form}>
+          <form className={styles.form} id="design-step-content">
             {intakeError&&<p role="alert" style={{color:"#962f25"}}>{intakeError}</p>}
             {activeStep === 0 ? (
               <section className={`${styles.panel} ${styles.stepPanel}`}>
@@ -1459,14 +1460,12 @@ function DesignConceptIntake() {
             {activeStep === 1 ? (
               <section className={styles.selectorGroup}>
                 <div className={styles.sectionHeading}>
-                  <h2>{copy.dc235}</h2>
+                  <h2>{locale==="zh-TW"?"選擇您喜歡的寶石":"Choose the stones you love"}</h2>
                   <p>
-                    {copy.dc320}{stoneLogic ? stoneLogic.replace('_', ' ') : copy.dc321}{copy.dc322}</p>
+                    {locale==="zh-TW"?"先選擇您知道的款式和寶石，其餘細節可交給設計師。":"Choose the style and stones you know; let the designer help with the rest."}</p>
                 </div>
-                <div
-                  className={`${styles.stepVisual} ${styles[conceptSteps[1].visualClass]}`}
-                  aria-hidden="true"
-                />
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===1)} answers={designAnswersV3} onChange={(id,a)=>{setDesignAnswersV3(old=>({...old,[id]:a}));setIntakeError("");setFocusField(undefined);}} onDelegate={next=>{setDesignAnswersV3(next);setIntakeError("");setFocusField(undefined);}} focusField={focusField} zh={locale==="zh-TW"}/>
+
 
                 {!showStoneStep ? (
                   <p className={styles.helperNote}>
@@ -1583,8 +1582,6 @@ function DesignConceptIntake() {
                     />
                   </label>
                 ) : null}
-
-                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===1)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 {needsManualReview || isOtherCustom ? renderManualReviewFields() : null}
               </section>
             ) : null}
@@ -1595,10 +1592,8 @@ function DesignConceptIntake() {
                   <h2>{copy.dc332}</h2>
                   <p>{copy.dc333}</p>
                 </div>
-                <div
-                  className={`${styles.stepVisual} ${styles[conceptSteps[2].visualClass]}`}
-                  aria-hidden="true"
-                />
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===2)} answers={designAnswersV3} onChange={(id,a)=>{setDesignAnswersV3(old=>({...old,[id]:a}));setIntakeError("");setFocusField(undefined);}} onDelegate={next=>{setDesignAnswersV3(next);setIntakeError("");setFocusField(undefined);}} focusField={focusField} zh={locale==="zh-TW"}/>
+
                 <OptionField title={copy.dc280} options={styleDirections} value={styleDirection} onChange={setStyleDirection} />
                 <label className={styles.field}>
                   <span>{copy.dc279}</span>
@@ -1617,8 +1612,6 @@ function DesignConceptIntake() {
                   <span>{copy.dc291}</span>
                   <textarea onChange={(event) => setReferenceDetails(event.target.value)} value={referenceDetails} />
                 </label>
-
-                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===2)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 <section className={`${styles.repeatedStonePanel} ${styles.referencePanel}`}>
                   <div className={styles.sectionHeading}>
                     <h2>{copy.dc335}</h2>
@@ -1666,17 +1659,13 @@ function DesignConceptIntake() {
                   <h2>{copy.dc341}</h2>
                   <p>{copy.dc342}</p>
                 </div>
-                <div
-                  className={`${styles.stepVisual} ${styles[conceptSteps[3].visualClass]}`}
-                  aria-hidden="true"
-                />
+                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===3)} answers={designAnswersV3} onChange={(id,a)=>{setDesignAnswersV3(old=>({...old,[id]:a}));setIntakeError("");setFocusField(undefined);}} onDelegate={next=>{setDesignAnswersV3(next);setIntakeError("");setFocusField(undefined);}} focusField={focusField} zh={locale==="zh-TW"}/>
+
                 <div className={styles.compactGrid}>
                   <OptionField title={copy.dc343} options={metalOptions} value={metalDirection} onChange={setMetalDirection} />
                   <OptionField title={copy.dc344} options={finishOptions} value={finishDirection} onChange={setFinishDirection} />
                   {(metalDirection==="14k_gold"||metalDirection==="18k_gold")&&<TextField label={locale==="zh-TW"?"金色（黃金／白金／玫瑰金）":"Gold color (yellow / white / rose)"} value={goldColor} onChange={setGoldColor}/>}
                 </div>
-
-                <DesignIntakeV3Fields fields={v3Fields.filter(f=>f.step===3)} answers={designAnswersV3} onChange={(id,a)=>setDesignAnswersV3(old=>({...old,[id]:a}))} zh={locale==="zh-TW"}/>
                 {pieceType==="ring" ? (
                   <section className={styles.repeatedStonePanel}>
                     <div className={styles.sectionHeading}>
@@ -1905,6 +1894,7 @@ function OptionField({
             className={`${styles.choiceChip} ${value === option.value ? styles.selectedChip : ''}`}
             key={`${title}-${option.value}`}
             onClick={() => onChange(option.value)}
+            aria-pressed={value===option.value}
             type="button"
           >
             {option.customLabel?option.customLabel[locale==="zh-TW"?0:1]:copy[option.labelKey]}
