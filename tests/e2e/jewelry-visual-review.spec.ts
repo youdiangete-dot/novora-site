@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
+import sharp from "sharp";
+import { addApprovedNovoraLogo } from "../../lib/server/ai-sketch/approved-novora-logo";
 import { createOpenAiFirstPreviewTrustedOutputEvaluator, readVisualReviewVerdict } from "../../lib/server/ai-sketch/openai-first-preview-trusted-output";
 import { buildPrivacyMinimizedVisualReviewSpec } from "../../lib/server/ai-sketch/openai-first-preview-provider";
 import { buildFirstPreviewStructuredGenerationInput } from "../../lib/server/ai-sketch/first-preview-structured-input";
@@ -13,7 +15,7 @@ function chunk(name:string,data:Buffer){
 const header=Buffer.alloc(13);header.writeUInt32BE(1024);header.writeUInt32BE(1024,4);header[8]=8;header[9]=0;
 const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",deflateSync(Buffer.alloc(1025*1024))),chunk("IEND",Buffer.alloc(0))]);
 const subject={conceptBriefId:"b",jobId:"j",outputId:"o",contentSha256:createHash("sha256").update(png).digest("hex")};
-const good={identity_and_stone_layout:"pass",closed_or_open_topology_and_support:"pass",same_object_across_views:"pass",motif_and_concept_fidelity:"pass"};
+const good={identity_and_stone_layout:"pass",closed_or_open_topology_and_support:"pass",clasp_terminal_integrity:"pass",same_object_across_views:"pass",motif_and_concept_fidelity:"pass"};
 const makeResult=(data:unknown)=>({status:"completed",usage:{input_tokens:2300,output_tokens:80},output:[{type:"message",status:"completed",content:[{type:"output_text",text:JSON.stringify(data)}]}]});
 test("visual review spec retains closed loop and excludes public reference",()=>{
  const built=buildFirstPreviewStructuredGenerationInput({publicReference:"NOVORA-CB-20261222-TEST",payload:{brief:{pieceType:"bracelet_bangle",structure:"bracelet_tennis",stoneLogic:"repeated_stone",multiStoneTypeMix:"lab_diamond",multiStoneShapeMix:"cushion",multiStoneSizeRelationship:"same_size_stones",individualStoneSizeMode:"ct",individualStoneSize:"0.30",pieceFit:"16.5 cm"}}});
@@ -42,3 +44,5 @@ for(const scenario of [{name:"pass",data:good,allowed:true,expected:true},{name:
   expect(value.results.outputValidityPassed).toBe(scenario.expected);expect(calls).toBe(2);expect(charged).toBe(4170);
  });
 }
+
+test("fixed logo added in separate footer without losing artwork", async()=>{ const result=await addApprovedNovoraLogo(png); const m=await sharp(result).metadata();expect([m.width,m.height]).toEqual([1024,1024]);const {data,info}=await sharp(result).raw().toBuffer({resolveWithObject:true}); const first=data.subarray((10*1024+512)*info.channels,(10*1024+512)*info.channels+3); expect([...first]).toEqual([0,0,0]);expect(await sharp(result).extract({left:716,top:945,width:290,height:64}).stats()).toBeTruthy();});

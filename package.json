@@ -12,7 +12,8 @@
     "@vercel/queue": "0.4.0",
     "next": "16.2.12",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "sharp": "0.35.3"
   },
   "devDependencies": {
     "typescript": "latest",

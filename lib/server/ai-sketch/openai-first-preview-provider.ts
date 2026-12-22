@@ -183,8 +183,7 @@ function selectAllowedHandSketchInstruction(
       clear_annotations_and_callouts:
         instruction.sheet_style.clear_annotations_and_callouts,
       subtle_text_only_novora_watermark_or_footer_label:
-        instruction.sheet_style
-          .subtle_text_only_novora_watermark_or_footer_label,
+        false,
       concept_preview_label: instruction.sheet_style.concept_preview_label,
       disclaimer_placement: instruction.sheet_style.disclaimer_placement,
       no_cad_drawing_framing:
@@ -195,7 +194,7 @@ function selectAllowedHandSketchInstruction(
     },
     brand_placement: {
       novora_text_watermark_allowed:
-        instruction.brand_placement.novora_text_watermark_allowed,
+        false,
       official_logo_asset_path_remains_separate_if_not_documented:
         instruction.brand_placement
           .official_logo_asset_path_remains_separate_if_not_documented,
@@ -206,7 +205,7 @@ function selectAllowedHandSketchInstruction(
         instruction.brand_placement
           .logo_or_brand_mark_must_not_cover_jewelry_annotations_or_view_labels,
       placement_instruction:
-        instruction.brand_placement.placement_instruction,
+        'Do not draw any brand marks or wordmarks on this sheet; the official logo is added server-side after generation.',
     },
     views: instruction.views.map((view) => ({
       view_type: view.view_type,
@@ -414,11 +413,12 @@ function buildOpenAiRequest(
     }
 
     const prompt = [
-      "NOVORA internal first-preview image instruction.",
+      "Internal first-preview image instruction. Do not draw a wordmark, logo or company name in the image. A fixed official logo will be added outside the artwork by the server.",
       "Create exactly one AI hand-drawn jewelry concept sketch sheet.",
       "Treat the result as an early concept direction only, not CAD, a quotation, payment confirmation, order approval, production approval, or a manufacturability guarantee.",
       "Style describes the visual treatment, not a subject. Draw only subjects or symbols explicitly requested in the design instruction; do not introduce an unrequested animal, character, zodiac sign, emblem, or narrative. With no approved motif, keep the piece motif-free.",
       "Depict one fixed piece. Use one primary sketch (front or three-quarter, consistent with the requested design) that clearly shows the main stone and how its setting connects to the jewelry body. Add a second view or detail only if it represents the exact same piece: identical stone arrangement and orientation, setting type, prong count and attachment points, and metal connections. If an optional view cannot match, omit it.",
+      "For flexible closed tennis jewelry: favor a complete closed worn view and a local close-up of its actual attached clasp or link. Do not draw an unfolded whole-length strip. Never draw an isolated clasp half floating beside the strip or any unjoined component. A close-up may show the clasp open only at its functional mating interface with each half permanently joined to its own end.",
       "Do not combine different setting types or add unsupported prongs. If a setting or dimension is unspecified, show a single coherent conceptual choice without claiming it is confirmed or ready for manufacture.",
       "Use only this validated, privacy-minimized Hand Sketch Instruction JSON:",
       JSON.stringify(sortJsonValue(allowedInstruction)),

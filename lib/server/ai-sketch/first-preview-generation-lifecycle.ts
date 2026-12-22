@@ -39,7 +39,9 @@ import {
 import {
   createOpenAiFirstPreviewTrustedOutputEvaluator,
   VISUAL_REVIEW_COST_RESERVE_MICROS,
+  inspectPngContainer,
 } from "./openai-first-preview-trusted-output";
+import { addApprovedNovoraLogo } from "./approved-novora-logo";
 import {
   OPENAI_FIRST_PREVIEW_TIMEOUT_MS,
   buildPrivacyMinimizedVisualReviewSpec,
@@ -138,6 +140,7 @@ export type AutomaticFirstPreviewWorkerDependencies = Readonly<{
   createAssetStore(): FirstPreviewGeneratedAssetStore;
   evaluateTrustedOutput?: FirstPreviewTrustedOutputEvaluator;
   trustedOutputEvidenceTimeoutMs?: number;
+  applyApprovedLogo?: typeof addApprovedNovoraLogo;
   attemptTimeoutMs?: number;
   outputIdSource?: () => string;
 }>;
@@ -651,7 +654,21 @@ async function runAutomaticFirstPreviewWorkerUnsafe(
         return { outcome: "provider_failure" };
       }
 
-      const imageBytes = Buffer.from(adapterResult.imageBase64, "base64");
+      let imageBytes: Buffer = Buffer.from(adapterResult.imageBase64, "base64");
+      if (dependencies.applyApprovedLogo) {
+        const rawCheck = inspectPngContainer(imageBytes);
+        if (!rawCheck.outputValidityPassed || !rawCheck.privacyPassed) {
+          trustedEvidenceFailureCategory = rawCheck.privacyPassed ? "unsafe_output" : "privacy_failure";
+          return { outcome: "invalid_output" };
+        }
+        try {
+          imageBytes = await dependencies.applyApprovedLogo(imageBytes);
+          adapterResult = { ...adapterResult, imageBase64: imageBytes.toString("base64"), byteSize: imageBytes.byteLength };
+        } catch {
+          trustedEvidenceFailureCategory = "unsafe_output";
+          return { outcome: "invalid_output" };
+        }
+      }
       const subject: FirstPreviewTrustedOutputSubject = {
         conceptBriefId: work.conceptBriefId,
         jobId: work.jobId,
@@ -951,6 +968,7 @@ export function createProductionAutomaticFirstPreviewWorkerDependencies(
       }),
     evaluateTrustedOutput: createOpenAiFirstPreviewTrustedOutputEvaluator({ requireVisualReview: true }),
     trustedOutputEvidenceTimeoutMs: 30_000,
+    applyApprovedLogo: addApprovedNovoraLogo,
   };
 }
 
