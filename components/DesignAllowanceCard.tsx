@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-export type DesignAllowance = {freeRemaining:number|null;freeState:'available'|'reserved'|'delivered'|'unknown';creditedDesigns:number|null;paidUsable:boolean;purchaseAvailable:boolean};
+export type DesignAllowance = {freeRemaining:number|null;freeState:'available'|'reserved'|'delivered'|'unknown';creditedDesigns:number|null;paidUsable:boolean;purchaseAvailable:boolean;unlimitedTest?:boolean};
 export function parseDesignAllowance(x:unknown):DesignAllowance|null {
  if(!x||typeof x!=='object')return null;
  const v=x as Record<string,unknown>;
@@ -11,6 +11,7 @@ export function parseDesignAllowance(x:unknown):DesignAllowance|null {
 }
 export default function DesignAllowanceCard({allowance,traditional,href,briefPage=false}:{allowance:DesignAllowance|null;traditional:boolean;href:string;briefPage?:boolean}) {
  const t=(zh:string,en:string)=>traditional?zh:en;
+ if(allowance?.unlimitedTest===true) return <section aria-label={t('測試帳號','Test account')} style={{border:'1px solid #d7d5c6',background:'#f5f7f0',borderRadius:12,padding:'1rem',margin:'1rem 0'}}><strong>{t('專屬測試帳號：每日出稿次數不限','Private test account: unlimited daily designs')}</strong><p>{t('每次請等目前稿件完成再提交下一次。正常出圖品質、安全及 API 預算保護仍適用。','Finish one design before starting the next. Quality, security and API budget protections remain active.')}</p></section>;
  const exhausted=allowance?.freeState==='delivered';
  const pending=allowance?.freeState==='reserved';
  return <section aria-label={t('設計次數餘額','Design credits')} style={{border:exhausted?'2px solid #a44d43':'1px solid #d7d5c6',background:exhausted?'#fff3ef':'#f5f7f0',borderRadius:12,padding:'1rem',margin:'1rem 0'}}>

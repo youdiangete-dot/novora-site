@@ -11,9 +11,9 @@ function admin() {
   if (!client) throw Error("Member ledger unavailable");
   return client;
 }
-export async function reserveMemberSketch(memberId: string) {
+export async function reserveMemberSketch(memberId: string, ownerTest = false) {
   const attemptId = randomUUID();
-  const { data, error } = await admin().rpc("novora_reserve_member_daily_sketch", {
+  const { data, error } = await admin().rpc(ownerTest ? "novora_reserve_owner_test_sketch" : "novora_reserve_member_daily_sketch", {
     p_member_id: memberId, p_attempt_id: attemptId,
   });
   if (error || typeof data !== "boolean") throw Error("Member reservation unavailable");

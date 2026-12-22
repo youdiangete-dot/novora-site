@@ -250,7 +250,7 @@ export function createConceptBriefPostHandler(
       if (!member) return admissionError("membership_required", 401, "Sign in to use your daily design.");
       if (normalizedEmail !== member.email)
         return admissionError("member_email_mismatch", 403, "Use your verified membership email.");
-      memberAttempt = await membership.reserve(member.id);
+      memberAttempt = await membership.reserve(member.id, process.env.VERCEL_ENV==="production" && member.email==="youdiangete@gmail.com");
       if (!memberAttempt) return admissionError("daily_design_limit", 409, "Your daily free design is used or in progress.");
     } catch {
       return admissionError("quota_unavailable", 503, "We could not confirm your daily design allowance.");

@@ -972,7 +972,7 @@ export default function DesignBriefPage() {
             <div className={styles.actions}>
               <button
                 className={styles.primaryButton}
-                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0)}
+                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0 && !allowance?.unlimitedTest)}
                 onClick={() => void submitConceptBrief()}
                 type="button"
               >

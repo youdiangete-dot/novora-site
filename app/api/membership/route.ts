@@ -19,15 +19,18 @@ export async function GET(request: NextRequest) {
     if (!member || !membershipEmailAllowed(member.email)) return reply({enabled:true, authenticated:false});
     const db = createSupabaseAdminClientOrNull();
     const profile: { name?: string; phone?: string; country?: string } = {};
+    let unlimitedTest=false;
     let freeRemaining: number|null = null;
     let freeState: "available"|"reserved"|"delivered"|"unknown" = "unknown";
     let creditedDesigns: number|null = null;
     let hasControlledOrder = false;
     if (db) {
+      // The DB reserve RPC independently verifies the same confirmed account.
+      unlimitedTest=process.env.VERCEL_ENV==="production"&&member.email==="youdiangete@gmail.com";
       const today = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
       const {data:quota,error:quotaError}=await db.from("novora_member_daily_sketch")
         .select("state").eq("member_id",member.id).eq("business_day",today)
-        .in("state",["reserved","delivered"]).maybeSingle();
+        .eq("is_test",false).in("state",["reserved","delivered"]).maybeSingle();
       if(!quotaError) {
         freeRemaining=quota?0:1;
         freeState=quota?.state==="reserved"?"reserved":quota?.state==="delivered"?"delivered":"available";
@@ -60,9 +63,9 @@ export async function GET(request: NextRequest) {
       }
     }
     return reply({enabled:true,authenticated:true,email:member.email,profile,allowance:{
-      freeRemaining,freeState,creditedDesigns,
+      freeRemaining,freeState,creditedDesigns,unlimitedTest,
       paidUsable:false,
-      purchaseAvailable:member.email==="youdiangete@gmail.com"&&freeState==="delivered"&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
+      purchaseAvailable:member.email==="youdiangete@gmail.com"&&(unlimitedTest||freeState==="delivered")&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
       resetTimezone:"Asia/Taipei"
     }});
   } catch {
