@@ -199,7 +199,23 @@ function buildStoneInput(brief: Record<string, unknown>): unknown[] {
   const direct = readOwnValue(brief, "stones");
   if (Array.isArray(direct)) return direct;
 
-  if (readString(brief, "stoneLogic", 500) === "none") return [];
+  const logic=readString(brief,"stoneLogic",500);
+  const structure=readString(brief,"structure",500);
+  if(logic==="none")return [];
+  if(structure==="ring_multi_stone"||structure==="ring_eternity_band"||logic==="multi_stone"||logic==="repeated_stone"){
+    const cut=readStoneString(brief,"multiStoneShapeMix")??readStoneString(brief,"focalStoneShape");
+    const shape=cut==="benzene_hexagon"?"benzene-ring-inspired six-sided hexagonal fancy cut":cut==="other_fancy_cut"||cut==="custom"?readStoneString(brief,"multiStoneLayout")??"fancy cut, exact shape to confirm":cut;
+    const coverage=readStoneString(brief,"repeatedStoneCoverage");
+    const size=readStoneString(brief,"multiStoneSizeRelationship");
+    const group={role:"multiple repeated stones",type:readStoneString(brief,"multiStoneTypeMix"),
+      color:readStoneString(brief,"focalStoneColor"),shape,
+      sizeRelationship:size==="same_size_stones"?"equal sized stones":size??readStoneString(brief,"repeatedStoneSize"),
+      relationshipToOtherStones:coverage==="full_coverage"?"continuous full circumference, 360 degree eternity ring":readStoneString(brief,"multiStoneLayout")??coverage,
+      orientation:readStoneString(brief,"stoneDirection"),
+      setting:(readStoneString(brief,"repeatedSettingStyle")??readStoneString(brief,"stationSetting"))?.replaceAll("_"," ")??null};
+    if(size==="center_larger_side_stones"&&logic==="multi_stone")return [{...group,role:"center",sizeRelationship:"larger center stone"},{...group,role:"side stones",sizeRelationship:"smaller side stones"}];
+    return [group];
+  }
 
   const type = readStoneString(brief, "focalStoneType");
   const color = readStoneString(brief, "focalStoneColor");
@@ -237,6 +253,13 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
     readString(brief, "language", 32) ?? readString(payload, "language", 32);
   if (requestedLanguage && requestedLanguage !== "en") return null;
 
+  const ringStructure=readString(brief,"structure",500);
+  if(ringStructure==="ring_multi_stone"||ringStructure==="ring_eternity_band"){
+    const cut=readStoneString(brief,"multiStoneShapeMix");
+    const coverage=readStoneString(brief,"repeatedStoneCoverage");
+    if(!cut||!coverage||((cut==="other_fancy_cut"||cut==="custom")&&!readStoneString(brief,"multiStoneLayout")))return null;
+    if(coverage==="full_coverage"&&readStoneString(brief,"multiStoneSizeRelationship")==="center_larger_side_stones")return null;
+  }
   const rawPieceType =
     readString(brief, "pieceType", 500) ?? readString(payload, "pieceType", 500);
   const pieceType = mapPieceType(rawPieceType);
@@ -306,7 +329,7 @@ function createCoreInput(payload: unknown): Record<string, unknown> | null {
       [
         readString(brief, "stoneArrangement"),
         readString(brief, "multiStoneLayout"),
-        readString(brief, "repeatedStoneCoverage"),
+        readStoneString(brief, "repeatedStoneCoverage")==="full_coverage"?"continuous full circumference with multiple stones on all sides":readStoneString(brief,"repeatedStoneCoverage"),
       ],
       "stone arrangement to confirm",
     ),

@@ -15,6 +15,7 @@ type ConceptCopyKey = keyof ConceptCopy;
 type StoneLogic = 'none' | 'center_stone' | 'multi_stone' | 'repeated_stone' | 'optional_stone' | 'manual_review' | '';
 
 type Option = {
+  customLabel?: [string,string];
   labelKey: ConceptCopyKey;
   value: string;
   descriptionKey?: ConceptCopyKey;
@@ -389,6 +390,7 @@ const cutOptions: Option[] = [
   { labelKey: 'dc194', value: 'cushion' },
   { labelKey: 'dc195', value: 'marquise' },
   { labelKey: 'dc196', value: 'heart' },
+  { labelKey: 'dc197', value: 'benzene_hexagon', customLabel:['苯環／六角形花式切割','Benzene-ring / hexagonal fancy cut'] },
   { labelKey: 'dc197', value: 'other_fancy_cut' },
   { labelKey: 'dc198', value: 'custom' },
   { labelKey: 'dc010', value: 'not_sure' },
@@ -542,8 +544,8 @@ function DesignConceptIntake() {
   const copy = dictionary.designConcept;
   const manualReviewText = copy[manualReviewTextKey];
   const optionLabel = (options: Option[], value: string) => {
-    const key = options.find((option) => option.value === value)?.labelKey;
-    return key ? copy[key] : '';
+    const option=options.find((option)=>option.value===value);
+    return option?.customLabel?option.customLabel[locale==="zh-TW"?0:1]:option?copy[option.labelKey]:"";
   };
   const addItem = (items: SummaryItem[], label: string, value: string | undefined) => {
     if (value && value.trim() && value !== copy.dc010) items.push({ label, value });
@@ -970,7 +972,7 @@ function DesignConceptIntake() {
       addRequiredItem(items, copy.dc256, focalStoneSize.trim() || copy.dc010);
     }
 
-    if (needsMultiStone) {
+    if (needsMultiStone || needsRepeatedStone) {
       addRequiredItem(items, copy.dc257, optionLabel(multiStoneTypeMixes, multiStoneTypeMix));
       addRequiredItem(items, copy.dc254, optionLabel(stoneColors, focalStoneColor));
       addRequiredItem(items, copy.dc258, optionLabel(multiStoneShapeMixes, multiStoneShapeMix));
@@ -982,7 +984,7 @@ function DesignConceptIntake() {
       addRequiredItem(items, copy.dc260, multiStoneLayout.trim() || copy.dc010);
     }
 
-    if (needsRepeatedStone) {
+    if (needsRepeatedStone || (needsMultiStone && pieceType==="ring")) {
       addRequiredItem(items, copy.dc261, optionLabel(repeatedStoneCoverages, repeatedStoneCoverage));
       addRequiredItem(items, copy.dc262, optionLabel(repeatedStoneFeelings, repeatedStoneFeeling));
       addRequiredItem(items, copy.dc263, optionLabel(repeatedStoneSizes, repeatedStoneSize));
@@ -1154,6 +1156,13 @@ function DesignConceptIntake() {
   }
 
   function continueToBrief() {
+    if ((needsMultiStone||needsRepeatedStone)&&pieceType==="ring"&&
+      (repeatedStoneCoverage==="not_sure"||multiStoneShapeMix==="not_sure"||
+       ((multiStoneShapeMix==="other_fancy_cut"||multiStoneShapeMix==="custom")&&!multiStoneLayout.trim())||(repeatedStoneCoverage==="full_coverage"&&multiStoneSizeRelationship==="center_larger_side_stones"))) {
+      setActiveStep(1);
+      window.alert(locale==="zh-TW"?"請先確認多石戒的寶石切割與覆蓋範圍（全圈／半圈／正面）。其他花式切割請填寫具體形狀。":"Please specify the stone cut and coverage (full, half or front). Describe the exact shape for other fancy cuts.");
+      return;
+    }
     const conceptBrief: StoredConceptBrief = {
       pieceType,
       startSelection,
@@ -1454,7 +1463,7 @@ function DesignConceptIntake() {
                   </div>
                 ) : null}
 
-                {needsMultiStone ? (
+                {(needsMultiStone || needsRepeatedStone) ? (
                   <>
                     <div className={styles.compactGrid}>
                       <OptionField title={copy.dc257} options={multiStoneTypeMixes} value={multiStoneTypeMix} onChange={setMultiStoneTypeMix} />
@@ -1478,7 +1487,7 @@ function DesignConceptIntake() {
                   </>
                 ) : null}
 
-                {needsRepeatedStone ? (
+                {(needsRepeatedStone || (needsMultiStone && pieceType==="ring")) ? (
                   <div className={styles.compactGrid}>
                     <OptionField title={copy.dc261} options={repeatedStoneCoverages} value={repeatedStoneCoverage} onChange={setRepeatedStoneCoverage} />
                     <OptionField title={copy.dc262} options={repeatedStoneFeelings} value={repeatedStoneFeeling} onChange={setRepeatedStoneFeeling} />
@@ -1836,7 +1845,7 @@ function OptionField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const { dictionary } = useI18n();
+  const { dictionary, locale } = useI18n();
   const copy = dictionary.designConcept;
   return (
     <fieldset className={styles.fieldset}>
@@ -1849,7 +1858,7 @@ function OptionField({
             onClick={() => onChange(option.value)}
             type="button"
           >
-            {copy[option.labelKey]}
+            {option.customLabel?option.customLabel[locale==="zh-TW"?0:1]:copy[option.labelKey]}
           </button>
         ))}
       </div>

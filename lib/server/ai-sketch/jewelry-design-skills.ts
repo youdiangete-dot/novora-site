@@ -865,7 +865,7 @@ function assertStructuralConsistency(input: InstantPreviewAgentStructuredInput):
     /\b(center|centre|main)\b/i.test(positiveValue(stone.role) ?? ""),
   );
   if (centerStones.length > 1) fail("contradictory_input");
-  const center = centerStones[0] ?? input.stones.items[0];
+  const center = centerStones[0] ?? (isRepeatedGroup(input)?undefined:input.stones.items[0]);
   const stoneViewText = input.composition.requestedViews.filter((value) =>
     !/\b(accent|side stone)\b/i.test(value) &&
     /\b(center|centre|stone|long axis|table|face[- ](?:up|down)|stack)\b/i.test(value),
@@ -1188,6 +1188,9 @@ function boundedSettingTypes(
   return result.length > 0 ? result : ["to_confirm"];
 }
 
+function isRepeatedGroup(input:InstantPreviewAgentStructuredInput){
+  return input.stones.items.some(stone=>stone.role==="multiple repeated stones");
+}
 function buildDesignSpec(
   input: InstantPreviewAgentStructuredInput,
   consistency: ReturnType<typeof assertStructuralConsistency>,
@@ -1196,8 +1199,8 @@ function buildDesignSpec(
     input.stones.items.find((stone) =>
       /\b(center|centre|main)\b/i.test(positiveValue(stone.role) ?? ""),
     ) ??
-    input.stones.items[0];
-  const accents = input.stones.items.filter((stone) => stone !== center);
+    (isRepeatedGroup(input)?undefined:input.stones.items[0]);
+  const accents = input.stones.items.filter((stone) => stone !== center && stone.role!=="multiple repeated stones");
   const materialDirections = positiveValues(input.materials.directions);
   const dimensionRelationships = positiveValues(input.dimensions.relationships);
   const manufacturingConstraints = positiveValues(
@@ -1219,16 +1222,18 @@ function buildDesignSpec(
     unknowns.push("chain length and thickness");
   }
   const uniqueUnknowns = [...new Set(unknowns)].slice(0, 16);
-  const orientationNote = consistency.longAxis
+  const orientationNote = isRepeatedGroup(input) ? "Preserve every repeated gemstone orientation relative to its own segment; all views show the same multi-stone layout." : consistency.longAxis
     ? `Keep the directional center-stone long axis ${consistency.longAxis} in every view; never rotate it 90 degrees.`
     : "Keep the same center-stone 3D orientation in every view; do not reinterpret it between views.";
-  const tableNote = consistency.tableDirection
+  const tableNote = isRepeatedGroup(input) ? "Preserve the table orientation of each repeated gemstone and the same setting layout in all views." : consistency.tableDirection
     ? `Keep center and accent stone tables consistently ${consistency.tableDirection === "face_up" ? "face-up" : "in the specified direction"} across every view.`
     : "Keep center and accent stone table direction consistent across every view.";
   const shankNote = consistency.shankCount
     ? `Preserve exactly ${consistency.shankCount} ring shank${consistency.shankCount === 1 ? "" : "s"} in the full design and every detail.`
     : "Preserve the same ring-shank count in the full design and every detail.";
   const structureNotes = [
+    ...(isRepeatedGroup(input)?["Multiple gemstones are mandatory. No single central gemstone or solitaire substitution. Preserve requested stone sizes and all stones; exact count to confirm."] : []),
+    ...(isRepeatedGroup(input)&&/full circumference|360 degree/i.test(input.stones.arrangement??"")?["Full eternity ring: continuous gemstones around the complete 360-degree circumference, including both sides and rear. Show an oblique view and a full ring profile demonstrating continuous coverage."]:[]),
     orientationNote,
     tableNote,
     ...(input.piece.canonicalType === "ring" ? [shankNote] : []),
@@ -1351,8 +1356,8 @@ function buildDesignSpec(
         : "none specified",
       repeated_stones: joinOrUnknown(
         input.stones.items
-          .filter((stone) => (stone.quantity ?? 0) > 1)
-          .map((stone) => `${stone.quantity} × ${joinOrUnknown([
+          .filter((stone) => stone.role==="multiple repeated stones" || (stone.quantity ?? 0) > 1)
+          .map((stone) => `${stone.quantity ? stone.quantity+" × " : "Multiple stones, exact count to confirm: "}${joinOrUnknown([
             positiveValue(stone.type),
             positiveValue(stone.shape),
           ], "stone")}`),
@@ -1467,7 +1472,7 @@ function buildHandSketchInstruction(
       view_type: "main_hero_view",
       required: true,
       instruction:
-        "Main front view of the complete design; preserve stone orientation, table direction, setting, shank count, and motif placement.",
+        isRepeatedGroup(input) ? "Main three-quarter view showing multiple gemstones and arrangement; never substitute one center stone." : "Main front view of the complete design; preserve stone orientation, table direction, setting, shank count, and motif placement.",
     },
     {
       view_type: "optional_side_profile_view",
@@ -1477,16 +1482,16 @@ function buildHandSketchInstruction(
     },
     {
       view_type: "optional_top_or_detail_view",
-      required: consistency.stacking,
+      required: consistency.stacking || isRepeatedGroup(input),
       instruction: consistency.stacking
         ? consistency.tableDirection === "face_up"
           ? "Front-facing stacking elevation only; keep the center stone face-up and visible, preserve all shanks, and show clear left-right relationships."
           : "Front-facing stacking elevation only; preserve the unknown or explicitly supplied stone-table direction, preserve all shanks, and show clear left-right relationships."
-        : "Optional top or structural detail view of the same design.",
+        : isRepeatedGroup(input)?"Full design top or reverse view verifying multiple stones and requested coverage.":"Optional top or structural detail view of the same design.",
     },
     {
       view_type: "stone_setting_detail_view_if_needed",
-      required: designSpec.stones.center_stone !== "none specified",
+      required: designSpec.stones.center_stone !== "none specified" || isRepeatedGroup(input),
       instruction:
         "Enlarged structural detail of the same stone and setting orientation; preserve prong count and keep prongs outside the stone body.",
     },
@@ -1531,6 +1536,7 @@ function buildHandSketchInstruction(
     ? "main front view plus front-facing stacking elevation and enlarged structural detail"
     : "main front view plus consistent optional profile and enlarged structural detail";
   instruction.negative_constraints = [...new Set([
+    ...(isRepeatedGroup(input)?["No solitaire or single main stone substitution; preserve every requested repeated stone and coverage."]:[]),
     "no 90-degree center-stone rotation between views",
     "no inconsistent center or accent stone-table direction",
     "no prong passing through a stone and no unexplained prong-count change",
