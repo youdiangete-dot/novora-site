@@ -3,6 +3,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { hasMemberSketchReservation, settleMemberSketch } from "../member-daily-sketch";
 import { membershipRequired } from "../membership-session";
+import { isolatedPaidEnabled,isolatedEntitlements } from "../design-credit/paid-entitlement-adapter";
+import type { PaidEntitlement } from "../design-credit/queue-paid-entitlement";
 
 import { send } from "@vercel/queue";
 
@@ -85,6 +87,7 @@ export type FirstPreviewQueueConsumerDependencies = Readonly<{
   reserveAttempt?: typeof reserveAutomaticFirstPreviewPreparedAttempt;
   runWorker?: typeof runAutomaticFirstPreviewWorker;
   jobIdSource?: () => string;
+  paidEntitlement?: PaidEntitlement;
   membership?: Readonly<{
     required: () => boolean;
     hasReservation: typeof hasMemberSketchReservation;
@@ -426,12 +429,17 @@ export async function consumeFirstPreviewQueueMessage(
   const member = dependencies.membership ?? {
     required: membershipRequired, hasReservation: hasMemberSketchReservation, settle: settleMemberSketch,
   };
+  const paid = dependencies.paidEntitlement ?? (isolatedPaidEnabled()?isolatedEntitlements:null);
+  const paidState=paid?await paid.classify(briefId):"none";
+  if(paidState==="used"||paidState==="returned")return {status:"acknowledged",disposition:"duplicate"};
+  const paidGate=paidState==="reserved";
   const membershipActive = member.required();
   const hasMemberReservation = membershipActive && await member.hasReservation(briefId);
   // Existing guest pilot remains intact in controlled mode, but every member
   // reservation must still be settled on the same brief.
-  const memberGate = membershipActive &&
+  const memberGate = !paidGate && membershipActive &&
     (process.env.NOVORA_MEMBERSHIP_CONTROLLED !== "true" || hasMemberReservation);
+  if (paidGate && hasMemberReservation) throw Error('ambiguous entitlement');
   if (memberGate && !hasMemberReservation) {
     return { status: "acknowledged", disposition: "permanent_failure" };
   }
@@ -450,6 +458,7 @@ export async function consumeFirstPreviewQueueMessage(
     jobIdSource: dependencies.jobIdSource,
   });
   if (!reservation.ok) {
+    if(paidGate&&paid)await paid.reconcile(briefId);
     if (memberGate) {
       if (await repository.findCustomerReadyOutput(briefId)) {
         await member.settle({ briefId }, "delivered");
@@ -467,12 +476,15 @@ export async function consumeFirstPreviewQueueMessage(
   )(reservation.work, workerDependencies);
 
   if (workerResult.status === "ready") {
+    if(paidGate&&paid){if(await paid.reconcile(briefId)!=='used')throw Error('paid ready settlement unavailable');}
     if (memberGate) await member.settle({ briefId }, "delivered");
     return { status: "acknowledged", disposition: "completed" };
   }
   if (workerResult.status === "duplicate") {
+    if(paidGate&&paid)await paid.reconcile(briefId);
     return { status: "acknowledged", disposition: "duplicate" };
   }
+  if(paidGate&&paid)await paid.reconcile(briefId);
   if (memberGate) {
     const persisted = await repository.findJobById(reservation.work.jobId);
     if (persisted && ["failed", "timed_out", "cancelled"].includes(persisted.status)) {
@@ -481,3 +493,4 @@ export async function consumeFirstPreviewQueueMessage(
   }
   return { status: "acknowledged", disposition: "terminal_failure" };
 }
+

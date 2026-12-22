@@ -552,3 +552,26 @@ test("Queue configuration binds the exact private route and preserves build comm
   expect(route).toContain('consumeFirstPreviewQueueMessage');
   expect(route).not.toContain("deliveryCount");
 });
+
+test("paid closed entitlement cannot dispatch a new first-preview job",async()=>{
+ for(const state of ["used","returned"] as const){
+  const result=await modules.queue.consumeFirstPreviewQueueMessage(validMessage(),{
+   paidEntitlement:{classify:async()=>state,reconcile:async()=>{throw Error("closed attempt");}},
+   createRepository:()=>{throw Error("no job must be created");}
+  });
+  expect(result).toEqual({status:"acknowledged",disposition:"duplicate"});
+ }
+});
+test("paid first preview reconciles exact result without touching free allowance",async()=>{
+ const target=repository();const providerCalls={value:0},storageCalls={value:0};let paidUsed=false;
+ const deps={
+  createRepository:()=>target,createWorkerDependencies:(r:typeof target)=>workerDependencies(r,providerCalls,storageCalls),
+  jobIdSource:()=>JOB_1_ID,
+  paidEntitlement:{classify:async()=>paidUsed?"used" as const:"reserved" as const,
+    reconcile:async()=>{if(await target.findCustomerReadyOutput(BRIEF_ID)){paidUsed=true;return "used" as const;}return "unresolved" as const;}},
+  membership:{required:()=>true,hasReservation:async()=>false,settle:async()=>{throw Error("free allowance must not settle");}}
+ };
+ expect(await modules.queue.consumeFirstPreviewQueueMessage(validMessage(),deps)).toEqual({status:"acknowledged",disposition:"completed"});
+ expect(await modules.queue.consumeFirstPreviewQueueMessage(validMessage(),deps)).toEqual({status:"acknowledged",disposition:"duplicate"});
+ expect(providerCalls.value).toBe(1);expect(storageCalls.value).toBe(1);expect(paidUsed).toBe(true);
+});
