@@ -3,7 +3,7 @@ import {paidEntitlements,type PaidState} from './queue-paid-entitlement';
 import {membershipEnvironmentBound} from '../membership-session';
 import {createSupabaseAdminClientOrNull} from '../supabase';
 export function isolatedPaidEnabled(){
- return process.env.VERCEL_ENV==='preview'&&membershipEnvironmentBound()&&process.env.NOVORA_ISOLATED_PAID_CONSUME_ENABLED==='true';
+ return membershipEnvironmentBound()&&((process.env.VERCEL_ENV==='preview'&&process.env.NOVORA_ISOLATED_PAID_CONSUME_ENABLED==='true')||(process.env.VERCEL_ENV==='production'&&process.env.NOVORA_DESIGN_CREDIT_CONTROLLED_ENABLED==='true'&&process.env.NOVORA_FORMAL_PAID_CONSUME_ENABLED==='true'));
 }
 function db(){
  if(!isolatedPaidEnabled())throw Error('isolated only');

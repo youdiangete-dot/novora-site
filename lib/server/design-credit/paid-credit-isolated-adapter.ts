@@ -1,28 +1,31 @@
-// Candidate adapter only. Keep this route disabled until isolated queue
-// settlement/reconciliation is verified. Never activate on formal merchant DB.
+// Explicit scope separation: controlled formal owner only or isolated preview.
+// Each independent switch remains default-off.
 import { paidCreditSubmit,type Receipt,type Attempt } from './paid-credit-submit';
 import { NextRequest,NextResponse } from 'next/server';
 import { createSupabaseAdminClientOrNull } from '../supabase';
-import { membershipEnvironmentBound,MEMBER_SESSION,verifyMemberToken } from '../membership-session';
+import { membershipEnvironmentBound,membershipEmailAllowed,MEMBER_SESSION,verifyMemberToken } from '../membership-session';
 import { validateConceptBriefSubmission } from '../concept-brief-validation';
 import { validateReferenceSubmission } from '../reference-submission';
 import { attachFirstPreviewCustomerSessionCookie } from '../ai-sketch/instant-first-preview-feature-flag';
 import { FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME } from '../ai-sketch/first-preview-customer-access-contract';
 import { buildFirstPreviewStructuredGenerationInput } from '../ai-sketch/first-preview-structured-input';
 import { triggerAutomaticFirstPreviewAfterPersistence } from '../ai-sketch/first-preview-automatic-trigger';
-const isolated=()=>process.env.VERCEL_ENV==='preview'&&membershipEnvironmentBound()&&process.env.NOVORA_ISOLATED_PAID_CONSUME_ENABLED==='true'&&process.env.NOVORA_INSTANT_PREVIEW_AGENT_ENABLED==='true'&&process.env.NOVORA_FIRST_PREVIEW_QUEUE_EXECUTION_CONFIRMED==='true';
-function db(){if(!isolated())throw Error('isolated only');const client=createSupabaseAdminClientOrNull();if(!client)throw Error('database unavailable');return client;}
+const isolated=()=>process.env.VERCEL_ENV==='preview'&&membershipEnvironmentBound()&&process.env.NOVORA_ISOLATED_PAID_CONSUME_ENABLED==='true';
+const formal=()=>process.env.VERCEL_ENV==='production'&&membershipEnvironmentBound()&&process.env.NOVORA_DESIGN_CREDIT_CONTROLLED_ENABLED==='true'&&process.env.NOVORA_FORMAL_PAID_CONSUME_ENABLED==='true';
+const enabled=()=>(isolated()||formal())&&process.env.NOVORA_INSTANT_PREVIEW_AGENT_ENABLED==='true'&&process.env.NOVORA_FIRST_PREVIEW_QUEUE_EXECUTION_CONFIRMED==='true';
+const environment=()=>formal()?'production':'sandbox';
+function db(){if(!enabled())throw Error('paid consume disabled');const client=createSupabaseAdminClientOrNull();if(!client)throw Error('database unavailable');return client;}
 async function readOrder(member:string,order:string){
- const c=db();const {data,error}=await c.from('novora_credit_order').select('id,draft_id,revision,member_id,environment,sku,amount_minor,currency').eq('id',order).eq('member_id',member).eq('environment','sandbox').maybeSingle();
+ const c=db();const {data,error}=await c.from('novora_credit_order').select('id,draft_id,revision,member_id,environment,sku,amount_minor,currency').eq('id',order).eq('member_id',member).eq('environment',environment()).maybeSingle();
  if(error)throw Error('order unavailable');
- if(!data||data.member_id!==member||data.environment!=='sandbox'||data.sku!=='design-one-v1'||data.amount_minor!==13000||data.currency!=='TWD')return null;
+ if(!data||data.member_id!==member||data.environment!==environment()||data.sku!=='design-one-v1'||data.amount_minor!==13000||data.currency!=='TWD')return null;
  const grant=await c.from('novora_credit_grant').select('order_id').eq('order_id',order).maybeSingle();
  if(grant.error)throw Error('grant unavailable');return grant.data?data:null;
 }
 const response=(receipt:Receipt)=>attachFirstPreviewCustomerSessionCookie(NextResponse.json({ok:true,...receipt},{headers:{'Cache-Control':'private, no-store'}}),{persisted:true,conceptBriefId:receipt.conceptBriefId,publicReference:receipt.publicReference});
 export const POST=paidCreditSubmit({
- enabled:isolated,
- member:async req=>verifyMemberToken((req as NextRequest).cookies.get(MEMBER_SESSION)?.value),
+ enabled,
+ member:async req=>{const member=await verifyMemberToken((req as NextRequest).cookies.get(MEMBER_SESSION)?.value);return member&&(!formal()||(membershipEmailAllowed(member.email)&&member.email==='youdiangete@gmail.com'&&member.id==='64e3cf16-7cf6-4701-bf35-44ce1942399d'))?member:null;},
  readSettled:async(member,order)=>{
  const owned=await readOrder(member,order);if(!owned)return null;
  const {data,error}=await db().from('novora_credit_draft_snapshot').select('payload').eq('member_id',member).eq('draft_id',owned.draft_id).eq('revision',owned.revision).maybeSingle();

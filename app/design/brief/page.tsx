@@ -287,6 +287,9 @@ export default function DesignBriefPage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [resumeError, setResumeError] = useState('');
   const [sandboxCreditState, setSandboxCreditState] = useState<'pending' | 'settled' | null>(null);
+  const [resumeOrder,setResumeOrder]=useState<string|null>(null);
+  const [paidResumeBusy,setPaidResumeBusy]=useState(false);
+  const [paidResumeMessage,setPaidResumeMessage]=useState('');
   const [resumeReferences, setResumeReferences] = useState<{ count: number; names: string[] } | null>(null);
   const [originalReferencesMissing,setOriginalReferencesMissing]=useState(false);
   const [restoringReferences,setRestoringReferences]=useState(false);
@@ -310,6 +313,7 @@ export default function DesignBriefPage() {
           setContactFields(result.contact);
           setResumeReferences(result.references);
           setSandboxCreditState(result.state);
+          setResumeOrder(order[0]);
         })
         .catch((error: unknown) => {
           if (!controller.signal.aborted) {
@@ -510,6 +514,20 @@ export default function DesignBriefPage() {
         ? formatMessage(copy.db040, { value0: nextFiles.length, value1: nextFiles.length === 1 ? '' : 's' })
         : '',
     );
+  }
+
+  async function continuePaidDesign(){
+    if(!resumeOrder||sandboxCreditState!=='settled'||paidResumeBusy||mustReselectReferences)return;
+    setPaidResumeBusy(true);setPaidResumeMessage('');
+    try{
+      const response=await fetch('/api/design-credit/consume',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({orderId:resumeOrder}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
+      const receipt=await response.json();
+      if(!response.ok||receipt.ok!==true||typeof receipt.publicReference!=='string'||!/^NOVORA-CB-\d{8}-[A-Z0-9]{4}$/.test(receipt.publicReference)){
+        setPaidResumeMessage(locale==='zh-TW'?'目前無法開始出稿，已核驗的付款不會重複扣款。請稍後用原訂單重試，勿再次付款。':'Could not start the sketch. Your verified payment will not be charged again. Retry this same order later without making another payment.');return;
+      }
+      router.push(localizePath(`/design/preview/${receipt.publicReference}`,locale));
+    }catch{setPaidResumeMessage(locale==='zh-TW'?'連線暫時中斷，請用同一筆訂單重試，勿再次付款。':'Connection interrupted. Retry the same order without paying again.');}
+    finally{setPaidResumeBusy(false);}
   }
 
   async function submitConceptBrief(paymentTrial = false) {
@@ -954,7 +972,10 @@ export default function DesignBriefPage() {
               {sandboxCreditState === 'pending' && <button type="button" onClick={() => window.location.reload()}>
                 {locale === 'zh-TW' ? '重新確認付款狀態' : 'Check payment status again'}
               </button>}
-              <p>{locale === 'zh-TW' ? '這是受控付款驗收，不會啟動出稿。' : 'This is the controlled payment acceptance. No image will be generated.'}</p>
+              {sandboxCreditState==='settled' && process.env.NEXT_PUBLIC_NOVORA_FORMAL_PAID_CONSUME_BUTTON==='true' && !mustReselectReferences
+                ? <button type="button" disabled={paidResumeBusy} onClick={()=>void continuePaidDesign()}>{paidResumeBusy?(locale==='zh-TW'?'處理中…':'Processing…'):(locale==='zh-TW'?'使用已付款的次數，繼續原設計':'Continue original design with paid credit')}</button>
+                : <p>{locale === 'zh-TW' ? '這是受控付款驗收，不會自動啟動出稿。' : 'This is the controlled payment acceptance. No automatic image will be generated.'}</p>}
+              {paidResumeMessage&&<p role="alert">{paidResumeMessage}</p>}
             </div>}
             {process.env.NEXT_PUBLIC_NOVORA_MPG_CONTROLLED_BUTTON === 'true' && allowance?.purchaseAvailable === true && sandboxCreditState === null &&
               contactFields.customerEmail.trim().toLowerCase() === 'youdiangete@gmail.com' && (
