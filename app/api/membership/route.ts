@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
   const client = getMembershipClient();
   if (!client) return reply({ message: "Membership is not open yet." }, 503);
 
-  let body: { action?: string; email?: unknown; code?: unknown };
+  let body: { action?: string; email?: unknown; code?: unknown; password?: unknown };
   try {
     const raw = await request.text();
     if (raw.length > 1024) return reply({ message: "Invalid request." }, 400);
@@ -101,16 +101,27 @@ export async function POST(request: NextRequest) {
 
   if (!membershipEmailAllowed(email)) return reply({ message: "Membership is currently limited to invited testers." }, 403);
   try {
-    if (body.action === "send") {
-      const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    if (body.action === "send" || body.action === "send-reset") {
+      const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: body.action==="send" } });
       if (error) return reply({ message: "Unable to send a code. Try again later." }, 429);
       return reply({ ok: true });
     }
-    if (body.action !== "verify" || !isMemberEmailOtp(body.code))
+    const settingPassword=body.action==="verify-password";
+    const passwordLogin=body.action==="password";
+    const password=typeof body.password==="string"?body.password:"";
+    if((settingPassword||passwordLogin)&&(password.length<10||password.length>72||Buffer.byteLength(password,"utf8")>72))
+      return reply({message:"Use a password of 10–72 characters (at most 72 UTF-8 bytes)."},400);
+    if(!passwordLogin&&((body.action!=="verify"&&!settingPassword)||!isMemberEmailOtp(body.code)))
       return reply({ message: "Enter the full code from your email." }, 400);
-    const { data, error } = await client.auth.verifyOtp({ email, token: body.code, type: "email" });
+    const {data,error}=passwordLogin
+      ? await client.auth.signInWithPassword({email,password})
+      : await client.auth.verifyOtp({email,token:String(body.code),type:"email"});
     if (error || !data.session || !data.user?.email_confirmed_at)
-      return reply({ message: "Code invalid or expired." }, 401);
+      return reply({ message: "Sign-in credentials invalid or expired." }, 401);
+    if(settingPassword){
+      const changed=await client.auth.updateUser({password});
+      if(changed.error||changed.data.user?.id!==data.user.id) return reply({message:"Unable to set password. Request a fresh email code."},400);
+    }
     const response = reply({ ok: true });
     response.cookies.set(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_NAME, "", { ...sessionCookie, sameSite:"strict", maxAge:0 });
     response.cookies.set(MEMBER_SESSION, data.session.access_token, {
