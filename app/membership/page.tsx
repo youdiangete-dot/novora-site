@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 export default function Membership() {
   const [status, setStatus] = useState<"loading" | "off" | "guest" | "member">("loading");
   const [email, setEmail] = useState("");
+  const [displayName,setDisplayName]=useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -17,6 +18,7 @@ export default function Membership() {
       if (!r.ok) throw Error();
       const x = await r.json();
       setStatus(!x.enabled ? "off" : x.authenticated ? "member" : "guest");
+      if (x.authenticated && typeof x.email === "string") {setEmail(x.email);setDisplayName(typeof x.profile?.name === "string" ? x.profile.name : "");}
     }).catch(() => { setStatus("off"); });
   }, []);
   async function request(action: "send" | "verify" | "logout") {
@@ -27,9 +29,9 @@ export default function Membership() {
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, email, code }),
       });
       if (!result.ok) throw Error();
-      if (action === "logout") { setStatus("guest"); setSent(false); setCode(""); setEmail(""); }
+      if (action === "logout") { setStatus("guest"); setSent(false); setCode(""); setEmail(""); setDisplayName(""); window.dispatchEvent(new Event("novora:member-changed")); }
       if (action === "send") { setSent(true); setMessage("請將最新郵件裡的完整驗證碼填入此分頁。"); }
-      if (action === "verify") { setStatus("member"); setCode(""); }
+      if (action === "verify") { setStatus("member"); setCode(""); window.dispatchEvent(new Event("novora:member-changed")); }
     } catch {
       setMessage(action === "verify" ? "驗證未完成，請確認驗證碼或稍後再試。" : "暫時無法完成，請稍後再試。");
     } finally { setBusy(false); }
@@ -37,7 +39,7 @@ export default function Membership() {
   const submit = (e: FormEvent) => { e.preventDefault(); void request(sent ? "verify" : "send"); };
   return (
     <main className="container" lang="zh-Hant" style={{ maxWidth: 640, paddingBlock: "4rem" }}>
-      <h1>登入／註冊</h1>
+      <h1>{status === "member" ? "會員中心" : "登入／註冊"}</h1>
       {status === "loading" && <p role="status">正在讀取會員狀態⋯</p>}
       {status === "off" && <p>會員功能尚未開放。您仍可使用既有設計需求流程。</p>}
       {status === "guest" && <form onSubmit={submit}>
@@ -50,7 +52,7 @@ export default function Membership() {
         <button type="submit" disabled={busy} className="btn">{sent ? "驗證並登入" : "寄送驗證碼"}</button>
         {sent && <button type="button" disabled={busy} onClick={() => { setSent(false); setCode(""); setMessage(""); }}>更換信箱</button>}
       </form>}
-      {status === "member" && <p>已登入。<button type="button" disabled={busy} onClick={() => void request("logout")}>登出</button></p>}
+      {status === "member" && <p>已登入{displayName ? "："+displayName : ""}。{email && <span>（{email}）</span>} <button type="button" disabled={busy} onClick={() => void request("logout")}>登出</button></p>}
       <p role="status">{message}</p>
       <p><Link href={hasDraft ? "/design/brief" : "/design/start"}>{hasDraft ? "回到這個分頁的設計草稿" : "開始設計需求"}</Link></p>
       <h2 id="design-uses">設計次數</h2>

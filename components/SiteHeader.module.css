@@ -141,3 +141,9 @@
     font-size: 0.9rem;
   }
 }
+
+.memberIdentity { display:inline-flex;align-items:center;gap:.35rem; min-width:0; font-size:.9rem; }
+.memberName { max-width:7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.memberDot { width:.55rem;height:.55rem;border-radius:50%;background:#39804d;flex:none; }
+.memberBadge { color:#426448;font-size:.72rem;white-space:nowrap; }
+@media(max-width:520px){.memberName{max-width:5rem}.memberBadge{font-size:.65rem}}
