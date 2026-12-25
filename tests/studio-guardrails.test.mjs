@@ -601,3 +601,64 @@ test('P1 audit fixes: share locale, studio sketch deep-link, bilingual terms, pr
     assert.equal(membershipSrc.includes(word), false, `Found Simplified-only token "${word}" in app/membership/page.tsx`);
   }
 });
+
+test('reference photo without required piece category blocks draw and every sketch emails order-ready PNG backup', () => {
+  const photoNoCat = extractDesignSpecFromConversation({
+    userMessages: ['喜歡自然光影與清新活力的感覺'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: true,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+    proposedBrief: { category: 'pendant', tone: 'warm_gold' },
+  });
+  assert.equal(photoNoCat.category, null, 'AI-guessed proposedBrief.category must never fill required Piece Type');
+  const readiness = evaluateSpecReadiness(photoNoCat, 2);
+  assert.equal(readiness.missingCategory, true);
+  assert.equal(readiness.ready, false);
+
+  assert.equal(detectExplicitCategorySmart('想做一枚胸針'), 'custom');
+  const customCat = extractDesignSpecFromConversation({
+    userMessages: ['想做一枚胸針'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: true,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+  });
+  assert.equal(customCat.category, 'custom');
+  assert.equal(evaluateSpecReadiness(customCat, 1).ready, true);
+
+  const chatSrc = readFileSync(new URL('../app/api/studio-chat/route.ts', import.meta.url), 'utf8');
+  assert.ok(chatSrc.includes('const localizedBrief = !detectedCategory'), 'studio-chat must suppress proposedBrief when category is missing');
+  assert.ok(chatSrc.includes('detectExplicitCategorySmart(allUserText)'));
+
+  const sketchSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
+  assert.ok(sketchSrc.includes("code: 'MISSING_CATEGORY'"), 'studio-sketch must reject missing brief.category');
+  assert.equal(sketchSrc.includes('if (!isRefinement) {\n      const backup = await sendStudioSketchBackupEmail'), false, 'studio-sketch must auto-email backups for both initial and refined sketches');
+
+  const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(studioSrc.includes('{proposedBrief && specReadiness.ready && !generated ?'), 'left draw banner must require specReadiness.ready');
+  assert.ok(studioSrc.includes('initialOpenCad'), 'StudioWorkspace must support ?action=cad deep-link');
+
+  const emailTw = buildSketchBackupEmailContent({
+    locale: 'zh-TW',
+    title: '專屬戒款',
+    sketchId: 'SKT-TEST0001',
+    assetId: '33333333-3333-4333-8333-333333333333',
+  });
+  assert.ok(emailTw.html.includes('action=cad') && emailTw.text.includes('action=cad'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载', '后续', '下单']) {
+    assert.equal(emailTw.subject.includes(word) || emailTw.text.includes(word), false, `Found Simplified-only token "${word}" in zh-TW order backup email`);
+  }
+
+  const emailEn = buildSketchBackupEmailContent({
+    locale: 'en',
+    title: 'Bespoke Ring',
+    sketchId: 'SKT-TEST0002',
+    assetId: '44444444-4444-4444-8444-444444444444',
+  });
+  assert.ok(emailEn.html.includes('action=cad') && emailEn.text.includes('action=cad'));
+});

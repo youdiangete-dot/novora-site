@@ -92,6 +92,7 @@ export function buildSketchBackupEmailContent(input: {
   const studioUrl = isTw
     ? `${APP_BASE_ORIGIN}/zh-TW/studio?sketch=${encodeURIComponent(input.assetId)}`
     : `${APP_BASE_ORIGIN}/studio?sketch=${encodeURIComponent(input.assetId)}`;
+  const cadOrderUrl = `${studioUrl}&action=cad`;
   const taipeiStamp = formatTaipeiTime(input.createdAt);
   const versionLabel = input.isRefinement
     ? (isTw ? '微調版本' : 'Refinement')
@@ -125,9 +126,11 @@ export function buildSketchBackupEmailContent(input: {
             ]
           : []),
         `於會員中心查看所有手繪紀錄：${membershipUrl}`,
-        `回到工作室繼續微調或分享：${studioUrl}`,
-        '',
-        `如需設計師協助或進入 CAD 階段，歡迎直接回覆或來信：${NOVORA_STUDIO_EMAIL}`,
+        `回到工作室繼續微調：${studioUrl}`,
+        `後續繼續下單步驟：`,
+        `1. 本信件附件為完整解析度 PNG 手繪稿（含品牌落款），請永久留存。`,
+        `2. 滿意此設計後，點擊下方連結啟動第二階段可噴蠟 3D CAD（$39 USD，日後全額抵扣最終貨款）：${cadOrderUrl}`,
+        `3. 亦可直接回覆本信並附上編號 ${input.sketchId}，由設計師一對一協助您選石與報價：${NOVORA_STUDIO_EMAIL}`,
         '',
         'NOVORA Custom Jewelry Studio',
       ]
@@ -150,8 +153,10 @@ export function buildSketchBackupEmailContent(input: {
           : []),
         `View your full sketch gallery: ${membershipUrl}`,
         `Open this sketch in Studio: ${studioUrl}`,
-        '',
-        `Questions or ready for CAD? Reply or write to us at ${NOVORA_STUDIO_EMAIL}.`,
+        `Continue your custom order:`,
+        `1. Your full-resolution NOVORA-stamped PNG is attached directly for permanent safekeeping.`,
+        `2. Ready to craft this piece? Continue to Stage 2 castable 3D CAD ($39 USD, 100% credited toward your final piece): ${cadOrderUrl}`,
+        `3. Or reply directly to this email with Sketch ID ${input.sketchId} to work 1-on-1 with our studio at ${NOVORA_STUDIO_EMAIL}.`,
         '',
         'NOVORA Custom Jewelry Studio',
       ];
@@ -205,9 +210,15 @@ export function buildSketchBackupEmailContent(input: {
               </div>`
             : ''
         }
-        <div style="margin-top:24px;">
-          <a href="${escapeHtml(studioUrl)}" style="display:inline-block;padding:10px 20px;background-color:#223c32;color:#faf9f7;text-decoration:none;border-radius:8px;font-size:14px;margin-right:10px;">${isTw ? '在手繪工作室開啟' : 'Open in Sketch Studio'}</a>
-          <a href="${escapeHtml(membershipUrl)}" style="display:inline-block;padding:10px 18px;border:1px solid #cfc7ba;color:#2c2822;text-decoration:none;border-radius:8px;font-size:14px;">${isTw ? '前往會員中心畫廊' : 'View Member Gallery'}</a>
+        <div style="margin-top:20px;padding:14px 16px;background-color:#f6f2ea;border-radius:8px;font-size:13px;color:#3d372f;line-height:1.65;">
+          <strong style="color:#223c32;display:block;margin-bottom:4px;">${isTw ? '後續繼續下單步驟' : 'Continue Your Custom Order'}</strong>
+          ${isTw
+            ? `1. 本信附件為完整解析度 PNG 手繪稿（含品牌落款），方便隨時留存與分享。<br/>2. 隨時點擊下方按鈕重開此手稿，繼續免費微調或啟動可噴蠟 3D CAD（$39 USD，全額抵扣最終貨款）。<br/>3. 亦可直接回覆此信並附上編號 <code>${escapeHtml(input.sketchId)}</code>，由工作室為您對接選石與報價。`
+            : `1. Your full-resolution NOVORA-stamped PNG is attached directly for safekeeping.<br/>2. Click below anytime to reopen this exact sketch for free refinements or Stage 2 castable 3D CAD ($39 USD, 100% credited toward your final piece).<br/>3. Or reply directly to this email with Sketch ID <code>${escapeHtml(input.sketchId)}</code> for 1-on-1 stone selection and quoting.`}
+        </div>
+        <div style="margin-top:22px;">
+          <a href="${escapeHtml(cadOrderUrl)}" style="display:inline-block;padding:11px 20px;background-color:#223c32;color:#faf9f7;text-decoration:none;border-radius:8px;font-size:14px;margin-right:10px;">${isTw ? '繼續微調或啟動 CAD 下單' : 'Continue to CAD &amp; Order'}</a>
+          <a href="${escapeHtml(membershipUrl)}" style="display:inline-block;padding:10px 18px;border:1px solid #cfc7ba;color:#2c2822;text-decoration:none;border-radius:8px;font-size:14px;">${isTw ? '前往會員中心畫廊' : 'Open Member Gallery'}</a>
         </div>
       </td>
     </tr>
@@ -281,9 +292,10 @@ export async function sendStudioSketchBackupEmail(input: {
           },
         ],
       }),
-      signal: AbortSignal.timeout(input.timeoutMs ?? 12_000),
+      signal: AbortSignal.timeout(input.timeoutMs ?? 15_000),
     });
     if (!res.ok) {
+      console.warn('[studio-backup-email] Resend returned HTTP', res.status);
       return { status: 'failed', resendMessageId: null };
     }
     const json = (await res.json()) as { id?: unknown };

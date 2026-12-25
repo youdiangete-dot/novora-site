@@ -67,6 +67,7 @@ export default function StudioWorkspace({
   initialUnlimitedTest = false,
   initialRecentSketches = [],
   initialActiveSketchId = null,
+  initialOpenCad = false,
   initialMoodPlate,
   stylePreviewPlates,
   initialStyleId = null,
@@ -79,6 +80,7 @@ export default function StudioWorkspace({
   initialUnlimitedTest?: boolean;
   initialRecentSketches?: GeneratedSketch[];
   initialActiveSketchId?: string | null;
+  initialOpenCad?: boolean;
   initialMoodPlate: SketchPlate;
   stylePreviewPlates: Record<string, SketchPlate>;
   initialStyleId?: string | null;
@@ -122,10 +124,14 @@ export default function StudioWorkspace({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  const [showContact, setShowContact] = useState(false);
+  const [showContact, setShowContact] = useState(Boolean(initialOpenCad && initialSelectedSketch));
   const [contactEmail, setContactEmail] = useState(initialMemberEmail ?? '');
   const [contactName, setContactName] = useState('');
-  const [contactNote, setContactNote] = useState('');
+  const [contactNote, setContactNote] = useState(
+    initialOpenCad && initialSelectedSketch
+      ? copy.cadPrefillMessage(initialSelectedSketch.title, initialSelectedSketch.sketchId)
+      : '',
+  );
   const [contactSending, setContactSending] = useState(false);
   const [contactErr, setContactErr] = useState<string | null>(null);
   const [contactDone, setContactDone] = useState<{
@@ -322,7 +328,7 @@ export default function StudioWorkspace({
       setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: json.reply }]);
       if (json.moodPlate) setMoodPlate(json.moodPlate);
       if (Array.isArray(json.quickChips) && json.quickChips.length) setChips(json.quickChips);
-      if (json.proposedBrief) {
+      if (json.proposedBrief && (lockedCategory || nextSpec.category)) {
         setProposedBrief(lockedCategory ? { ...json.proposedBrief, category: lockedCategory } : json.proposedBrief);
       }
     } catch (err) {
@@ -734,14 +740,14 @@ export default function StudioWorkspace({
 
             {sending ? <p className={styles.thinking}>{copy.thinking}</p> : null}
 
-            {proposedBrief && !generated ? (
+            {proposedBrief && specReadiness.ready && !generated ? (
               <div className={styles.notice} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem' }}>
                 <div>
                   <strong style={{ display: 'block', marginBottom: '0.2rem' }}>{copy.briefReadyLead}</strong>
                   <span style={{ display: 'block' }}>{proposedBrief.title}</span>
                   <span className={styles.muted}>{copy.preflightGuardNote}</span>
                 </div>
-                <button type="button" className={styles.btnPrimary} disabled={generating} onClick={() => void runGenerateSketch()}>
+                <button type="button" className={styles.btnPrimary} disabled={generating || !specReadiness.ready} onClick={() => void runGenerateSketch()}>
                   {generating ? copy.generatingSketch : copy.generateSketchCta}
                 </button>
               </div>
@@ -918,7 +924,13 @@ export default function StudioWorkspace({
             {refImageDataUrl ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
                 <img src={refImageDataUrl} alt={copy.inspirationLabel} style={{ width: '48px', height: '48px', objectFit: 'cover', border: '1px solid var(--nv-rule)' }} />
-                <span className={styles.muted} style={{ flex: 1 }}>{copy.inspirationLabel}</span>
+                <span className={specReadiness.missingCategory ? styles.error : styles.muted} style={{ flex: 1, padding: specReadiness.missingCategory ? '0.35rem 0.65rem' : 0, fontSize: specReadiness.missingCategory ? '0.82rem' : undefined }}>
+                  {specReadiness.missingCategory
+                    ? (locale === 'zh-TW'
+                        ? '已附參考圖 — 請先在右側「1. 飾品品類（必選）」點選或輸入想做的品類'
+                        : 'Photo attached — please pick or type your required Piece Type on the right')
+                    : copy.inspirationLabel}
+                </span>
                 <button type="button" className={styles.linkBtn} onClick={() => setRefImageDataUrl(null)}>{copy.removePhoto}</button>
               </div>
             ) : null}
@@ -1032,8 +1044,14 @@ export default function StudioWorkspace({
               {generated.backupEmailStatus === 'sent' && generated.backupEmailTo && !backupNotice ? (
                 <p className={styles.verified}>
                   {locale === 'zh-TW'
-                    ? `✓ 已自動將 PNG 備份寄至 ${generated.backupEmailTo}（亦可於會員中心畫廊隨時下載）`
-                    : `✓ A PNG backup has been emailed to ${generated.backupEmailTo} (also saved in your Membership gallery)`}
+                    ? `✓ 已自動將此張手繪稿 PNG 與後續下單連結寄至 ${generated.backupEmailTo}（亦可於會員中心畫廊隨時下載）`
+                    : `✓ PNG backup & order link emailed to ${generated.backupEmailTo} (also saved in your Membership gallery)`}
+                </p>
+              ) : (generated.backupEmailStatus === 'failed' || generated.backupEmailStatus === 'unconfigured') && !backupNotice && !backupError ? (
+                <p className={styles.muted}>
+                  {locale === 'zh-TW'
+                    ? '手繪稿已保存於會員中心畫廊；如需信箱留存請點下方「寄送郵件備份」或「下載 PNG」。'
+                    : 'Saved to your Membership gallery — use Download PNG or Email PNG backup below if needed.'}
                 </p>
               ) : null}
               <button type="button" className={styles.btnPrimary} onClick={openCadHandoff}>
