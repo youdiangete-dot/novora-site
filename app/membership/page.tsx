@@ -26,8 +26,12 @@ export default function Membership() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [hasDraft, setDraft] = useState(false);
+  const [hasStudioDraft, setStudioDraft] = useState(false);
   useEffect(() => {
-    try { setDraft(Boolean(sessionStorage.getItem("novora_concept_brief"))); } catch {}
+    try {
+      setDraft(Boolean(sessionStorage.getItem("novora_concept_brief")));
+      setStudioDraft(Boolean(sessionStorage.getItem("novora_studio_draft_v1:en") || sessionStorage.getItem("novora_studio_draft_v1:zh-TW")));
+    } catch {}
     fetch("/api/membership", { cache: "no-store" }).then(async r => {
       if (!r.ok) throw Error();
       const x = await r.json();
@@ -91,6 +95,7 @@ export default function Membership() {
       {status === "member" && <p>{t("已登入","Signed in")}{displayName ? ": "+displayName : ""} {email && <span>({email})</span>} <button type="button" disabled={busy} onClick={() => void request("logout")}>{t("登出","Sign out")}</button></p>}
       <p role="status">{message}</p>
       <p><Link href={localizePath(hasDraft ? "/design/brief" : "/design/start",locale)}>{hasDraft ? t("回到這個分頁的設計草稿","Return to your design draft in this tab") : t("開始設計需求","Start a design")}</Link></p>
+      <p><Link href={localizePath("/studio",locale)}>{hasStudioDraft ? t("回到手繪工作室繼續創作 →","Return to Sketch Studio →") : t("前往手繪工作室 →","Open Sketch Studio →")}</Link></p>
       {status==="member"&&<><MemberDesignHistory/><MemberOrders/></>}
       <h2 id="design-uses">{t("設計次數","Design credits")}</h2>
       {status==="member"&&<DesignAllowanceCard allowance={allowance} traditional={zh} href={localizePath(hasDraft?"/design/brief":"/design/start",locale)}/>} 

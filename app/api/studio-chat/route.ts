@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { evaluateSpecReadiness, type StudioDesignSpec } from '../../../lib/studio/design-spec';
+import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { detectExplicitCategoryFromText, loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
 import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
 import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
@@ -156,10 +157,17 @@ const TOOLS = [
 ];
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
-  }
+  const originError = enforceStudioOrigin(request);
+  if (originError) return originError;
+  const ctError = enforceJsonContentType(request);
+  if (ctError) return ctError;
+  const limited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-chat',
+    keyPrefix: 'novora:studio-chat',
+    limit: 30,
+    windowSeconds: 60,
+  });
+  if (limited) return limited;
 
   let body: {
     locale?: string;

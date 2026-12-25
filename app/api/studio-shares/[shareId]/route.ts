@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../../lib/studio/rate-limit';
 import { addStudioShareVote, getPublicStudioShare } from '../../../../lib/studio/server-store';
 
 export const runtime = 'nodejs';
@@ -19,10 +20,17 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ shareId: string }> },
 ) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
-  }
+  const originError = enforceStudioOrigin(request);
+  if (originError) return originError;
+  const ctError = enforceJsonContentType(request);
+  if (ctError) return ctError;
+  const limited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-share-votes',
+    keyPrefix: 'novora:studio-share-votes',
+    limit: 15,
+    windowSeconds: 600,
+  });
+  if (limited) return limited;
 
   const { shareId } = await context.params;
   let body: { voterName?: string; verdict?: string; comment?: string };

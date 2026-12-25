@@ -5,7 +5,11 @@ import { getRequestLocale } from '../../lib/i18n/request';
 import { localizePath } from '../../lib/i18n/routing';
 import { MEMBER_SESSION, membershipEmailAllowed, verifyMemberToken } from '../../lib/server/membership-session';
 import { findSketchPlateById, loadSketchbookPlates, type SketchPlate } from '../../lib/studio/sketchbook';
-import { isStudioOwnerTestMember, readStudioMemberDailyFreeAvailable } from '../../lib/studio/server-store';
+import {
+  isStudioOwnerTestMember,
+  listMemberStudioSketches,
+  readStudioMemberDailyFreeAvailable,
+} from '../../lib/studio/server-store';
 import { findStyleArchetype, STYLE_ARCHETYPES } from '../../lib/studio/style-archetypes';
 
 export const dynamic = 'force-dynamic';
@@ -13,17 +17,27 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getRequestLocale();
   const isTw = locale === 'zh-TW';
+  const title = isTw ? '手繪工作室 | NOVORA' : 'Sketch Studio | NOVORA';
+  const description = isTw
+    ? '透過自然對話探索 18 種設計風格，免費繪製專屬珠寶手繪概念稿，每張含 3 次免費微調。'
+    : 'Explore 18 design worlds in a calm conversation and illustrate your bespoke jewelry hand sketch with 3 free refinements.';
+  const canonical = localizePath('/studio', locale);
   return {
-    title: isTw ? '手繪工作室 | NOVORA' : 'Sketch Studio | NOVORA',
-    description: isTw
-      ? '透過自然對話探索 18 種設計風格，免費繪製專屬珠寶手繪概念稿，每張含 3 次免費微調。'
-      : 'Explore 18 design worlds in a calm conversation and illustrate your bespoke jewelry hand sketch with 3 free refinements.',
+    title,
+    description,
     alternates: {
-      canonical: localizePath('/studio', locale),
+      canonical,
       languages: {
         en: '/studio',
         'zh-TW': '/zh-TW/studio',
       },
+    },
+    openGraph: {
+      siteName: 'NOVORA',
+      type: 'website',
+      title,
+      description,
+      url: canonical,
     },
   };
 }
@@ -43,6 +57,18 @@ export default async function StudioPage({
   let dailyFreeAvailable: boolean | null = null;
   let memberEmail: string | null = null;
   let unlimitedTest = false;
+  let initialRecentSketches: Array<{
+    sketchId: string;
+    rootSketchId: string;
+    assetId: string;
+    assetUrl: string;
+    title: string;
+    brief: import('../../lib/studio/sketch-guardrails').SketchBriefForGuard;
+    detailNotes?: import('../../lib/studio/sketch-guardrails').LocalizedDetailCard;
+    refinementsTotal: number;
+    refinementsUsed: number;
+    refinementsRemaining: number;
+  }> = [];
   const token = cookieStore.get(MEMBER_SESSION)?.value;
   if (token) {
     try {
@@ -51,7 +77,23 @@ export default async function StudioPage({
         authenticated = true;
         memberEmail = member.email;
         unlimitedTest = isStudioOwnerTestMember(member.email);
-        dailyFreeAvailable = await readStudioMemberDailyFreeAvailable(member.id);
+        const [freeReady, saved] = await Promise.all([
+          readStudioMemberDailyFreeAvailable(member.id),
+          listMemberStudioSketches(member.id, 8),
+        ]);
+        dailyFreeAvailable = freeReady;
+        initialRecentSketches = saved.map((item) => ({
+          sketchId: item.sketchId,
+          rootSketchId: item.rootSketchId,
+          assetId: item.assetId,
+          assetUrl: `/api/studio-assets/${item.assetId}`,
+          title: item.title,
+          brief: item.brief,
+          detailNotes: item.detailNotes ?? undefined,
+          refinementsTotal: item.freeRefinementsTotal,
+          refinementsUsed: item.freeRefinementsUsed,
+          refinementsRemaining: Math.max(0, item.freeRefinementsTotal - item.freeRefinementsUsed),
+        }));
       }
     } catch {
       authenticated = false;
@@ -77,6 +119,7 @@ export default async function StudioPage({
       initialDailyFreeAvailable={dailyFreeAvailable}
       initialMemberEmail={memberEmail}
       initialUnlimitedTest={unlimitedTest}
+      initialRecentSketches={initialRecentSketches}
       initialMoodPlate={initialMoodPlate}
       stylePreviewPlates={stylePreviewPlates}
       initialStyleId={initialStyle?.id ?? null}

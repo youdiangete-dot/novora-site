@@ -253,6 +253,65 @@ export async function findStudioSketchByAsset(
   return mapSketchRow(data);
 }
 
+export async function listMemberStudioSketches(
+  memberId: string,
+  limit = 12,
+): Promise<StudioSketchRecord[]> {
+  const safeLimit = Math.max(1, Math.min(24, Math.floor(limit)));
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return [];
+    const items = Array.from(devStore().sketches.values())
+      .filter((s) => s.memberId === memberId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, safeLimit);
+    return items.map((item) => {
+      const root = devStore().sketches.get(item.rootSketchId) ?? item;
+      return {
+        ...item,
+        freeRefinementsTotal: root.freeRefinementsTotal,
+        freeRefinementsUsed: root.freeRefinementsUsed,
+      };
+    });
+  }
+
+  try {
+    const { data, error } = await db
+      .from('novora_studio_sketches')
+      .select('*')
+      .eq('member_id', memberId)
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (error || !data?.length) return [];
+
+    const mapped = data.map((row) => mapSketchRow(row as Record<string, unknown>));
+    const rootIds = Array.from(new Set(mapped.map((m) => m.rootSketchId)));
+    const { data: rootRows } = await db
+      .from('novora_studio_sketches')
+      .select('sketch_id, free_refinements_total, free_refinements_used')
+      .eq('member_id', memberId)
+      .in('sketch_id', rootIds);
+    const rootMap = new Map<string, { total: number; used: number }>();
+    for (const r of rootRows ?? []) {
+      rootMap.set(String(r.sketch_id), {
+        total: Number(r.free_refinements_total ?? FREE_REFINEMENTS_PER_SKETCH),
+        used: Number(r.free_refinements_used ?? 0),
+      });
+    }
+    return mapped.map((item) => {
+      const root = rootMap.get(item.rootSketchId);
+      if (!root) return item;
+      return {
+        ...item,
+        freeRefinementsTotal: root.total,
+        freeRefinementsUsed: root.used,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 function mapSketchRow(row: Record<string, unknown>): StudioSketchRecord {
   return {
     sketchId: String(row.sketch_id),

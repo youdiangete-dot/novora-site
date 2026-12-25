@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
+import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
 
 export const runtime = 'nodejs';
@@ -8,10 +9,17 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
-  }
+  const originError = enforceStudioOrigin(request);
+  if (originError) return originError;
+  const ctError = enforceJsonContentType(request);
+  if (ctError) return ctError;
+  const limited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-inquiry',
+    keyPrefix: 'novora:studio-inquiry',
+    limit: 5,
+    windowSeconds: 600,
+  });
+  if (limited) return limited;
 
   let body: {
     locale?: string;

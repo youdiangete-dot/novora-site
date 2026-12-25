@@ -51,6 +51,7 @@ export default function StudioWorkspace({
   initialDailyFreeAvailable,
   initialMemberEmail = null,
   initialUnlimitedTest = false,
+  initialRecentSketches = [],
   initialMoodPlate,
   stylePreviewPlates,
   initialStyleId = null,
@@ -60,6 +61,7 @@ export default function StudioWorkspace({
   initialDailyFreeAvailable: boolean | null;
   initialMemberEmail?: string | null;
   initialUnlimitedTest?: boolean;
+  initialRecentSketches?: GeneratedSketch[];
   initialMoodPlate: SketchPlate;
   stylePreviewPlates: Record<string, SketchPlate>;
   initialStyleId?: string | null;
@@ -86,6 +88,7 @@ export default function StudioWorkspace({
   const [customStyleText, setCustomStyleText] = useState('');
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<GeneratedSketch | null>(null);
+  const [recentSketches, setRecentSketches] = useState<GeneratedSketch[]>(initialRecentSketches);
   const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>([]);
   const [showRefine, setShowRefine] = useState(false);
   const [refineText, setRefineText] = useState('');
@@ -348,6 +351,7 @@ export default function StudioWorkspace({
         qaSummary: json.qaSummary,
       };
       setGenerated(nextSketch);
+      setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
       setSketchVersions((prev) => {
         if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
         return [
@@ -903,6 +907,33 @@ export default function StudioWorkspace({
                   )}
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {recentSketches.length > 0 ? (
+            <div className={styles.detailCard} style={{ gap: '0.45rem' }}>
+              <strong className={styles.detailHeading}>
+                {locale === 'zh-TW' ? '近期手繪紀錄' : 'Recent Sketches'}
+              </strong>
+              <div className={styles.chipsRow}>
+                {recentSketches.map((item) => (
+                  <button
+                    key={item.sketchId}
+                    type="button"
+                    className={`${styles.chip} ${generated?.sketchId === item.sketchId ? styles.chipSelected : ''}`}
+                    style={{ padding: '0.28rem 0.6rem', fontSize: '0.76rem' }}
+                    onClick={() => {
+                      setGenerated(item);
+                      setSketchVersions([item]);
+                      setShareUrl(null);
+                      setContactDone(null);
+                      setContactErr(null);
+                    }}
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </aside>

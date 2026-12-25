@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { createStudioShare, readStudioMember } from '../../../lib/studio/server-store';
 
 export const runtime = 'nodejs';
@@ -6,15 +7,23 @@ export const runtime = 'nodejs';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
-  }
+  const originError = enforceStudioOrigin(request);
+  if (originError) return originError;
+  const ctError = enforceJsonContentType(request);
+  if (ctError) return ctError;
 
   const member = await readStudioMember(request);
   if (!member) {
     return NextResponse.json({ error: 'Please sign in first.', code: 'AUTH_REQUIRED' }, { status: 401 });
   }
+  const limited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-shares',
+    keyPrefix: 'novora:studio-shares',
+    limit: 12,
+    windowSeconds: 600,
+    keyOverride: member.id,
+  });
+  if (limited) return limited;
 
   let body: { assetId?: string; title?: string; storyNote?: string; locale?: string };
   try {

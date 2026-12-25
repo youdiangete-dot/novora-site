@@ -9,6 +9,7 @@ import {
 } from '../../../lib/studio/sketch-guardrails';
 import { auditSketchImageStructure, shouldAutoRepairSketch } from '../../../lib/studio/sketch-qa';
 import { OPENAI_FIRST_PREVIEW_MODEL } from '../../../lib/server/ai-sketch/openai-first-preview-provider';
+import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import {
   checkStudioSchemaReady,
   deleteStudioAssetBestEffort,
@@ -97,10 +98,17 @@ async function callOpenAiImage(input: {
 }
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
-  }
+  const originError = enforceStudioOrigin(request);
+  if (originError) return originError;
+  const ctError = enforceJsonContentType(request);
+  if (ctError) return ctError;
+  const ipLimited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-sketch-ip',
+    keyPrefix: 'novora:studio-sketch-ip',
+    limit: 20,
+    windowSeconds: 600,
+  });
+  if (ipLimited) return ipLimited;
 
   const member = await readStudioMember(request);
   if (!member) {
@@ -109,6 +117,14 @@ export async function POST(request: NextRequest) {
       { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
+  const memberLimited = await enforceStudioRateLimit(request, {
+    routeName: 'studio-sketch-member',
+    keyPrefix: 'novora:studio-sketch-member',
+    limit: 10,
+    windowSeconds: 600,
+    keyOverride: member.id,
+  });
+  if (memberLimited) return memberLimited;
 
   let body: {
     locale?: string;

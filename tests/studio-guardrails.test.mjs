@@ -22,6 +22,10 @@ const {
   evaluateSpecReadiness,
   extractDesignSpecFromConversation,
 } = await import('../lib/studio/design-spec.ts');
+const {
+  checkMemoryFixedWindow,
+  resetMemoryRateLimitBuckets,
+} = await import('../lib/studio/memory-window.ts');
 const { loadSketchbookPlates, matchSketchPlate } = await import('../lib/studio/sketchbook.ts');
 const {
   buildStyleStarterMessage,
@@ -261,4 +265,36 @@ test('mixed-shape vine bracelet without hallmark request forbids unrequested NOV
   );
   assert.equal(qaStamp?.defects[0].code, 'UNREQUESTED_HALLMARK_STAMP');
   assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaStamp.defects, durationMs: 500 }), true);
+});
+
+test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, and robots disallows', () => {
+  resetMemoryRateLimitBuckets();
+  const base = 1_700_000_000_000;
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base }).allowed, true);
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 1000 }).allowed, true);
+  const blocked = checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 2000 });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSeconds >= 1);
+  // Resets cleanly after window expires.
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 61_000 }).allowed, true);
+
+  for (const rel of [
+    '../app/api/studio-chat/route.ts',
+    '../app/api/studio-sketch/route.ts',
+    '../app/api/studio-inquiry/route.ts',
+    '../app/api/studio-shares/route.ts',
+    '../app/api/studio-shares/[shareId]/route.ts',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(src.includes('enforceStudioRateLimit'), `Missing enforceStudioRateLimit in ${rel}`);
+    assert.ok(src.includes('enforceJsonContentType'), `Missing enforceJsonContentType in ${rel}`);
+  }
+
+  const iconSvg = readFileSync(new URL('../app/icon.svg', import.meta.url), 'utf8');
+  assert.ok(iconSvg.includes('<svg') && iconSvg.includes('</svg>'));
+
+  const robotsSrc = readFileSync(new URL('../app/robots.ts', import.meta.url), 'utf8');
+  for (const blockedPath of ['/admin/', '/api/', '/share/', '/zh-TW/share/', '/design/preview/']) {
+    assert.ok(robotsSrc.includes(blockedPath), `robots.ts missing disallow for ${blockedPath}`);
+  }
 });
