@@ -215,6 +215,48 @@ function playPageRustle() {
   }
 }
 
+type TurnState = {
+  key: number;
+  dir: 'next' | 'prev';
+  frontPlate: SketchPlate;
+  underPlate: SketchPlate;
+};
+
+function TurningLeafSegment({
+  plate,
+  alt,
+  segIndex,
+  children,
+}: {
+  plate: SketchPlate;
+  alt: string;
+  segIndex: 0 | 1 | 2 | 3;
+  children?: React.ReactNode;
+}) {
+  const segClass =
+    segIndex === 0
+      ? styles.seg0
+      : segIndex === 1
+        ? styles.seg1
+        : segIndex === 2
+          ? styles.seg2
+          : styles.seg3;
+  const imgStyle = { left: `${-segIndex * 100}%` };
+  return (
+    <div className={`${styles.seg} ${segClass}`}>
+      <div className={styles.stripFace}>
+        <img src={plate.src} alt={segIndex === 0 ? alt : ''} className={styles.stripImg} style={imgStyle} />
+        <div className={styles.stripGlint} />
+      </div>
+      <div className={styles.stripBack} aria-hidden="true">
+        <img src={plate.src} alt="" className={styles.stripBackImg} style={imgStyle} />
+        <div className={styles.stripBackShade} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function NovoraHome({
   locale,
   plates,
@@ -226,37 +268,71 @@ export function NovoraHome({
 }) {
   const copy = HOME_COPY[locale];
   const [index, setIndex] = useState(0);
-  const [turnDir, setTurnDir] = useState<'next' | 'prev' | null>(null);
+  const [turnState, setTurnState] = useState<TurnState | null>(null);
   const [playing, setPlaying] = useState(true);
   const [soundOn, setSoundOn] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const clickTimerRef = useRef<number | null>(null);
+  const turnTimerRef = useRef<number | null>(null);
+  const turnKeyRef = useRef(0);
+  const indexRef = useRef(0);
+  indexRef.current = index;
 
   const safePlates = plates.length ? plates : [];
-  const current = safePlates[index % Math.max(1, safePlates.length)];
+  const total = safePlates.length;
+  const current = safePlates[index % Math.max(1, total)];
+  const basePlate = turnState ? turnState.underPlate : current;
 
   const stepPage = useCallback(
     (dir: 'next' | 'prev') => {
-      if (!safePlates.length) return;
-      setTurnDir(dir);
-      setIndex((prev) =>
-        dir === 'next' ? (prev + 1) % safePlates.length : (prev - 1 + safePlates.length) % safePlates.length,
-      );
+      if (!total) return;
+      const currentIdx = indexRef.current % total;
+      const targetIdx = dir === 'next' ? (currentIdx + 1) % total : (currentIdx - 1 + total) % total;
+      const currentPlate = safePlates[currentIdx];
+      const targetPlate = safePlates[targetIdx];
+
+      if (turnTimerRef.current !== null) {
+        window.clearTimeout(turnTimerRef.current);
+      }
+      turnKeyRef.current += 1;
+      setTurnState({
+        key: turnKeyRef.current,
+        dir,
+        frontPlate: dir === 'next' ? currentPlate : targetPlate,
+        underPlate: dir === 'next' ? targetPlate : currentPlate,
+      });
+      setIndex(targetIdx);
       if (soundOn) playPageRustle();
-      window.setTimeout(() => setTurnDir(null), 380);
+      turnTimerRef.current = window.setTimeout(() => {
+        turnTimerRef.current = null;
+        setTurnState(null);
+      }, 940);
     },
-    [safePlates.length, soundOn],
+    [safePlates, soundOn, total],
   );
 
+  // Preload adjacent sketchbook plates so page turns never flash blank
   useEffect(() => {
-    if (!playing || safePlates.length <= 1) return;
-    const timer = window.setInterval(() => stepPage('next'), 4200);
+    if (total <= 1) return;
+    const offsets = [1, 2, -1];
+    for (const offset of offsets) {
+      const target = safePlates[(index + offset + total) % total];
+      if (!target) continue;
+      const img = new window.Image();
+      img.src = target.src;
+    }
+  }, [index, safePlates, total]);
+
+  useEffect(() => {
+    if (!playing || total <= 1) return;
+    const timer = window.setInterval(() => stepPage('next'), 5000);
     return () => window.clearInterval(timer);
-  }, [playing, safePlates.length, stepPage]);
+  }, [playing, total, stepPage]);
 
   useEffect(
     () => () => {
       if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
+      if (turnTimerRef.current !== null) window.clearTimeout(turnTimerRef.current);
     },
     [],
   );
@@ -334,7 +410,7 @@ export function NovoraHome({
               <div
                 role="button"
                 tabIndex={0}
-                className={`${styles.bookCard}${turnDir === 'next' ? ` ${styles.turningNext}` : turnDir === 'prev' ? ` ${styles.turningPrev}` : ''}`}
+                className={styles.bookCard}
                 onClick={handlePlateClick}
                 onDoubleClick={handlePlateDoubleClick}
                 onKeyDown={(e) => {
@@ -348,11 +424,44 @@ export function NovoraHome({
                   }
                 }}
               >
-                <img
-                  src={current.src}
-                  alt={locale === 'zh-TW' ? current.titleTw : current.titleEn}
-                  className={styles.bookImg}
-                />
+                <div className={styles.baseSheet}>
+                  {basePlate ? (
+                    <img
+                      src={basePlate.src}
+                      alt={locale === 'zh-TW' ? basePlate.titleTw : basePlate.titleEn}
+                      className={styles.bookImg}
+                    />
+                  ) : null}
+                  <div className={styles.spineGutter} aria-hidden="true" />
+                  {!turnState ? <div className={styles.cornerPeel} aria-hidden="true" /> : null}
+                  {turnState ? (
+                    <div
+                      key={`sh-${turnState.key}`}
+                      className={`${styles.castShadow} ${turnState.dir === 'next' ? styles.castShadowNext : styles.castShadowPrev}`}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </div>
+
+                {turnState ? (
+                  <div
+                    key={turnState.key}
+                    className={`${styles.leafRoot} ${turnState.dir === 'next' ? styles.leafNext : styles.leafPrev}`}
+                    aria-hidden="true"
+                  >
+                    <TurningLeafSegment
+                      plate={turnState.frontPlate}
+                      alt={locale === 'zh-TW' ? turnState.frontPlate.titleTw : turnState.frontPlate.titleEn}
+                      segIndex={0}
+                    >
+                      <TurningLeafSegment plate={turnState.frontPlate} alt="" segIndex={1}>
+                        <TurningLeafSegment plate={turnState.frontPlate} alt="" segIndex={2}>
+                          <TurningLeafSegment plate={turnState.frontPlate} alt="" segIndex={3} />
+                        </TurningLeafSegment>
+                      </TurningLeafSegment>
+                    </TurningLeafSegment>
+                  </div>
+                ) : null}
               </div>
             </div>
 
