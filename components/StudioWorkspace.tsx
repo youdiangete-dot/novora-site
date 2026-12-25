@@ -22,6 +22,11 @@ import {
   type StyleGroup,
 } from '../lib/studio/style-archetypes';
 import { localizePath } from '../lib/i18n/routing';
+import {
+  deleteReferenceDraftImage,
+  loadReferenceDraftImage,
+  saveReferenceDraftImage,
+} from '../lib/studio/reference-draft-idb';
 import type { StudioFreeTrialStatus } from '../lib/studio/trial-policy';
 import styles from './studio-workspace.module.css';
 
@@ -34,6 +39,10 @@ type SavedStudioDraft = {
   proposedBrief?: SketchBriefForGuard | null;
   selectedStyleIds?: string[];
   customStyleText?: string;
+  lockedCategory?: StudioSpecCategory | null;
+  lockedTone?: StudioSpecTone | null;
+  quickDetails?: string[];
+  hadReferenceImage?: boolean;
   pendingAuthResume?: boolean;
 };
 
@@ -61,6 +70,7 @@ type GeneratedSketch = {
 export default function StudioWorkspace({
   locale,
   initialAuthenticated,
+  initialMemberId = null,
   initialDailyFreeAvailable,
   initialTrialStatus = null,
   initialPaidCreditsAvailable = 0,
@@ -76,6 +86,7 @@ export default function StudioWorkspace({
 }: {
   locale: StudioLocale;
   initialAuthenticated: boolean;
+  initialMemberId?: string | null;
   initialDailyFreeAvailable: boolean | null;
   initialTrialStatus?: StudioFreeTrialStatus | null;
   initialPaidCreditsAvailable?: number;
@@ -91,7 +102,12 @@ export default function StudioWorkspace({
 }) {
   const router = useRouter();
   const copy = getStudioCopy(locale);
-  const draftStorageKey = `novora_studio_draft_v1:${locale}`;
+  const [authenticated, setAuthenticated] = useState<boolean>(initialAuthenticated);
+  const [memberId, setMemberId] = useState<string | null>(initialMemberId);
+  const [unlimitedTest, setUnlimitedTest] = useState<boolean>(initialUnlimitedTest);
+  const draftScope = authenticated && memberId ? memberId : 'guest';
+  const draftStorageKey = `novora_studio_draft_v1:${locale}:${draftScope}`;
+  const guestDraftKey = `novora_studio_draft_v1:${locale}:guest`;
   const [dailyFreeAvailable, setDailyFreeAvailable] = useState<boolean | null>(initialDailyFreeAvailable);
   const [trialStatus, setTrialStatus] = useState<StudioFreeTrialStatus | null>(initialTrialStatus);
   const [paidCreditsAvailable, setPaidCreditsAvailable] = useState<number>(initialPaidCreditsAvailable);
@@ -106,8 +122,10 @@ export default function StudioWorkspace({
   const [proposedBrief, setProposedBrief] = useState<SketchBriefForGuard | null>(null);
   const [lockedCategory, setLockedCategory] = useState<StudioSpecCategory | null>(null);
   const [lockedTone, setLockedTone] = useState<StudioSpecTone | null>(null);
+  const [selectedQuickDetails, setSelectedQuickDetails] = useState<string[]>([]);
   const [refImageDataUrl, setRefImageDataUrl] = useState<string | null>(null);
   const [refImageSentToChat, setRefImageSentToChat] = useState(false);
+  const [refRestoreWarning, setRefRestoreWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [showStyles, setShowStyles] = useState(false);
   const [styleGroup, setStyleGroup] = useState<'all' | StyleGroup>('all');
@@ -119,6 +137,7 @@ export default function StudioWorkspace({
     ? initialRecentSketches.find((item) => item.assetId.toLowerCase() === initialActiveSketchId.toLowerCase()) ?? null
     : null;
   const [generating, setGenerating] = useState(false);
+  const [genStage, setGenStage] = useState<0 | 1 | 2 | 3>(0);
   const [generated, setGenerated] = useState<GeneratedSketch | null>(initialSelectedSketch);
   const [recentSketches, setRecentSketches] = useState<GeneratedSketch[]>(initialRecentSketches);
   const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>(initialSelectedSketch ? [initialSelectedSketch] : []);
@@ -126,6 +145,7 @@ export default function StudioWorkspace({
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [showRefine, setShowRefine] = useState(false);
+  const [confirmPaidRefine, setConfirmPaidRefine] = useState(false);
   const [refineText, setRefineText] = useState('');
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -158,18 +178,135 @@ export default function StudioWorkspace({
   const contactSectionRef = useRef<HTMLDivElement | null>(null);
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
   const authGateRef = useRef<HTMLDivElement | null>(null);
+  const prevMemberIdRef = useRef<string | null>(initialMemberId);
   const isOpeningTurn = messages.length === 1;
+
+  const progressLabels: [string, string, string, string] = locale === 'zh-TW'
+    ? [
+        '1/4 鎖定品類與結構邏輯…',
+        '2/4 正在親手繪製專屬手繪稿…',
+        '3/4 工作室結構與多視圖審稿中…',
+        '4/4 蓋印官方落款並備份存檔…',
+      ]
+    : [
+        '1/4 Locking piece geometry & structure…',
+        '2/4 Illustrating your bespoke hand sketch…',
+        '3/4 Running structural & multi-view QA…',
+        '4/4 Stamping letterhead & saving backup…',
+      ];
+  const generatingLabel = progressLabels[genStage];
+
+  useEffect(() => {
+    if (!generating) {
+      setGenStage(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setGenStage((prev) => (prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3));
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [generating]);
+
+  // Cross-tab membership session sync + strict isolation when switching accounts.
+  useEffect(() => {
+    let active = true;
+    const syncSession = async () => {
+      try {
+        const res = await fetch('/api/membership', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const json = await res.json();
+        if (!active) return;
+        const nextAuth = Boolean(json.authenticated);
+        const nextMemberId = nextAuth && typeof json.memberId === 'string' ? json.memberId : null;
+        const prevMemberId = prevMemberIdRef.current;
+
+        setAuthenticated(nextAuth);
+        setMemberId(nextMemberId);
+        if (nextAuth) {
+          setGate((prev) => (prev === 'auth' ? 'none' : prev));
+          if (typeof json.email === 'string' && !contactEmail) {
+            setContactEmail(json.email);
+          }
+          if (json.allowance) {
+            setUnlimitedTest(Boolean(json.allowance.unlimitedTest));
+            setPaidCreditsAvailable(typeof json.allowance.creditedDesigns === 'number' ? json.allowance.creditedDesigns : 0);
+            setPaidCreditsUsable(Boolean(json.allowance.paidUsable));
+            if (json.allowance.trial) {
+              setTrialStatus(json.allowance.trial as StudioFreeTrialStatus);
+              setDailyFreeAvailable(json.allowance.trial.reason === 'ready');
+            } else {
+              setDailyFreeAvailable(json.allowance.freeRemaining === 1);
+            }
+          }
+        } else {
+          setUnlimitedTest(false);
+          setTrialStatus(null);
+          setDailyFreeAvailable(null);
+          setPaidCreditsAvailable(0);
+          setPaidCreditsUsable(false);
+        }
+
+        // If the browser switched between two different signed-in accounts, clear in-memory private state.
+        if (prevMemberId && nextMemberId !== prevMemberId) {
+          setMessages([{ id: 'welcome', role: 'assistant', content: copy.greeting }]);
+          setChips(copy.initialChips);
+          setProposedBrief(null);
+          setLockedCategory(null);
+          setLockedTone(null);
+          setSelectedQuickDetails([]);
+          setRefImageDataUrl(null);
+          setRefImageSentToChat(false);
+          setGenerated(null);
+          setRecentSketches([]);
+          setSketchVersions([]);
+          setContactDone(null);
+          setContactEmail(nextAuth && typeof json.email === 'string' ? json.email : '');
+          setRestorableDraft(null);
+        }
+        prevMemberIdRef.current = nextMemberId;
+      } catch {
+        // Ignore transient offline errors during focus sync.
+      }
+    };
+    const onFocus = () => { void syncSession(); };
+    const onMemberChanged = () => { void syncSession(); };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('novora:member-changed', onMemberChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('novora:member-changed', onMemberChanged);
+    };
+  }, [copy.greeting, copy.initialChips, contactEmail]);
+
+  const buildDraftSnapshot = (pendingAuthResume = false): SavedStudioDraft => ({
+    messages,
+    chips,
+    moodPlate,
+    proposedBrief,
+    selectedStyleIds,
+    customStyleText,
+    lockedCategory,
+    lockedTone,
+    quickDetails: selectedQuickDetails,
+    hadReferenceImage: Boolean(refImageDataUrl),
+    pendingAuthResume,
+  });
 
   const clearSavedDraft = () => {
     try {
       window.sessionStorage.removeItem(draftStorageKey);
+      window.sessionStorage.removeItem(guestDraftKey);
     } catch {
       // Ignore storage errors.
     }
+    void deleteReferenceDraftImage(draftStorageKey);
+    void deleteReferenceDraftImage(guestDraftKey);
     setRestorableDraft(null);
+    setRefRestoreWarning(null);
   };
 
-  const applySavedDraft = (parsed: SavedStudioDraft, keepCurrentMood = false) => {
+  const applySavedDraft = (parsed: SavedStudioDraft, keepCurrentMood = false, sourceKey?: string) => {
     if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
       setMessages(parsed.messages);
     }
@@ -188,6 +325,35 @@ export default function StudioWorkspace({
     if (typeof parsed.customStyleText === 'string') {
       setCustomStyleText(parsed.customStyleText);
     }
+    if (parsed.lockedCategory) {
+      setLockedCategory(parsed.lockedCategory);
+    }
+    if (parsed.lockedTone) {
+      setLockedTone(parsed.lockedTone);
+    }
+    if (Array.isArray(parsed.quickDetails)) {
+      setSelectedQuickDetails(parsed.quickDetails);
+    }
+    if (parsed.hadReferenceImage && sourceKey) {
+      void loadReferenceDraftImage(sourceKey).then((dataUrl) => {
+        if (dataUrl) {
+          setRefImageDataUrl(dataUrl);
+          setRefImageSentToChat(false);
+          setRefRestoreWarning(null);
+        } else {
+          setRefRestoreWarning(
+            locale === 'zh-TW'
+              ? '偵測到您登入前曾附上參考圖，但瀏覽器未保留暫存，請重新補傳參考圖後再繪製。'
+              : 'Your browser did not retain your attached reference photo across sign-in. Please re-attach it before drawing.',
+          );
+        }
+        if (sourceKey === guestDraftKey && authenticated && memberId) {
+          void deleteReferenceDraftImage(guestDraftKey);
+        }
+      });
+    } else if (sourceKey === guestDraftKey && authenticated && memberId) {
+      void deleteReferenceDraftImage(guestDraftKey);
+    }
     setRestorableDraft(null);
   };
 
@@ -199,6 +365,7 @@ export default function StudioWorkspace({
       const wantsResume = params.get('resume') === '1';
       if (hasMoodOrStyle) {
         window.sessionStorage.removeItem(draftStorageKey);
+        void deleteReferenceDraftImage(draftStorageKey);
         setRestorableDraft(null);
         return;
       }
@@ -206,12 +373,31 @@ export default function StudioWorkspace({
         setRestorableDraft(null);
         return;
       }
+
+      // 1) If just signed in, consume any pending guest draft once and isolate it cleanly.
+      if (authenticated && memberId) {
+        const rawGuest = window.sessionStorage.getItem(guestDraftKey);
+        if (rawGuest) {
+          const parsedGuest = JSON.parse(rawGuest) as SavedStudioDraft;
+          if ((wantsResume || parsedGuest.pendingAuthResume) && Array.isArray(parsedGuest.messages) && parsedGuest.messages.length > 1) {
+            applySavedDraft(parsedGuest, false, guestDraftKey);
+            window.sessionStorage.removeItem(guestDraftKey);
+            window.sessionStorage.setItem(
+              draftStorageKey,
+              JSON.stringify({ ...parsedGuest, pendingAuthResume: false }),
+            );
+            return;
+          }
+        }
+      }
+
+      // 2) Otherwise check this identity's own scoped draft only (never another member's draft).
       const raw = window.sessionStorage.getItem(draftStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as SavedStudioDraft;
         if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
           if (wantsResume || parsed.pendingAuthResume) {
-            applySavedDraft(parsed, false);
+            applySavedDraft(parsed, false, draftStorageKey);
             window.sessionStorage.setItem(
               draftStorageKey,
               JSON.stringify({ ...parsed, pendingAuthResume: false }),
@@ -227,31 +413,21 @@ export default function StudioWorkspace({
       setDraftHydrated(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStorageKey, initialStyleId, initialActiveSketchId]);
+  }, [draftStorageKey, guestDraftKey, authenticated, memberId, initialStyleId, initialActiveSketchId]);
 
   useEffect(() => {
-    if (!draftHydrated || generated || messages.length <= 1) return;
+    if (!draftHydrated || generated || (messages.length <= 1 && !refImageDataUrl && !lockedCategory && !lockedTone)) return;
     try {
-      window.sessionStorage.setItem(
-        draftStorageKey,
-        JSON.stringify({
-          messages,
-          chips,
-          moodPlate,
-          proposedBrief,
-          selectedStyleIds,
-          customStyleText,
-          pendingAuthResume: false,
-        }),
-      );
+      window.sessionStorage.setItem(draftStorageKey, JSON.stringify(buildDraftSnapshot(false)));
     } catch {
       // Ignore storage quota errors cleanly.
     }
-  }, [draftHydrated, draftStorageKey, generated, messages, chips, moodPlate, proposedBrief, selectedStyleIds, customStyleText]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated, draftStorageKey, generated, messages, chips, moodPlate, proposedBrief, selectedStyleIds, customStyleText, lockedCategory, lockedTone, selectedQuickDetails, refImageDataUrl]);
 
-  const quotaLine = !initialAuthenticated
+  const quotaLine = !authenticated
     ? copy.guestNote
-    : initialUnlimitedTest || trialStatus?.reason === 'owner_unlimited'
+    : unlimitedTest || trialStatus?.reason === 'owner_unlimited'
       ? (locale === 'zh-TW'
           ? '專屬測試帳號（不限次）· 每張含 3 次免費微調'
           : 'Owner test account (unlimited) · 3 free refinements each')
@@ -380,15 +556,28 @@ export default function StudioWorkspace({
       if (typeof reader.result === 'string') {
         setRefImageDataUrl(reader.result);
         setRefImageSentToChat(false);
+        setRefRestoreWarning(null);
+        void saveReferenceDraftImage(draftStorageKey, reader.result);
       }
     };
     reader.readAsDataURL(file);
   };
 
+  const persistDraftForAuthRedirect = () => {
+    try {
+      window.sessionStorage.setItem(guestDraftKey, JSON.stringify(buildDraftSnapshot(true)));
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+    if (refImageDataUrl) {
+      void saveReferenceDraftImage(guestDraftKey, refImageDataUrl);
+    }
+  };
+
   const runGenerateSketch = async (opts: { isRefine?: boolean; note?: string } = {}) => {
     setErrorMsg(null);
     setGate('none');
-    const userText = userTexts.join(' | ');
+    const userText = [userTexts.join(' | '), ...selectedQuickDetails].filter(Boolean).join(' | ');
     if (!opts.isRefine && !specReadiness.ready) {
       setErrorMsg(
         locale === 'zh-TW'
@@ -397,23 +586,8 @@ export default function StudioWorkspace({
       );
       return;
     }
-    if (!opts.isRefine && !initialAuthenticated) {
-      try {
-        window.sessionStorage.setItem(
-          draftStorageKey,
-          JSON.stringify({
-            messages,
-            chips,
-            moodPlate,
-            proposedBrief,
-            selectedStyleIds,
-            customStyleText,
-            pendingAuthResume: true,
-          }),
-        );
-      } catch {
-        // Ignore storage errors cleanly.
-      }
+    if (!opts.isRefine && !authenticated) {
+      persistDraftForAuthRedirect();
       setGate('auth');
       window.setTimeout(() => {
         authGateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -452,22 +626,8 @@ export default function StudioWorkspace({
       });
       const json = await res.json();
       if (res.status === 401) {
-        try {
-          window.sessionStorage.setItem(
-            draftStorageKey,
-            JSON.stringify({
-              messages,
-              chips,
-              moodPlate,
-              proposedBrief,
-              selectedStyleIds,
-              customStyleText,
-              pendingAuthResume: true,
-            }),
-          );
-        } catch {
-          // Ignore storage errors cleanly.
-        }
+        persistDraftForAuthRedirect();
+        setAuthenticated(false);
         setGate('auth');
         return;
       }
@@ -497,7 +657,7 @@ export default function StudioWorkspace({
       if (json.trialStatus) {
         setTrialStatus(json.trialStatus as StudioFreeTrialStatus);
         setDailyFreeAvailable(Boolean(json.trialStatus.eligibleToday));
-      } else if (json.usedFreeToday === true && !initialUnlimitedTest) {
+      } else if (json.usedFreeToday === true && !unlimitedTest) {
         setDailyFreeAvailable(false);
       }
       if (typeof json.paidCreditsAvailable === 'number') {
@@ -524,10 +684,15 @@ export default function StudioWorkspace({
       };
       try {
         window.sessionStorage.removeItem(draftStorageKey);
+        window.sessionStorage.removeItem(guestDraftKey);
       } catch {
         // Ignore storage errors cleanly.
       }
+      void deleteReferenceDraftImage(draftStorageKey);
+      void deleteReferenceDraftImage(guestDraftKey);
       setRestorableDraft(null);
+      setRefRestoreWarning(null);
+      setConfirmPaidRefine(false);
       setGenerated(nextSketch);
       setBackupNotice(null);
       setBackupError(null);
@@ -719,12 +884,15 @@ export default function StudioWorkspace({
     setProposedBrief(null);
     setLockedCategory(null);
     setLockedTone(null);
+    setSelectedQuickDetails([]);
     setGenerated(null);
     setSketchVersions([]);
     setBackupNotice(null);
     setBackupError(null);
+    setConfirmPaidRefine(false);
     setRefImageDataUrl(null);
     setRefImageSentToChat(false);
+    setRefRestoreWarning(null);
     setShowStyles(false);
     setStyleGroup('all');
     setSelectedStyleIds([]);
@@ -780,7 +948,7 @@ export default function StudioWorkspace({
                     type="button"
                     className={styles.btnOutline}
                     style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem' }}
-                    onClick={() => applySavedDraft(restorableDraft, false)}
+                    onClick={() => applySavedDraft(restorableDraft, false, draftStorageKey)}
                   >
                     {locale === 'zh-TW' ? '恢復草稿' : 'Restore draft'}
                   </button>
@@ -806,7 +974,7 @@ export default function StudioWorkspace({
                   <span className={styles.muted}>{copy.preflightGuardNote}</span>
                 </div>
                 <button type="button" className={styles.btnPrimary} disabled={generating || !specReadiness.ready} onClick={() => void runGenerateSketch()}>
-                  {generating ? copy.generatingSketch : copy.generateSketchCta}
+                  {generating ? generatingLabel : copy.generateSketchCta}
                 </button>
               </div>
             ) : null}
@@ -975,6 +1143,7 @@ export default function StudioWorkspace({
               </div>
             ) : null}
 
+            {refRestoreWarning ? <p className={styles.error}>{refRestoreWarning}</p> : null}
             {errorMsg ? <p className={styles.error}>{errorMsg}</p> : null}
           </div>
 
@@ -989,7 +1158,7 @@ export default function StudioWorkspace({
                         : 'Photo attached — please pick or type your required Piece Type on the right')
                     : copy.inspirationLabel}
                 </span>
-                <button type="button" className={styles.linkBtn} onClick={() => setRefImageDataUrl(null)}>{copy.removePhoto}</button>
+                <button type="button" className={styles.linkBtn} onClick={() => { setRefImageDataUrl(null); setRefRestoreWarning(null); void deleteReferenceDraftImage(draftStorageKey); }}>{copy.removePhoto}</button>
               </div>
             ) : null}
             <textarea
@@ -1027,12 +1196,22 @@ export default function StudioWorkspace({
             <>
               <StudioPreDrawCard
                 locale={locale}
-                authenticated={initialAuthenticated}
+                authenticated={authenticated}
                 spec={currentSpec}
                 readiness={specReadiness}
                 generating={generating}
-                onSelectCategory={(cat) => setLockedCategory(cat)}
+                generatingLabel={generatingLabel}
+                selectedQuickDetails={selectedQuickDetails}
+                onSelectCategory={(cat) => {
+                  if (cat !== lockedCategory) setSelectedQuickDetails([]);
+                  setLockedCategory(cat);
+                }}
                 onSelectTone={(tone) => setLockedTone(tone)}
+                onToggleQuickDetail={(label) => {
+                  setSelectedQuickDetails((prev) =>
+                    prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label],
+                  );
+                }}
                 onRemoveStyle={(styleId) => {
                   setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId));
                   setDismissedStyleIds((prev) => (prev.includes(styleId) ? prev : [...prev, styleId]));
@@ -1052,7 +1231,7 @@ export default function StudioWorkspace({
                   </span>
                   <div className={styles.frameInner}>
                     <img src={displaySrc} alt={displayTitle} />
-                    {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+                    {generating ? <div className={styles.overlay}>{generatingLabel}</div> : null}
                   </div>
                 </div>
                 <div className={styles.caption}>
@@ -1075,7 +1254,7 @@ export default function StudioWorkspace({
                 </span>
                 <div className={styles.frameInner}>
                   <img src={displaySrc} alt={displayTitle} />
-                  {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+                  {generating ? <div className={styles.overlay}>{generatingLabel}</div> : null}
                 </div>
               </div>
 
@@ -1190,15 +1369,52 @@ export default function StudioWorkspace({
 
               {showRefine ? (
                 <div className={styles.calloutBox}>
-                  <textarea rows={3} className={styles.input} placeholder={copy.refinePlaceholder} value={refineText} onChange={(e) => setRefineText(e.target.value)} />
+                  <textarea rows={3} className={styles.input} placeholder={copy.refinePlaceholder} value={refineText} onChange={(e) => { setRefineText(e.target.value); setConfirmPaidRefine(false); }} />
                   <p className={styles.muted}>
                     {generated.refinementsRemaining > 0
                       ? copy.refineFreeHelper(generated.refinementsRemaining, generated.refinementsTotal)
                       : copy.refinePaidHelper(generated.refinementsTotal)}
                   </p>
-                  <button type="button" className={styles.btnPrimary} disabled={!refineText.trim() || generating} onClick={() => void runGenerateSketch({ isRefine: true, note: refineText.trim() })}>
-                    {generating ? copy.generatingSketch : copy.refineSubmit}
-                  </button>
+                  {confirmPaidRefine && generated.refinementsRemaining <= 0 ? (
+                    <div className={styles.notice} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.88rem' }}>
+                        {locale === 'zh-TW'
+                          ? `本稿 ${generated.refinementsTotal} 次免費微調已用畢，繼續重繪將消耗 1 次新的手繪額度（並附贈 3 次免費微調）。確定繼續嗎？`
+                          : `All ${generated.refinementsTotal} free refinements for this sketch are used. Redrawing will consume 1 new sketch credit (with 3 fresh free refinements). Continue?`}
+                      </strong>
+                      <div className={styles.row}>
+                        <button
+                          type="button"
+                          className={styles.btnPrimary}
+                          disabled={generating}
+                          onClick={() => {
+                            setConfirmPaidRefine(false);
+                            void runGenerateSketch({ isRefine: true, note: refineText.trim() });
+                          }}
+                        >
+                          {locale === 'zh-TW' ? '確定消耗 1 次額度並重繪' : 'Confirm & Use 1 Credit'}
+                        </button>
+                        <button type="button" className={styles.btnOutline} onClick={() => setConfirmPaidRefine(false)}>
+                          {locale === 'zh-TW' ? '先取消' : 'Cancel'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      disabled={!refineText.trim() || generating}
+                      onClick={() => {
+                        if (generated.refinementsRemaining <= 0) {
+                          setConfirmPaidRefine(true);
+                          return;
+                        }
+                        void runGenerateSketch({ isRefine: true, note: refineText.trim() });
+                      }}
+                    >
+                      {generating ? generatingLabel : copy.refineSubmit}
+                    </button>
+                  )}
                 </div>
               ) : null}
 

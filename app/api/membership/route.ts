@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
     if (paidCredits.available > 0 || creditedDesigns === null) {
       creditedDesigns = paidCredits.available;
     }
-    return reply({enabled:true,authenticated:true,email:member.email,profile,allowance:{
+    return reply({enabled:true,authenticated:true,memberId:member.id,email:member.email,profile,allowance:{
       freeRemaining,freeState,creditedDesigns,unlimitedTest,
       trial: trial
         ? {

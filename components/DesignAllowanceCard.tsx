@@ -1,4 +1,5 @@
 'use client';
+import { getStudioPricing } from '../lib/studio/pricing';
 import Link from 'next/link';
 
 export type DesignAllowanceTrial = {
@@ -65,6 +66,7 @@ export default function DesignAllowanceCard({
   briefPage?: boolean;
 }) {
   const t = (zh: string, en: string) => (traditional ? zh : en);
+  const pricing = getStudioPricing(traditional ? 'zh-TW' : 'en');
 
   if (allowance?.unlimitedTest === true) {
     return (
@@ -124,8 +126,8 @@ export default function DesignAllowanceCard({
       )
     : trial?.reason === 'trial_expired'
       ? t(
-          '如需繼續創作，歡迎留意即將開放之手繪加購方案，或直接聯繫工作室啟動 $39 USD CAD 建模。',
-          'Paid sketch packs are opening soon. You may also contact the studio anytime to begin a $39 USD CAD.',
+          `如需繼續創作，歡迎留意即將開放之手繪加購方案，或直接聯繫工作室啟動 ${pricing.cadPrice} CAD 建模。`,
+          `Paid sketch packs are opening soon. You may also contact the studio anytime to begin a ${pricing.cadPrice} CAD.`,
         )
       : trial?.reason === 'trial_cap_reached'
         ? t(
@@ -173,13 +175,13 @@ export default function DesignAllowanceCard({
           <strong style={{ fontSize: '0.92rem' }}>{t('需要更多手繪稿？', 'Need more sketches?')}</strong>
           <p style={{ margin: '0.25rem 0 0.5rem', fontSize: '0.88rem', color: '#554e45' }}>
             {t(
-              '1 次 NT$130 · 3 次 NT$390 · 5 次 NT$650（加購包以新臺幣計價）',
-              '1 for NT$130 · 3 for NT$390 · 5 for NT$650 (optional packs billed in TWD)',
+              `${pricing.packs.map((p) => `${p.count} 次 ${p.price}`).join(' · ')}（以${pricing.currencyLabel}計價）`,
+              `${pricing.packs.map((p) => `${p.count} for ${p.price}`).join(' · ')} (billed in ${pricing.currencyLabel})`,
             )}
           </p>
           {allowance?.purchaseAvailable ? (
             briefPage ? (
-              <p style={{ margin: 0, fontSize: '0.88rem' }}>{t('請使用下方 NT$130 付款入口。', 'Use the NT$130 checkout below.')}</p>
+              <p style={{ margin: 0, fontSize: '0.88rem' }}>{t(`請使用下方受控付款入口（目前測試單一通道）。`, `Use the controlled checkout below (test single-SKU rail).`)}</p>
             ) : (
               <Link href={href} className="btn">
                 {t('前往手繪工作室', 'Open Sketch Studio')}

@@ -337,22 +337,29 @@ function buildLocalizedCalloutsAndCard(input: {
         flags.hasHiddenClasp && flags.hasDiamondClasp ? '正面鑽扣等大連續無字印' : flags.hasHiddenClasp ? '隱藏式安全扣頭' : '',
         flags.hasHallmarkOrLogo ? '背面佩戴面（180°翻面）刻字印' : '',
         flags.uniformStoneSize ? '整圈寶石大小與鑲口高度一致' : '',
-      ].filter(Boolean).join('；') || '比例與結構已依日常配戴舒適度平衡'
+      ].filter(Boolean).join('；') || '比例與結構依日常配戴舒適度提案（設計師建議，可微調）'
     : [
         flags.hasHiddenClasp && flags.hasDiamondClasp ? 'Continuous uniform stones over hidden clasp (no front logo)' : flags.hasHiddenClasp ? 'Concealed flush clasp' : '',
         flags.hasHallmarkOrLogo ? 'Hallmark isolated on 180°-flipped inner wearing face' : '',
         flags.uniformStoneSize ? 'Matched stone diameter & setting height' : '',
-      ].filter(Boolean).join('; ') || 'Balanced proportions shaped for comfortable everyday wear';
+      ].filter(Boolean).join('; ') || 'Balanced proportions proposed for everyday wear (Studio suggestion, adjustable)';
 
-  const styleTextTw = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : VIBE_LABELS[brief.vibe].tw;
-  const styleTextEn = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : VIBE_LABELS[brief.vibe].en;
+  const styleTextTw = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : `${VIBE_LABELS[brief.vibe].tw}（設計師建議）`;
+  const styleTextEn = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : `${VIBE_LABELS[brief.vibe].en} (Studio suggestion)`;
+
+  const metalTextTw = metalPurityLock
+    ? translateMetalLockToTw(metalPurityLock, brief.tone)
+    : `${translateMetalLockToTw(metalPurityLock, brief.tone)}（設計師建議）`;
+  const metalTextEn = metalPurityLock
+    ? metalPurityLock
+    : `${METAL_COLOR_BY_TONE[brief.tone]} (Studio suggestion)`;
 
   const items: Array<{ label: string; value: string }> = locale === 'zh-TW'
     ? [
         { label: '作品與風格', value: `${TOPOLOGY_LABELS[topology].tw} · ${styleTextTw}` },
         {
           label: '材質與主石',
-          value: [translateMetalLockToTw(metalPurityLock, brief.tone), exactStoneSpec ? `${exactStoneSpec} 參考方向` : ''].filter(Boolean).join(' · '),
+          value: [metalTextTw, exactStoneSpec ? `${exactStoneSpec} 參考方向` : '主石配置待確認（設計師建議）'].filter(Boolean).join(' · '),
         },
         { label: '結構重點', value: craftNotes },
         ...(exactLengthSpec ? [{ label: '比例參考', value: exactLengthSpec }] : []),
@@ -361,7 +368,7 @@ function buildLocalizedCalloutsAndCard(input: {
         { label: 'Piece & Mood', value: `${TOPOLOGY_LABELS[topology].en} · ${styleTextEn}` },
         {
           label: 'Metal & Stone',
-          value: [metalPurityLock ?? METAL_COLOR_BY_TONE[brief.tone], exactStoneSpec ? `${exactStoneSpec} visual direction` : ''].filter(Boolean).join(' · '),
+          value: [metalTextEn, exactStoneSpec ? `${exactStoneSpec} visual direction` : 'Stone layout open (Studio suggestion)'].filter(Boolean).join(' · '),
         },
         { label: 'Craft Highlights', value: craftNotes },
         ...(exactLengthSpec ? [{ label: 'Proportion', value: exactLengthSpec }] : []),

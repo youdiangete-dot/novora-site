@@ -7,12 +7,14 @@ import MemberStudioGallery from "../../components/MemberStudioGallery";
 import MemberOrders from "../../components/MemberOrders";
 import DesignAllowanceCard, { parseDesignAllowance, type DesignAllowance } from "../../components/DesignAllowanceCard";
 import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
+import { getStudioPricing } from "../../lib/studio/pricing";
 import { useEffect, useState, type FormEvent } from "react";
 import styles from "./membership.module.css";
 
 export default function Membership() {
   const { locale } = useI18n();
   const zh = locale === "zh-TW";
+  const pricing = getStudioPricing(zh ? "zh-TW" : "en");
   const t = (a: string, b: string) => (zh ? a : b);
   const [status, setStatus] = useState<"loading" | "off" | "guest" | "member">("loading");
   const [email, setEmail] = useState("");
@@ -40,7 +42,13 @@ export default function Membership() {
   useEffect(() => {
     try {
       setDraft(Boolean(sessionStorage.getItem("novora_concept_brief")));
-      setStudioDraft(Boolean(sessionStorage.getItem("novora_studio_draft_v1:en") || sessionStorage.getItem("novora_studio_draft_v1:zh-TW")));
+      const hasAnyStudioDraft = Boolean(
+        sessionStorage.getItem("novora_studio_draft_v1:en:guest") ||
+        sessionStorage.getItem("novora_studio_draft_v1:zh-TW:guest") ||
+        sessionStorage.getItem("novora_studio_draft_v1:en") ||
+        sessionStorage.getItem("novora_studio_draft_v1:zh-TW"),
+      );
+      setStudioDraft(hasAnyStudioDraft);
     } catch {}
     fetch("/api/membership", { cache: "no-store" })
       .then(async (r) => {
@@ -348,23 +356,17 @@ export default function Membership() {
             )}
           </p>
           <ul className={styles.packGrid}>
-            <li className={styles.packItem}>
-              <span className={styles.packCount}>{t("1 次加購", "1 sketch")}</span>
-              <span className={styles.packPrice}>NT$130</span>
-            </li>
-            <li className={styles.packItem}>
-              <span className={styles.packCount}>{t("3 次加購", "3 sketches")}</span>
-              <span className={styles.packPrice}>NT$390</span>
-            </li>
-            <li className={styles.packItem}>
-              <span className={styles.packCount}>{t("5 次加購", "5 sketches")}</span>
-              <span className={styles.packPrice}>NT$650</span>
-            </li>
+            {pricing.packs.map((pack) => (
+              <li key={pack.sku} className={styles.packItem}>
+                <span className={styles.packCount}>{pack.label}</span>
+                <span className={styles.packPrice}>{pack.price}</span>
+              </li>
+            ))}
           </ul>
           <p className={styles.noteSmall}>
             {t(
-              "加購包以新臺幣計價；正式 CAD 建模另計 $39 USD（全額抵扣最終貨款）。購買設計次數暫未開放，此頁不會扣款。",
-              "Optional sketch packs are billed in TWD. Castable 3D CAD is $39 USD (100% credited toward your final piece). Online credit purchases are not yet open; this page will not charge you.",
+              `加購包以${pricing.currencyLabel}計價；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。購買設計次數暫未開放，此頁不會扣款。`,
+              `Optional sketch packs are billed in ${pricing.currencyLabel}. Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}). Online credit purchases are not yet open; this page will not charge you.`,
             )}
           </p>
         </section>
