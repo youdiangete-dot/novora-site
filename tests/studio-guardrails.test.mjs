@@ -348,6 +348,11 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   for (const token of ['border-radius: 16px', 'border-radius: 999px', 'resize: none', 'data:image/svg+xml']) {
     assert.ok(studioCss.includes(token), `studio-workspace.module.css missing A+B style token ${token}`);
   }
+  const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(studioSrc.includes('pendingAuthResume: true'), 'StudioWorkspace must mark auth-gated drafts for resume');
+  assert.ok(studioSrc.includes('window.sessionStorage.removeItem(draftStorageKey)'), 'StudioWorkspace must clear draft after drawing or new mood');
+  const membershipSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+  assert.ok(membershipSrc.includes('?resume=1'), 'membership page must link back to studio with ?resume=1 when draft exists');
   const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
   assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
 });

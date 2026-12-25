@@ -27,6 +27,16 @@ import styles from './studio-workspace.module.css';
 
 type ChatTurn = { id: string; role: 'user' | 'assistant'; content: string };
 
+type SavedStudioDraft = {
+  messages?: ChatTurn[];
+  chips?: string[];
+  moodPlate?: SketchPlate;
+  proposedBrief?: SketchBriefForGuard | null;
+  selectedStyleIds?: string[];
+  customStyleText?: string;
+  pendingAuthResume?: boolean;
+};
+
 type GeneratedSketch = {
   sketchId: string;
   rootSketchId: string;
@@ -118,6 +128,7 @@ export default function StudioWorkspace({
   const [gate, setGate] = useState<'none' | 'auth' | 'quota'>('none');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draftHydrated, setDraftHydrated] = useState(false);
+  const [restorableDraft, setRestorableDraft] = useState<SavedStudioDraft | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -125,40 +136,60 @@ export default function StudioWorkspace({
   const contactSectionRef = useRef<HTMLDivElement | null>(null);
   const isOpeningTurn = messages.length === 1;
 
-  useEffect(() => {
-    if (initialStyleId) {
-      setDraftHydrated(true);
-      return;
-    }
+  const clearSavedDraft = () => {
     try {
-      const hasMoodQuery = new URLSearchParams(window.location.search).has('mood');
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors.
+    }
+    setRestorableDraft(null);
+  };
+
+  const applySavedDraft = (parsed: SavedStudioDraft, keepCurrentMood = false) => {
+    if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
+      setMessages(parsed.messages);
+    }
+    if (Array.isArray(parsed.chips) && parsed.chips.length > 0) {
+      setChips(parsed.chips);
+    }
+    if (!keepCurrentMood && parsed.moodPlate?.src) {
+      setMoodPlate(parsed.moodPlate);
+    }
+    if (parsed.proposedBrief) {
+      setProposedBrief(parsed.proposedBrief);
+    }
+    if (Array.isArray(parsed.selectedStyleIds)) {
+      setSelectedStyleIds(parsed.selectedStyleIds);
+    }
+    if (typeof parsed.customStyleText === 'string') {
+      setCustomStyleText(parsed.customStyleText);
+    }
+    setRestorableDraft(null);
+  };
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const hasMoodOrStyle = Boolean(initialStyleId || params.has('mood') || params.has('style'));
+      const wantsResume = params.get('resume') === '1';
+      if (hasMoodOrStyle) {
+        window.sessionStorage.removeItem(draftStorageKey);
+        setRestorableDraft(null);
+        return;
+      }
       const raw = window.sessionStorage.getItem(draftStorageKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as {
-          messages?: ChatTurn[];
-          chips?: string[];
-          moodPlate?: SketchPlate;
-          proposedBrief?: SketchBriefForGuard | null;
-          selectedStyleIds?: string[];
-          customStyleText?: string;
-        };
+        const parsed = JSON.parse(raw) as SavedStudioDraft;
         if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
-          setMessages(parsed.messages);
-        }
-        if (Array.isArray(parsed.chips) && parsed.chips.length > 0) {
-          setChips(parsed.chips);
-        }
-        if (!hasMoodQuery && parsed.moodPlate?.src) {
-          setMoodPlate(parsed.moodPlate);
-        }
-        if (parsed.proposedBrief) {
-          setProposedBrief(parsed.proposedBrief);
-        }
-        if (Array.isArray(parsed.selectedStyleIds)) {
-          setSelectedStyleIds(parsed.selectedStyleIds);
-        }
-        if (typeof parsed.customStyleText === 'string') {
-          setCustomStyleText(parsed.customStyleText);
+          if (wantsResume || parsed.pendingAuthResume) {
+            applySavedDraft(parsed, false);
+            window.sessionStorage.setItem(
+              draftStorageKey,
+              JSON.stringify({ ...parsed, pendingAuthResume: false }),
+            );
+          } else {
+            setRestorableDraft(parsed);
+          }
         }
       }
     } catch {
@@ -166,6 +197,7 @@ export default function StudioWorkspace({
     } finally {
       setDraftHydrated(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftStorageKey, initialStyleId]);
 
   useEffect(() => {
@@ -180,6 +212,7 @@ export default function StudioWorkspace({
           proposedBrief,
           selectedStyleIds,
           customStyleText,
+          pendingAuthResume: false,
         }),
       );
     } catch {
@@ -233,6 +266,7 @@ export default function StudioWorkspace({
     if (!content || sending) return;
     setErrorMsg(null);
     setShowStyles(false);
+    setRestorableDraft(null);
     const activeStyleIds = stylesOverride ?? selectedStyleIds;
     const activeCustom = (customStyleOverride ?? customStyleText).trim();
     const nextHistory: ChatTurn[] = [...messages, { id: `u-${Date.now()}`, role: 'user', content }];
@@ -348,6 +382,22 @@ export default function StudioWorkspace({
       });
       const json = await res.json();
       if (res.status === 401) {
+        try {
+          window.sessionStorage.setItem(
+            draftStorageKey,
+            JSON.stringify({
+              messages,
+              chips,
+              moodPlate,
+              proposedBrief,
+              selectedStyleIds,
+              customStyleText,
+              pendingAuthResume: true,
+            }),
+          );
+        } catch {
+          // Ignore storage errors cleanly.
+        }
         setGate('auth');
         return;
       }
@@ -394,6 +444,12 @@ export default function StudioWorkspace({
         refinementsRemaining: typeof json.refinementsRemaining === 'number' ? json.refinementsRemaining : 3,
         qaSummary: json.qaSummary,
       };
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignore storage errors cleanly.
+      }
+      setRestorableDraft(null);
       setGenerated(nextSketch);
       setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
       setSketchVersions((prev) => {
@@ -536,11 +592,7 @@ export default function StudioWorkspace({
   };
 
   const resetAll = () => {
-    try {
-      window.sessionStorage.removeItem(draftStorageKey);
-    } catch {
-      // Ignore storage errors.
-    }
+    clearSavedDraft();
     setMessages([{ id: 'welcome', role: 'assistant', content: copy.greeting }]);
     setChips(copy.initialChips);
     setProposedBrief(null);
@@ -594,6 +646,32 @@ export default function StudioWorkspace({
                 <p key={turn.id} className={styles.clientMsg}>{turn.content}</p>
               )
             ))}
+
+            {isOpeningTurn && restorableDraft && !generated ? (
+              <div className={styles.notice} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem' }}>
+                <span style={{ fontSize: '0.84rem' }}>
+                  {locale === 'zh-TW' ? '發現上次未繪製的靈感草稿' : 'You have an unfinished sketch draft from earlier'}
+                </span>
+                <div className={styles.row} style={{ gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem' }}
+                    onClick={() => applySavedDraft(restorableDraft, false)}
+                  >
+                    {locale === 'zh-TW' ? '恢復草稿' : 'Restore draft'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.linkBtn}
+                    style={{ padding: '0.35rem 0.4rem', fontSize: '0.78rem' }}
+                    onClick={clearSavedDraft}
+                  >
+                    {locale === 'zh-TW' ? '清除' : 'Dismiss'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {sending ? <p className={styles.thinking}>{copy.thinking}</p> : null}
 
