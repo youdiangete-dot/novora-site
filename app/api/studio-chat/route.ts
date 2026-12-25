@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { evaluateSpecReadiness, type StudioDesignSpec } from '../../../lib/studio/design-spec';
 import { detectExplicitCategoryFromText, loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
 import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
 import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
@@ -25,6 +26,8 @@ function buildSystemPrompt(
   activeStyles: readonly StyleArchetype[],
   customStyle?: string,
   detectedCategory?: string | null,
+  currentSpec?: Partial<StudioDesignSpec>,
+  userTurnCount = 1,
 ): string {
   const langRule = locale === 'zh-TW'
     ? 'ALWAYS respond strictly in Traditional Chinese (繁體中文). Never output Simplified Chinese characters even if the user writes in Simplified Chinese.'
@@ -54,6 +57,44 @@ function buildSystemPrompt(
     '- If a client references a famous luxury/biker-silver brand aesthetic (such as Chrome Hearts-inspired carved cross or fleur-de-lis relief), design a 100% original bespoke oxidized heavy-silver interpretation without copying trademarked brand stamps.',
     '- When a client has no idea yet, warmly reassure them and offer 3–4 contrasting aesthetic directions in sync_sketch_mood.quickChips.',
     styleBlock,
+    (() => {
+      const normalizedSpec: StudioDesignSpec = {
+        category: (detectedCategory as StudioDesignSpec['category']) ?? currentSpec?.category ?? null,
+        categoryLockedByUser: Boolean(currentSpec?.categoryLockedByUser),
+        selectedStyles: activeStyles.map((s) => s.id),
+        customStyle: trimmedCustom,
+        tone: currentSpec?.tone ?? null,
+        toneLockedByUser: Boolean(currentSpec?.toneLockedByUser),
+        metalPurity: currentSpec?.metalPurity ?? null,
+        stoneOrMotif: currentSpec?.stoneOrMotif ?? '',
+        specialDetails: currentSpec?.specialDetails ?? '',
+        hasReferenceImage: Boolean(currentSpec?.hasReferenceImage),
+      };
+      const readiness = evaluateSpecReadiness(normalizedSpec, userTurnCount);
+      const lockedLines = [
+        normalizedSpec.category ? `- Piece Category (LOCKED): ${normalizedSpec.category}` : '',
+        activeStyles.length ? `- Preset Styles (LOCKED): ${activeStyles.map((s) => s.labelEn).join(', ')}` : '',
+        trimmedCustom ? `- Custom Style (LOCKED): "${trimmedCustom}"` : '',
+        normalizedSpec.tone ? `- Metal / Tone (LOCKED): ${normalizedSpec.tone}` : '',
+        normalizedSpec.metalPurity ? `- Purity (LOCKED): ${normalizedSpec.metalPurity}` : '',
+        normalizedSpec.stoneOrMotif ? `- Motifs/Stones: ${normalizedSpec.stoneOrMotif}` : '',
+        normalizedSpec.specialDetails ? `- Special Details: ${normalizedSpec.specialDetails}` : '',
+        normalizedSpec.hasReferenceImage ? '- Reference Photo: attached' : '',
+      ].filter(Boolean);
+      const focusGuide =
+        readiness.nextQuestionFocus === 'category'
+          ? 'NEXT MISSING ELEMENT: piece type (ring, pendant/necklace, bracelet, earrings, or custom).'
+          : readiness.nextQuestionFocus === 'style_or_motif'
+            ? 'NEXT MISSING ELEMENT: aesthetic mood, style world, or key motif/story.'
+            : readiness.nextQuestionFocus === 'tone_and_details'
+              ? 'NEXT MISSING ELEMENT: metal color/finish, gemstone accent, or one signature detail.'
+              : 'ALL CORE ELEMENTS ARE COLLECTED — warmly confirm and call `propose_sketch_brief` right away.';
+      return [
+        'CURRENT COLLECTED SPEC (NEVER ask again for already-LOCKED elements and NEVER contradict them):',
+        ...(lockedLines.length ? lockedLines : ['- None yet']),
+        focusGuide,
+      ].join('\n');
+    })(),
     detectedCategory && (activeStyles.length > 0 || trimmedCustom)
       ? `LOCKED CLIENT INTENT: Piece category is explicitly "${detectedCategory}" AND style DNA is already selected above. Always honor BOTH "${detectedCategory}" and ALL selected/custom styles together. You may ask 1 brief clarifying question OR call \`propose_sketch_brief\` right away — NEVER suggest a different jewelry category.`
       : '',
@@ -123,18 +164,30 @@ export async function POST(request: NextRequest) {
     locale?: string;
     messages?: ChatMessage[];
     hasReferenceImage?: boolean;
+    referenceImage?: string;
     selectedStyles?: string[];
     customStyle?: string;
+    currentSpec?: Partial<StudioDesignSpec>;
   };
   try {
     const raw = await request.text();
-    if (raw.length > 32_768) {
+    if (raw.length > 6_000_000) {
       return NextResponse.json({ error: 'Payload too large.' }, { status: 413 });
     }
     body = JSON.parse(raw);
+    if (!body.referenceImage && raw.length > 32_768) {
+      return NextResponse.json({ error: 'Payload too large.' }, { status: 413 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
   }
+
+  const safeRefImageUrl =
+    typeof body.referenceImage === 'string' &&
+    /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(body.referenceImage) &&
+    body.referenceImage.length <= 5_600_000
+      ? body.referenceImage
+      : null;
 
   const locale: StudioLocale = body.locale === 'zh-TW' ? 'zh-TW' : 'en';
   const messages = Array.isArray(body.messages)
@@ -192,15 +245,43 @@ export async function POST(request: NextRequest) {
   try {
     const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const model = process.env.NOVORA_STUDIO_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1';
-    const allUserText = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
-    const detectedCategory = detectExplicitCategoryFromText(allUserText);
+    const userMessages = messages.filter((m) => m.role === 'user');
+    const allUserText = userMessages.map((m) => m.content).join(' ');
+    const specCategory = body.currentSpec?.categoryLockedByUser && body.currentSpec.category
+      ? body.currentSpec.category
+      : null;
+    const detectedCategory = specCategory ?? detectExplicitCategoryFromText(allUserText);
     const openaiMessages = [
-      { role: 'system', content: buildSystemPrompt(locale, activeStyles, customStyle, detectedCategory) },
-      ...messages.map((m, idx) =>
-        idx === messages.length - 1 && m.role === 'user' && body.hasReferenceImage
-          ? { role: m.role, content: `${m.content}\n[Note: The client attached a reference photo on the canvas.]` }
-          : m,
-      ),
+      {
+        role: 'system',
+        content: buildSystemPrompt(
+          locale,
+          activeStyles,
+          customStyle,
+          detectedCategory,
+          {
+            ...body.currentSpec,
+            hasReferenceImage: Boolean(body.hasReferenceImage || safeRefImageUrl || body.currentSpec?.hasReferenceImage),
+          },
+          userMessages.length,
+        ),
+      },
+      ...messages.map((m, idx) => {
+        const isLastUser = idx === messages.length - 1 && m.role === 'user';
+        if (isLastUser && safeRefImageUrl) {
+          return {
+            role: 'user',
+            content: [
+              { type: 'text', text: `${m.content}\n[The client attached this inspiration image. Comment briefly on its visual texture, mood, or motif cues and adapt them into the requested piece category.]` },
+              { type: 'image_url', image_url: { url: safeRefImageUrl } },
+            ],
+          };
+        }
+        if (isLastUser && body.hasReferenceImage) {
+          return { role: m.role, content: `${m.content}\n[Note: The client attached a reference photo on the canvas.]` };
+        }
+        return m;
+      }),
     ];
 
     const upstream = await fetch(`${baseUrl}/chat/completions`, {

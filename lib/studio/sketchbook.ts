@@ -60,22 +60,47 @@ export function findSketchPlateById(id?: string | null): SketchPlate | undefined
   return SKETCHBOOK_PLATES.find((p) => p.id === id);
 }
 
+const CATEGORY_TOKEN_GROUP =
+  '(?:戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|rings?|signet|band|bracelets?|bangles?|cuffs?|pendants?|necklaces?|lockets?|earrings?|studs?)';
+
+function tokenToCategory(token: string): SketchCategory | null {
+  const t = token.toLowerCase();
+  if (/戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|\bring|\bsignet|\bband/.test(t)) return 'ring';
+  if (/手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|\bbracelet|\bbangle|\bcuff/.test(t)) return 'bracelet';
+  if (/墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|\bpendant|\bnecklace|\blocket/.test(t)) return 'pendant';
+  if (/耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|\bearring|\bstud/.test(t)) return 'earring';
+  return null;
+}
+
 export function detectExplicitCategoryFromText(text: string): SketchCategory | null {
   const clean = text.trim();
   if (!clean) return null;
-  if (/戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|\bring\b|\bsignet\b|\bband\b/i.test(clean)) {
-    return 'ring';
+
+  const changeRegex = new RegExp(
+    `(?:改成|換成|换成|做成|想要|我要|要做|只要|偏要|改畫|改画|change\\s+to|switch\\s+to|make\\s+(?:it\\s+)?(?:a\\s+)?|want\\s+(?:a\\s+)?)\\s*(?:一個|一个|一條|一条|一對|一对|款|件|枚|條|条|a\\s+|an\\s+)?(${CATEGORY_TOKEN_GROUP})`,
+    'gi',
+  );
+  let lastAffirmed: SketchCategory | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = changeRegex.exec(clean)) !== null) {
+    const cat = tokenToCategory(m[1]);
+    if (cat) lastAffirmed = cat;
   }
-  if (/手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|\bbracelet\b|\bbangle\b|\bcuff\b/i.test(clean)) {
-    return 'bracelet';
+  if (lastAffirmed) return lastAffirmed;
+
+  const negationRegex = new RegExp(
+    `(?:不要做|不要|別做|别做|不是|別畫|别画|換掉|换掉|不想做|no\\s+|not\\s+(?:a\\s+|an\\s+)?|instead\\s+of\\s+(?:a\\s+|an\\s+)?)(?:一個|一个|一條|一条|一對|一对)?${CATEGORY_TOKEN_GROUP}`,
+    'gi',
+  );
+  const stripped = clean.replace(negationRegex, ' ');
+
+  const allCatRegex = new RegExp(CATEGORY_TOKEN_GROUP, 'gi');
+  let lastMention: SketchCategory | null = null;
+  while ((m = allCatRegex.exec(stripped)) !== null) {
+    const cat = tokenToCategory(m[0]);
+    if (cat) lastMention = cat;
   }
-  if (/墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|\bpendant\b|\bnecklace\b|\blocket\b/i.test(clean)) {
-    return 'pendant';
-  }
-  if (/耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|\bearring\b|\bearrings\b|\bstuds?\b/i.test(clean)) {
-    return 'earring';
-  }
-  return null;
+  return lastMention;
 }
 
 export function matchSketchPlate(criteria: {

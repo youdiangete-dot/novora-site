@@ -233,6 +233,7 @@ export async function POST(request: NextRequest) {
       brief: effectiveBrief,
       refinementNote: refinementNote || undefined,
       isRefinement,
+      hasReferenceImage: Boolean(!isRefinement && editBlob),
       blueprint,
     });
     auditPromptSelfConsistency(initialPrompt, blueprint);
@@ -265,6 +266,7 @@ export async function POST(request: NextRequest) {
         brief: effectiveBrief,
         refinementNote: refinementNote || undefined,
         isRefinement,
+        hasReferenceImage: Boolean(!isRefinement && editBlob),
         blueprint,
         qaRepairInstructions: fixes,
       });

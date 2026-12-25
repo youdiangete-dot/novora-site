@@ -5,13 +5,23 @@ import test from 'node:test';
 
 registerHooks({
   resolve(specifier, context, next) {
-    if ((specifier === './sketchbook' || specifier === './style-archetypes') && context.parentURL?.includes('/lib/studio/')) {
+    if (
+      (specifier === './sketchbook' || specifier === './style-archetypes' || specifier === './sketch-guardrails') &&
+      context.parentURL?.includes('/lib/studio/')
+    ) {
       return next(`${specifier}.ts`, context);
     }
     return next(specifier, context);
   },
 });
 
+const {
+  buildBriefFromDesignSpec,
+  detectExplicitCategorySmart,
+  detectExplicitToneFromText,
+  evaluateSpecReadiness,
+  extractDesignSpecFromConversation,
+} = await import('../lib/studio/design-spec.ts');
 const { loadSketchbookPlates, matchSketchPlate } = await import('../lib/studio/sketchbook.ts');
 const {
   buildStyleStarterMessage,
@@ -144,4 +154,76 @@ test('ring + western_sacred + custom wasteland style overrides stray corgi penda
   );
   assert.equal(qaBad?.defects.length, 2);
   assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaBad.defects, durationMs: 600 }), true);
+});
+
+test('design-spec handles negations, smart tone inference, readiness gating, refinement override, and reference photo rule', () => {
+  assert.equal(detectExplicitCategorySmart('不要戒指，改成吊墜'), 'pendant');
+  assert.equal(detectExplicitCategorySmart('不要吊墜，我要戒指'), 'ring');
+  assert.equal(detectExplicitCategorySmart('先看項鍊，最後還是做戒指'), 'ring');
+  assert.equal(detectExplicitToneFromText('戒指', '廢土風'), 'cool_white');
+  assert.equal(detectExplicitToneFromText('14K 黃金廢土風戒指', '廢土風'), 'warm_gold');
+
+  const missingCat = extractDesignSpecFromConversation({
+    userMessages: ['喜歡暗黑神秘的感覺'],
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  assert.equal(evaluateSpecReadiness(missingCat, 1).ready, false);
+
+  const readySpec = extractDesignSpecFromConversation({
+    userMessages: ['戒指'],
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  assert.equal(evaluateSpecReadiness(readySpec, 1).ready, true);
+  assert.equal(buildBriefFromDesignSpec({ locale: 'zh-TW', spec: readySpec, userText: '戒指' }).tone, 'cool_white');
+
+  const baseBrief = {
+    title: '14K 黃金網球手鍊',
+    category: 'bracelet',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '14K 黃金 30分培育鑽石手鍊',
+    visualElements: '14K yellow gold tennis bracelet',
+  };
+  const refinedBp = compileSketchBlueprint({ locale: 'zh-TW', brief: baseBrief, refinementNote: '換成 18K 白金材質' });
+  assert.equal(refinedBp.lockedKaratToken, '18K');
+  assert.equal(refinedBp.metalPurityLock, '18K white gold');
+  const refinedPrompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief: baseBrief, refinementNote: '換成 18K 白金材質', isRefinement: true, blueprint: refinedBp });
+  assert.equal(auditPromptSelfConsistency(refinedPrompt, refinedBp).ok, true);
+
+  const refPrompt = buildGuardedSketchPrompt({
+    locale: 'en',
+    brief: { ...baseBrief, title: 'Wasteland Ring', category: 'ring', tone: 'cool_white', storySummary: 'Ring', visualElements: 'Ring' },
+    isRefinement: false,
+    hasReferenceImage: true,
+    blueprint: compileSketchBlueprint({
+      locale: 'en',
+      brief: { ...baseBrief, title: 'Wasteland Ring', category: 'ring', tone: 'cool_white', storySummary: 'Ring', visualElements: 'Ring' },
+    }),
+  });
+  assert.ok(refPrompt.includes('ATTACHED INSPIRATION PHOTO RULE'));
+
+  const uiSrc = readFileSync(new URL('../components/StudioPreDrawCard.tsx', import.meta.url), 'utf8');
+  for (const w of ['定制', '绘制', '联系', '确认', '免费', '坠饰', '手链', '耳饰', '机甲', '赛博']) {
+    assert.equal(uiSrc.includes(w), false, `Found Simplified-only token "${w}" in StudioPreDrawCard.tsx`);
+  }
+  const simpSpec = extractDesignSpecFromConversation({
+    userMessages: ['我想定制一条钻石手链'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  const simpBrief = JSON.stringify(buildBriefFromDesignSpec({ locale: 'zh-TW', spec: simpSpec, userText: '我想定制一条钻石手链' }));
+  for (const w of ['定制', '手链', '钻石']) {
+    assert.equal(simpBrief.includes(w), false, `Found Simplified-only token "${w}" in buildBriefFromDesignSpec output`);
+  }
 });

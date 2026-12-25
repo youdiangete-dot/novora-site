@@ -4,7 +4,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { buildStudioMailtoUrl, getStudioCopy, NOVORA_STUDIO_EMAIL } from '../lib/studio/i18n';
-import { detectExplicitCategoryFromText, type SketchPlate } from '../lib/studio/sketchbook';
+import {
+  buildBriefFromDesignSpec,
+  evaluateSpecReadiness,
+  extractDesignSpecFromConversation,
+  type StudioSpecCategory,
+  type StudioSpecTone,
+} from '../lib/studio/design-spec';
+import { type SketchPlate } from '../lib/studio/sketchbook';
+import { StudioPreDrawCard } from './StudioPreDrawCard';
 import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
 import {
   buildStyleStarterMessage,
@@ -67,7 +75,10 @@ export default function StudioWorkspace({
   const [chips, setChips] = useState<string[]>(copy.initialChips);
   const [moodPlate, setMoodPlate] = useState<SketchPlate>(initialMoodPlate);
   const [proposedBrief, setProposedBrief] = useState<SketchBriefForGuard | null>(null);
+  const [lockedCategory, setLockedCategory] = useState<StudioSpecCategory | null>(null);
+  const [lockedTone, setLockedTone] = useState<StudioSpecTone | null>(null);
   const [refImageDataUrl, setRefImageDataUrl] = useState<string | null>(null);
+  const [refImageSentToChat, setRefImageSentToChat] = useState(false);
   const [sending, setSending] = useState(false);
   const [showStyles, setShowStyles] = useState(false);
   const [styleGroup, setStyleGroup] = useState<'all' | StyleGroup>('all');
@@ -174,6 +185,18 @@ export default function StudioWorkspace({
 
   const initialStyleArchetype = initialStyleId ? resolveSelectedStyles([initialStyleId])[0] ?? null : null;
 
+  const userTexts = messages.filter((m) => m.role === 'user').map((m) => m.content);
+  const currentSpec = extractDesignSpecFromConversation({
+    userMessages: userTexts,
+    selectedStyles: selectedStyleIds,
+    customStyle: customStyleText,
+    hasReferenceImage: Boolean(refImageDataUrl),
+    lockedCategory,
+    lockedTone,
+    proposedBrief,
+  });
+  const specReadiness = evaluateSpecReadiness(currentSpec, userTexts.length);
+
   const sendMessage = async (
     textOverride?: string,
     stylesOverride?: string[],
@@ -182,9 +205,21 @@ export default function StudioWorkspace({
     const content = (textOverride ?? input).trim();
     if (!content || sending) return;
     setErrorMsg(null);
+    setShowStyles(false);
     const activeStyleIds = stylesOverride ?? selectedStyleIds;
     const activeCustom = (customStyleOverride ?? customStyleText).trim();
     const nextHistory: ChatTurn[] = [...messages, { id: `u-${Date.now()}`, role: 'user', content }];
+    const nextUserTexts = nextHistory.filter((m) => m.role === 'user').map((m) => m.content);
+    const nextSpec = extractDesignSpecFromConversation({
+      userMessages: nextUserTexts,
+      selectedStyles: activeStyleIds,
+      customStyle: activeCustom,
+      hasReferenceImage: Boolean(refImageDataUrl),
+      lockedCategory,
+      lockedTone,
+      proposedBrief,
+    });
+    const sendRefImgNow = Boolean(refImageDataUrl && !refImageSentToChat);
     setMessages(nextHistory);
     setInput('');
     setSending(true);
@@ -196,16 +231,21 @@ export default function StudioWorkspace({
           locale,
           messages: nextHistory.map(({ role, content: c }) => ({ role, content: c })),
           hasReferenceImage: Boolean(refImageDataUrl),
+          currentSpec: nextSpec,
+          ...(sendRefImgNow && refImageDataUrl ? { referenceImage: refImageDataUrl } : {}),
           ...(activeStyleIds.length ? { selectedStyles: activeStyleIds } : {}),
           ...(activeCustom ? { customStyle: activeCustom } : {}),
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || copy.genericError);
+      if (sendRefImgNow) setRefImageSentToChat(true);
       setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: json.reply }]);
       if (json.moodPlate) setMoodPlate(json.moodPlate);
       if (Array.isArray(json.quickChips) && json.quickChips.length) setChips(json.quickChips);
-      if (json.proposedBrief) setProposedBrief(json.proposedBrief);
+      if (json.proposedBrief) {
+        setProposedBrief(lockedCategory ? { ...json.proposedBrief, category: lockedCategory } : json.proposedBrief);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : copy.genericError);
     } finally {
@@ -226,7 +266,10 @@ export default function StudioWorkspace({
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') setRefImageDataUrl(reader.result);
+      if (typeof reader.result === 'string') {
+        setRefImageDataUrl(reader.result);
+        setRefImageSentToChat(false);
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -234,43 +277,36 @@ export default function StudioWorkspace({
   const runGenerateSketch = async (opts: { isRefine?: boolean; note?: string } = {}) => {
     setErrorMsg(null);
     setGate('none');
-    const userText = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' | ');
-    const explicitCategory = detectExplicitCategoryFromText(userText);
-    const activeStyles = resolveSelectedStyles(selectedStyleIds);
-    const activeCustomStyle = customStyleText.trim();
-    const styleLabels = [
-      ...activeStyles.map((s) => (locale === 'zh-TW' ? s.labelTw : s.labelEn)),
-      ...(activeCustomStyle ? [activeCustomStyle] : []),
-    ];
-    const fallbackCategory = explicitCategory ?? 'custom';
-    const fallbackTitle = locale === 'zh-TW'
-      ? `${styleLabels.length ? `${styleLabels.join('・')} ` : ''}${fallbackCategory === 'ring' ? '客製戒指概念稿' : fallbackCategory === 'bracelet' ? '客製手鍊概念稿' : fallbackCategory === 'pendant' ? '客製墜飾概念稿' : fallbackCategory === 'earring' ? '客製耳飾概念稿' : '專屬客製珠寶概念稿'}`
-      : `${styleLabels.length ? `${styleLabels.join(' & ')} ` : ''}Bespoke ${fallbackCategory === 'custom' ? 'Jewelry' : fallbackCategory[0].toUpperCase() + fallbackCategory.slice(1)} Sketch`;
-    const brief: SketchBriefForGuard = proposedBrief
-      ? {
-          ...proposedBrief,
-          category: explicitCategory ?? proposedBrief.category,
-        }
-      : {
-          title: fallbackTitle.slice(0, 80),
-          category: fallbackCategory,
-          vibe: activeStyles[0]?.studioVibe ?? 'minimal',
-          tone: activeStyles[0]?.defaultTone ?? 'warm_gold',
-          storySummary: userText.slice(0, 320) || 'A refined bespoke jewelry piece',
-          visualElements: [styleLabels.join(' + '), userText].filter(Boolean).join(' — ').slice(0, 380) || 'Balanced proportions with radiant stone brilliance',
-        };
+    const userText = userTexts.join(' | ');
+    if (!opts.isRefine && !specReadiness.ready) {
+      setErrorMsg(
+        locale === 'zh-TW'
+          ? '請先在右側「出圖前靈感要素確認」點選飾品品類並補充風格或靈感方向，再開始繪製。'
+          : 'Please confirm your piece type and a style or motif direction in the Pre-Draw card before drawing.',
+      );
+      return;
+    }
+    const brief: SketchBriefForGuard = opts.isRefine && generated
+      ? generated.brief
+      : buildBriefFromDesignSpec({
+          locale,
+          spec: currentSpec,
+          userText,
+          proposedBrief,
+        });
 
     setGenerating(true);
     setShareUrl(null);
     setCopiedShare(false);
     try {
+      const activeCustomStyle = customStyleText.trim();
       const res = await fetch('/api/studio-sketch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           locale,
           brief,
-          ...(selectedStyleIds.length ? { selectedStyles: selectedStyleIds } : {}),
+          ...(currentSpec.selectedStyles.length ? { selectedStyles: currentSpec.selectedStyles } : {}),
           ...(activeCustomStyle ? { customStyle: activeCustomStyle } : {}),
           ...(userText ? { conversationText: userText.slice(0, 1600) } : {}),
           ...(opts.isRefine && generated
@@ -457,9 +493,12 @@ export default function StudioWorkspace({
     setMessages([{ id: 'welcome', role: 'assistant', content: copy.greeting }]);
     setChips(copy.initialChips);
     setProposedBrief(null);
+    setLockedCategory(null);
+    setLockedTone(null);
     setGenerated(null);
     setSketchVersions([]);
     setRefImageDataUrl(null);
+    setRefImageSentToChat(false);
     setShowStyles(false);
     setStyleGroup('all');
     setSelectedStyleIds([]);
@@ -671,34 +710,6 @@ export default function StudioWorkspace({
           </div>
 
           <div className={styles.composer}>
-            {(selectedStyleIds.length > 0 || customStyleText.trim().length > 0) && !generated ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
-                <span style={{ fontSize: '0.76rem', color: 'var(--nv-muted)' }}>
-                  {locale === 'zh-TW' ? '已鎖定風格：' : 'Locked style:'}
-                </span>
-                {resolveSelectedStyles(selectedStyleIds).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    className={`${styles.chip} ${styles.chipSelected}`}
-                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.76rem' }}
-                    onClick={() => setSelectedStyleIds((prev) => prev.filter((id) => id !== st.id))}
-                  >
-                    {locale === 'zh-TW' ? st.labelTw : st.labelEn} ×
-                  </button>
-                ))}
-                {customStyleText.trim() ? (
-                  <button
-                    type="button"
-                    className={`${styles.chip} ${styles.chipSelected}`}
-                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.76rem' }}
-                    onClick={() => setCustomStyleText('')}
-                  >
-                    {customStyleText.trim()} ×
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
             {refImageDataUrl ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
                 <img src={refImageDataUrl} alt={copy.inspirationLabel} style={{ width: '48px', height: '48px', objectFit: 'cover', border: '1px solid var(--nv-rule)' }} />
@@ -728,19 +739,6 @@ export default function StudioWorkspace({
                 <button type="button" className={styles.linkBtn} onClick={resetAll}>{copy.resetConversation}</button>
               </div>
               <div className={styles.row}>
-                {!generated && (
-                  Boolean(proposedBrief) ||
-                  messages.filter((m) => m.role === 'user').length >= 2 ||
-                  (
-                    messages.filter((m) => m.role === 'user').length >= 1 &&
-                    detectExplicitCategoryFromText(messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ')) !== null &&
-                    (selectedStyleIds.length > 0 || customStyleText.trim().length > 0)
-                  )
-                ) ? (
-                  <button type="button" className={styles.btnOutline} disabled={generating} onClick={() => void runGenerateSketch()}>
-                    {generating ? copy.generatingSketch : copy.generateSketchCta}
-                  </button>
-                ) : null}
                 <button type="button" className={styles.btnPrimary} disabled={!input.trim() || sending} onClick={() => void sendMessage()}>
                   {copy.send}
                 </button>
@@ -760,6 +758,21 @@ export default function StudioWorkspace({
             <span>{copy.enlargeHint}</span>
           </div>
           <p className={styles.plateTitle}>{displayTitle}</p>
+
+          {!generated ? (
+            <StudioPreDrawCard
+              locale={locale}
+              spec={currentSpec}
+              readiness={specReadiness}
+              generating={generating}
+              onSelectCategory={(cat) => setLockedCategory(cat)}
+              onSelectTone={(tone) => setLockedTone(tone)}
+              onRemoveStyle={(styleId) => setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId))}
+              onClearCustomStyle={() => setCustomStyleText('')}
+              onOpenStyles={() => setShowStyles(true)}
+              onDraw={() => void runGenerateSketch()}
+            />
+          ) : null}
 
           {generated?.qaSummary?.passed ? (
             <p className={styles.verified}>

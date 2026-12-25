@@ -548,11 +548,15 @@ export function compileSketchBlueprint(input: {
   ].join(' | ');
   const hay = rawSourceText.toLowerCase();
 
+  const refineHay = (input.refinementNote ?? '').toLowerCase();
   const topology = classifyTopology(effectiveBrief.category, hay);
-  const lockedKaratToken = detectLockedKarat(hay);
-  const metalPurityLock = detectMetalPurityLock(hay, effectiveBrief.tone, lockedKaratToken);
-  const exactStoneSpec = detectExactStoneSpec(hay);
-  const exactLengthSpec = detectExactLengthSpec(hay);
+  const lockedKaratToken = (refineHay ? detectLockedKarat(refineHay) : null) ?? detectLockedKarat(hay);
+  const metalPurityLock =
+    (refineHay && detectMetalPurityLock(refineHay, effectiveBrief.tone, lockedKaratToken) && /(?:rose\s*gold|玫瑰金|white\s*gold|白金|platinum|鉑金|铂金|yellow\s*gold|黃金|黄金|黃k|黄k|k黃|k黄|pt\s*9[05]0|s\s*925|sterling)/i.test(refineHay))
+      ? detectMetalPurityLock(refineHay, effectiveBrief.tone, lockedKaratToken)
+      : detectMetalPurityLock(hay, effectiveBrief.tone, lockedKaratToken);
+  const exactStoneSpec = (refineHay ? detectExactStoneSpec(refineHay) : null) ?? detectExactStoneSpec(hay);
+  const exactLengthSpec = (refineHay ? detectExactLengthSpec(refineHay) : null) ?? detectExactLengthSpec(hay);
 
   const hasHiddenClasp = /hidden\s*(?:box\s*)?clasp|concealed\s*clasp|flush\s*clasp|隱藏式|隐藏式|暗扣|隱形扣|隐形扣/i.test(hay);
   const hasDiamondClasp =
@@ -749,6 +753,7 @@ export function buildGuardedSketchPrompt(input: {
   brief: SketchBriefForGuard;
   refinementNote?: string;
   isRefinement: boolean;
+  hasReferenceImage?: boolean;
   blueprint: CompiledSketchBlueprint;
   qaRepairInstructions?: string[];
 }): string {
@@ -798,6 +803,9 @@ export function buildGuardedSketchPrompt(input: {
     'Silently ensure realistic, wearable, castable fine jewelry proportions (balanced band thickness, secure gem seating, refined symmetry).',
     input.isRefinement && safeRefine
       ? `CRITICAL REFINEMENT CORRECTION on the attached previous sketch: completely fix and redraw every structural, clasp, stone-sizing, placement, or annotation flaw described by the client below, while preserving unaffected elements and ivory cotton paper style: ${safeRefine}`
+      : '',
+    !input.isRefinement && input.hasReferenceImage
+      ? `ATTACHED INSPIRATION PHOTO RULE: Use the attached image ONLY as visual inspiration for aesthetic mood, texture, color palette, or motif vocabulary. Transform those cues cleanly into the LOCKED piece category (${input.blueprint.lockedCategory}) rendered as a hand-drawn NOVORA sketchbook illustration on warm ivory cotton paper — NEVER copy a different jewelry category from the photo.`
       : '',
     input.qaRepairInstructions && input.qaRepairInstructions.length > 0
       ? [
