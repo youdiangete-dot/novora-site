@@ -679,3 +679,15 @@ test('pre-draw checklist sits above clearly badged studio sample and guest CTA p
   assert.ok(cardSrc.includes('確認要素，登入後免費繪製手繪稿'));
   assert.ok(cardSrc.includes('Confirm & Sign In to Draw Free Sketch'));
 });
+
+test('all remaining public pages share unified NOVORA atelier styling and localized links', () => {
+  const proCadSrc = readFileSync(new URL('../app/design/pro-cad/page.tsx', import.meta.url), 'utf8');
+  assert.ok(proCadSrc.includes('pro-cad.module.css') && proCadSrc.includes('data-locale={locale}'));
+  assert.ok(proCadSrc.includes('$39 USD') && proCadSrc.includes("localizePath('/studio', locale)"));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
+    assert.equal(proCadSrc.includes(word), false, `Found Simplified-only token "${word}" in app/design/pro-cad/page.tsx`);
+  }
+
+  const ordersSrc = readFileSync(new URL('../components/MemberOrders.tsx', import.meta.url), 'utf8');
+  assert.ok(ordersSrc.includes('localizePath("/terms", locale)'));
+});
