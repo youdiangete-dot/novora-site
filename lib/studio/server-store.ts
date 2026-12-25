@@ -9,6 +9,11 @@ import {
 } from '../server/membership-session';
 import { reserveMemberSketch, settleMemberSketch } from '../server/member-daily-sketch';
 import { createSupabaseAdminClientOrNull } from '../server/supabase';
+import {
+  evaluateFreeTrialStatus,
+  resolveFreeTrialConfig,
+  type StudioFreeTrialStatus,
+} from './trial-policy';
 
 export const FREE_REFINEMENTS_PER_SKETCH = 3;
 
@@ -62,6 +67,7 @@ export async function deleteStudioAssetBestEffort(storagePath: string): Promise<
 export type VerifiedStudioMember = {
   id: string;
   email: string;
+  createdAt?: string | null;
 };
 
 export type StudioSketchRecord = {
@@ -210,6 +216,57 @@ export async function readStudioMember(request: Request): Promise<VerifiedStudio
   } catch {
     return null;
   }
+}
+
+export async function readStudioMemberTrialStatus(
+  member: VerifiedStudioMember,
+): Promise<StudioFreeTrialStatus | null> {
+  const cfg = resolveFreeTrialConfig();
+  const ownerTest = isStudioOwnerTestMember(member.email);
+  if (ownerTest) {
+    return evaluateFreeTrialStatus({
+      memberCreatedAt: member.createdAt,
+      usedFreeDaysCount: 0,
+      usedFreeToday: false,
+      isOwnerTest: true,
+      ...cfg,
+    });
+  }
+
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    const prefix = `${member.id}:`;
+    let usedFreeDaysCount = 0;
+    for (const key of devStore().dailyUsed) {
+      if (key.startsWith(prefix)) usedFreeDaysCount += 1;
+    }
+    const usedFreeToday = devStore().dailyUsed.has(`${member.id}:${taipeiDateKey()}`);
+    return evaluateFreeTrialStatus({
+      memberCreatedAt: member.createdAt,
+      usedFreeDaysCount,
+      usedFreeToday,
+      ...cfg,
+    });
+  }
+
+  const { data, error } = await db
+    .from('novora_member_daily_sketch')
+    .select('business_day')
+    .eq('member_id', member.id)
+    .eq('is_test', false)
+    .in('state', ['reserved', 'delivered']);
+  if (error) return null;
+  const rows = data ?? [];
+  const today = taipeiDateKey();
+  const usedFreeDaysCount = rows.length;
+  const usedFreeToday = rows.some((r) => String(r.business_day) === today);
+  return evaluateFreeTrialStatus({
+    memberCreatedAt: member.createdAt,
+    usedFreeDaysCount,
+    usedFreeToday,
+    ...cfg,
+  });
 }
 
 export async function readStudioMemberDailyFreeAvailable(memberId: string): Promise<boolean | null> {
@@ -398,6 +455,29 @@ export async function reserveStudioAllowance(
     }
   }
 
+  // Enforce 7-day / 3-sketch new-member free trial cap before consuming daily allowance.
+  const ownerTest = isStudioOwnerTestMember(member.email);
+  if (!ownerTest) {
+    const trial = await readStudioMemberTrialStatus(member);
+    if (trial && !trial.eligibleToday) {
+      if (trial.reason === 'trial_expired') {
+        throw new StudioQuotaError(
+          `Your ${trial.trialDaysTotal}-day new-member free trial has ended.`,
+          402,
+          'TRIAL_EXPIRED',
+        );
+      }
+      if (trial.reason === 'trial_cap_reached') {
+        throw new StudioQuotaError(
+          `You have used all ${trial.freeTotalCap} free trial sketches.`,
+          402,
+          'TRIAL_CAP_REACHED',
+        );
+      }
+      throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+    }
+  }
+
   // Otherwise consume today's daily free sketch via novora-site's authoritative RPC.
   if (!db) {
     if (process.env.NODE_ENV === 'production') {
@@ -419,10 +499,26 @@ export async function reserveStudioAllowance(
     };
   }
 
-  const ownerTest = isStudioOwnerTestMember(member.email);
   const attemptId = await reserveMemberSketch(member.id, ownerTest);
   if (!attemptId) {
     throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+  }
+  if (!ownerTest) {
+    const { freeTotalCap } = resolveFreeTrialConfig();
+    const { count } = await db
+      .from('novora_member_daily_sketch')
+      .select('attempt_id', { count: 'exact', head: true })
+      .eq('member_id', member.id)
+      .eq('is_test', false)
+      .in('state', ['reserved', 'delivered']);
+    if (typeof count === 'number' && count > freeTotalCap) {
+      await settleMemberSketch({ attemptId }, 'returned');
+      throw new StudioQuotaError(
+        `You have used all ${freeTotalCap} free trial sketches.`,
+        402,
+        'TRIAL_CAP_REACHED',
+      );
+    }
   }
   return {
     kind: 'daily_free',

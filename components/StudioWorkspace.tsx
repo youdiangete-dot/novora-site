@@ -22,6 +22,7 @@ import {
   type StyleGroup,
 } from '../lib/studio/style-archetypes';
 import { localizePath } from '../lib/i18n/routing';
+import type { StudioFreeTrialStatus } from '../lib/studio/trial-policy';
 import styles from './studio-workspace.module.css';
 
 type ChatTurn = { id: string; role: 'user' | 'assistant'; content: string };
@@ -49,6 +50,7 @@ export default function StudioWorkspace({
   locale,
   initialAuthenticated,
   initialDailyFreeAvailable,
+  initialTrialStatus = null,
   initialMemberEmail = null,
   initialUnlimitedTest = false,
   initialRecentSketches = [],
@@ -59,6 +61,7 @@ export default function StudioWorkspace({
   locale: StudioLocale;
   initialAuthenticated: boolean;
   initialDailyFreeAvailable: boolean | null;
+  initialTrialStatus?: StudioFreeTrialStatus | null;
   initialMemberEmail?: string | null;
   initialUnlimitedTest?: boolean;
   initialRecentSketches?: GeneratedSketch[];
@@ -70,6 +73,8 @@ export default function StudioWorkspace({
   const copy = getStudioCopy(locale);
   const draftStorageKey = `novora_studio_draft_v1:${locale}`;
   const [dailyFreeAvailable, setDailyFreeAvailable] = useState<boolean | null>(initialDailyFreeAvailable);
+  const [trialStatus, setTrialStatus] = useState<StudioFreeTrialStatus | null>(initialTrialStatus);
+  const [quotaCode, setQuotaCode] = useState<'QUOTA_EXCEEDED' | 'TRIAL_CAP_REACHED' | 'TRIAL_EXPIRED'>('QUOTA_EXCEEDED');
   const [messages, setMessages] = useState<ChatTurn[]>([
     { id: 'welcome', role: 'assistant', content: copy.greeting },
   ]);
@@ -182,9 +187,23 @@ export default function StudioWorkspace({
 
   const quotaLine = !initialAuthenticated
     ? copy.guestNote
-    : (initialUnlimitedTest || dailyFreeAvailable)
+    : initialUnlimitedTest || trialStatus?.reason === 'owner_unlimited'
       ? copy.signedInFreeReady
-      : copy.signedInNoFree;
+      : trialStatus
+        ? trialStatus.reason === 'trial_expired'
+          ? copy.signedInTrialExpired(trialStatus.trialDaysTotal)
+          : trialStatus.reason === 'trial_cap_reached'
+            ? copy.signedInTrialCapReached(trialStatus.freeTotalCap)
+            : trialStatus.reason === 'daily_limit'
+              ? copy.signedInDailyUsed(trialStatus.freeRemainingTotal, trialStatus.freeTotalCap)
+              : copy.signedInTrialReady(
+                  trialStatus.freeRemainingTotal,
+                  trialStatus.freeTotalCap,
+                  trialStatus.trialDaysRemaining,
+                )
+        : dailyFreeAvailable
+          ? copy.signedInFreeReady
+          : copy.signedInNoFree;
 
   const initialStyleArchetype = initialStyleId ? resolveSelectedStyles([initialStyleId])[0] ?? null : null;
 
@@ -325,6 +344,20 @@ export default function StudioWorkspace({
         return;
       }
       if (res.status === 402) {
+        const nextCode = json.code === 'TRIAL_CAP_REACHED' || json.code === 'TRIAL_EXPIRED'
+          ? json.code
+          : 'QUOTA_EXCEEDED';
+        setQuotaCode(nextCode);
+        setTrialStatus((prev) => {
+          if (!prev) return prev;
+          if (nextCode === 'TRIAL_EXPIRED') {
+            return { ...prev, eligibleToday: false, reason: 'trial_expired', trialDaysRemaining: 0, freeRemainingTotal: 0 };
+          }
+          if (nextCode === 'TRIAL_CAP_REACHED') {
+            return { ...prev, eligibleToday: false, reason: 'trial_cap_reached', freeRemainingTotal: 0 };
+          }
+          return { ...prev, eligibleToday: false, reason: 'daily_limit', usedToday: true };
+        });
         setGate('quota');
         return;
       }
@@ -333,7 +366,10 @@ export default function StudioWorkspace({
       }
       if (!res.ok) throw new Error(json.error || copy.genericError);
 
-      if (json.usedFreeToday === true && !initialUnlimitedTest) {
+      if (json.trialStatus) {
+        setTrialStatus(json.trialStatus as StudioFreeTrialStatus);
+        setDailyFreeAvailable(Boolean(json.trialStatus.eligibleToday));
+      } else if (json.usedFreeToday === true && !initialUnlimitedTest) {
         setDailyFreeAvailable(false);
       }
 
@@ -702,8 +738,20 @@ export default function StudioWorkspace({
 
             {gate === 'quota' ? (
               <div className={styles.calloutBox}>
-                <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>{copy.quotaPromptTitle}</strong>
-                <p className={styles.muted}>{copy.quotaPromptBody}</p>
+                <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>
+                  {quotaCode === 'TRIAL_CAP_REACHED'
+                    ? copy.trialCapPromptTitle
+                    : quotaCode === 'TRIAL_EXPIRED'
+                      ? copy.trialExpiredPromptTitle
+                      : copy.quotaPromptTitle}
+                </strong>
+                <p className={styles.muted}>
+                  {quotaCode === 'TRIAL_CAP_REACHED'
+                    ? copy.trialCapPromptBody
+                    : quotaCode === 'TRIAL_EXPIRED'
+                      ? copy.trialExpiredPromptBody
+                      : copy.quotaPromptBody}
+                </p>
                 <Link href={localizePath('/membership', locale)} className={styles.btnPrimary} style={{ alignSelf: 'flex-start' }}>
                   {copy.quotaPromptCta}
                 </Link>

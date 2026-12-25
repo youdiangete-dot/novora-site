@@ -111,11 +111,19 @@ export type StudioCopy = {
   guestNote: string;
   signedInFreeReady: string;
   signedInNoFree: string;
+  signedInTrialReady: (remaining: number, total: number, daysLeft: number) => string;
+  signedInDailyUsed: (remaining: number, total: number) => string;
+  signedInTrialCapReached: (total: number) => string;
+  signedInTrialExpired: (days: number) => string;
   authPromptTitle: string;
   authPromptBody: string;
   authPromptCta: string;
   quotaPromptTitle: string;
   quotaPromptBody: string;
+  trialCapPromptTitle: string;
+  trialCapPromptBody: string;
+  trialExpiredPromptTitle: string;
+  trialExpiredPromptBody: string;
   quotaPromptCta: string;
   resetConversation: string;
   uploadErrorType: string;
@@ -214,14 +222,22 @@ const EN_STUDIO_COPY: StudioCopy = {
   contactSuccessRecorded: (ref, email) => `Saved to our studio desk (Ref: ${ref}). You can also send directly from your email app to ${email}.`,
   enlargeHint: 'Click sketch to enlarge',
   close: 'Close',
-  guestNote: 'Sign in on Membership when ready to reveal your bespoke sketch (1 free daily + 3 free refinements).',
+  guestNote: 'New members enjoy up to 3 free sketches within 7 days (1/day, 3 free refinements each). Sign in on Membership when ready.',
   signedInFreeReady: 'Daily free sketch ready · Includes 3 free refinements',
   signedInNoFree: 'Today’s free sketch is used — visit Membership for additional credits',
+  signedInTrialReady: (remaining, total, daysLeft) => `New-member trial: ${remaining}/${total} free sketches left (${daysLeft}d left) · Ready today · 3 free refinements each`,
+  signedInDailyUsed: (remaining, total) => `Today’s free sketch used (${remaining}/${total} trial left tomorrow) — or visit Membership for credits`,
+  signedInTrialCapReached: (total) => `All ${total} new-member free trial sketches used — visit Membership for sketch packs`,
+  signedInTrialExpired: (days) => `Your ${days}-day new-member free trial has ended — visit Membership for sketch packs`,
   authPromptTitle: 'Sign in to draw your bespoke sketch',
-  authPromptBody: 'NOVORA uses your existing member account to protect your sketches and grant your daily free sketch + 3 free refinements.',
+  authPromptBody: 'NOVORA uses your existing member account to protect your sketches and grant up to 3 free sketches within 7 days (1/day, 3 free refinements each).',
   authPromptCta: 'Go to Member Sign-In →',
-  quotaPromptTitle: 'Continue with your member sketch credits',
-  quotaPromptBody: 'Today’s free sketch has already been used. Visit Membership to view your allowance or pick a sketch pack.',
+  quotaPromptTitle: 'Today’s free sketch is used',
+  quotaPromptBody: 'You can return tomorrow for your next trial sketch, or visit Membership to view your allowance and pick a sketch pack.',
+  trialCapPromptTitle: 'All 3 free trial sketches used',
+  trialCapPromptBody: 'Your complimentary new-member trial allowance is complete. Visit Membership to choose a one-time sketch pack with no subscription.',
+  trialExpiredPromptTitle: 'Your 7-day free trial has ended',
+  trialExpiredPromptBody: 'Your new-member 7-day trial window has closed. Visit Membership to choose a one-time sketch pack with no subscription.',
   quotaPromptCta: 'Open Membership →',
   resetConversation: 'Start fresh',
   uploadErrorType: 'Please attach a PNG, JPEG, or WebP image.',
@@ -320,14 +336,22 @@ const ZH_TW_STUDIO_COPY: StudioCopy = {
   contactSuccessRecorded: (ref, email) => `已為您登記至工作室收件匣（編號：${ref}）；您也可點擊下方按鈕直接用郵件程式寄至 ${email}。`,
   enlargeHint: '點擊手稿放大細看',
   close: '關閉',
-  guestNote: '準備繪製時前往會員登入即可領取每日 1 張免費手繪（每張含 3 次免費微調）。',
+  guestNote: '新會員註冊 7 天內享最多 3 份免費手繪（每日 1 份，每張含 3 次免費微調），準備繪製時登入即可領取。',
   signedInFreeReady: '今日免費手繪額度可用 · 每張含 3 次免費微調',
   signedInNoFree: '今日免費額度已使用，可前往會員頁查看額度或加購',
+  signedInTrialReady: (remaining, total, daysLeft) => `新會員試用尚餘 ${remaining}/${total} 份（剩 ${daysLeft} 天）· 今日可用 · 每張含 3 次免費微調`,
+  signedInDailyUsed: (remaining, total) => `今日免費額度已使用（試用尚餘 ${remaining}/${total} 份，明日恢復），或前往會員中心加購`,
+  signedInTrialCapReached: (total) => `新會員 ${total} 份免費試用額度已用畢，歡迎前往會員中心選購設計套餐`,
+  signedInTrialExpired: (days) => `新會員 ${days} 天免費試用期已結束，歡迎前往會員中心選購設計套餐`,
   authPromptTitle: '請先登入會員再繪製專屬手稿',
-  authPromptBody: 'NOVORA 使用您原有的會員帳號保護您的手稿並管理每日免費手繪與 3 次免費微調。',
+  authPromptBody: 'NOVORA 使用您原有的會員帳號保護您的手稿；新會員註冊 7 天內可享最多 3 份免費手繪（每日 1 份，每張含 3 次免費微調）。',
   authPromptCta: '前往會員登入 →',
   quotaPromptTitle: '今日免費額度已用畢',
-  quotaPromptBody: '您可前往會員中心查看現有額度或選擇合適的設計套餐（維持既有藍新 NT$130 / 390 / 650 結構）。',
+  quotaPromptBody: '您可於明日繼續使用剩餘的試用額度，或前往會員中心選購設計套餐（維持既有藍新 NT$130 / 390 / 650 結構）。',
+  trialCapPromptTitle: '新會員 3 份免費試用已用畢',
+  trialCapPromptBody: '您已完成全部 3 份新會員免費試用手繪；歡迎前往會員中心選購單次設計套餐（維持既有藍新 NT$130 / 390 / 650 結構，無自動續約）。',
+  trialExpiredPromptTitle: '新會員 7 天免費試用期已結束',
+  trialExpiredPromptBody: '您的 7 天新會員試用期已屆滿；歡迎前往會員中心選購單次設計套餐（維持既有藍新 NT$130 / 390 / 650 結構，無自動續約）。',
   quotaPromptCta: '前往會員中心 →',
   resetConversation: '重新開始',
   uploadErrorType: '請上傳 PNG、JPEG 或 WebP 格式的圖片。',

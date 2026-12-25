@@ -16,6 +16,7 @@ import {
   finalizeStudioAllowance,
   readStudioAssetBytes,
   readStudioMember,
+  readStudioMemberTrialStatus,
   recordStudioSketch,
   reserveStudioAllowance,
   saveStudioAssetBytes,
@@ -336,6 +337,7 @@ export async function POST(request: NextRequest) {
     });
 
     await finalizeStudioAllowance(member, reservation, true);
+    const trialStatus = await readStudioMemberTrialStatus(member);
 
     return NextResponse.json(
       {
@@ -351,6 +353,7 @@ export async function POST(request: NextRequest) {
         refinementsTotal: reservation.refinementsTotal,
         refinementsUsed: reservation.refinementsUsed,
         refinementsRemaining: reservation.refinementsRemaining,
+        trialStatus,
         qaSummary: {
           topology: blueprint.topology,
           rulesCheckedCount: blueprint.rulesApplied.length,

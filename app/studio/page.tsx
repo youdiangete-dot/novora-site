@@ -8,8 +8,9 @@ import { findSketchPlateById, loadSketchbookPlates, type SketchPlate } from '../
 import {
   isStudioOwnerTestMember,
   listMemberStudioSketches,
-  readStudioMemberDailyFreeAvailable,
+  readStudioMemberTrialStatus,
 } from '../../lib/studio/server-store';
+import type { StudioFreeTrialStatus } from '../../lib/studio/trial-policy';
 import { findStyleArchetype, STYLE_ARCHETYPES } from '../../lib/studio/style-archetypes';
 
 export const dynamic = 'force-dynamic';
@@ -19,8 +20,8 @@ export async function generateMetadata(): Promise<Metadata> {
   const isTw = locale === 'zh-TW';
   const title = isTw ? '手繪工作室 | NOVORA' : 'Sketch Studio | NOVORA';
   const description = isTw
-    ? '透過自然對話探索 18 種設計風格，免費繪製專屬珠寶手繪概念稿，每張含 3 次免費微調。'
-    : 'Explore 18 design worlds in a calm conversation and illustrate your bespoke jewelry hand sketch with 3 free refinements.';
+    ? '透過自然對話探索 18 種設計風格；新會員註冊 7 天內享最多 3 份免費專屬珠寶手繪稿，每張含 3 次免費微調。'
+    : 'Explore 18 design worlds in a calm conversation. New members enjoy up to 3 free bespoke jewelry hand sketches within 7 days, each with 3 free refinements.';
   const canonical = localizePath('/studio', locale);
   return {
     title,
@@ -55,6 +56,7 @@ export default async function StudioPage({
 
   let authenticated = false;
   let dailyFreeAvailable: boolean | null = null;
+  let trialStatus: StudioFreeTrialStatus | null = null;
   let memberEmail: string | null = null;
   let unlimitedTest = false;
   let initialRecentSketches: Array<{
@@ -77,11 +79,12 @@ export default async function StudioPage({
         authenticated = true;
         memberEmail = member.email;
         unlimitedTest = isStudioOwnerTestMember(member.email);
-        const [freeReady, saved] = await Promise.all([
-          readStudioMemberDailyFreeAvailable(member.id),
+        const [status, saved] = await Promise.all([
+          readStudioMemberTrialStatus(member),
           listMemberStudioSketches(member.id, 8),
         ]);
-        dailyFreeAvailable = freeReady;
+        trialStatus = status;
+        dailyFreeAvailable = status?.eligibleToday ?? null;
         initialRecentSketches = saved.map((item) => ({
           sketchId: item.sketchId,
           rootSketchId: item.rootSketchId,
@@ -117,6 +120,7 @@ export default async function StudioPage({
       locale={locale === 'zh-TW' ? 'zh-TW' : 'en'}
       initialAuthenticated={authenticated}
       initialDailyFreeAvailable={dailyFreeAvailable}
+      initialTrialStatus={trialStatus}
       initialMemberEmail={memberEmail}
       initialUnlimitedTest={unlimitedTest}
       initialRecentSketches={initialRecentSketches}

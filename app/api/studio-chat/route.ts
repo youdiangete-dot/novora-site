@@ -4,6 +4,7 @@ import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } f
 import { detectExplicitCategoryFromText, loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
 import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
 import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
+import { resolveStudioChatModel } from '../../../lib/studio/trial-policy';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -253,7 +254,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const model = process.env.NOVORA_STUDIO_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1';
+    const model = resolveStudioChatModel();
     const userMessages = messages.filter((m) => m.role === 'user');
     const allUserText = userMessages.map((m) => m.content).join(' ');
     const specCategory = body.currentSpec?.categoryLockedByUser && body.currentSpec.category

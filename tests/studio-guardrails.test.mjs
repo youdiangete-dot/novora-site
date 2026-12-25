@@ -6,7 +6,10 @@ import test from 'node:test';
 registerHooks({
   resolve(specifier, context, next) {
     if (
-      (specifier === './sketchbook' || specifier === './style-archetypes' || specifier === './sketch-guardrails') &&
+      (specifier === './sketchbook' ||
+        specifier === './style-archetypes' ||
+        specifier === './sketch-guardrails' ||
+        specifier === './trial-policy') &&
       context.parentURL?.includes('/lib/studio/')
     ) {
       return next(`${specifier}.ts`, context);
@@ -41,6 +44,12 @@ const {
 } = await import('../lib/studio/sketch-guardrails.ts');
 const { parseVisionQaJson, shouldAutoRepairSketch } = await import('../lib/studio/sketch-qa.ts');
 const { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } = await import('../lib/studio/i18n.ts');
+const {
+  DEFAULT_SKETCH_QA_MODEL,
+  DEFAULT_STUDIO_CHAT_MODEL,
+  evaluateFreeTrialStatus,
+  resolveStudioChatModel,
+} = await import('../lib/studio/trial-policy.ts');
 
 test('all 18 style archetypes map to real 59-plate assets, support custom fusion, and have zero Simplified-only tokens', () => {
   assert.equal(STYLE_ARCHETYPES.length, 18);
@@ -314,4 +323,67 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   assert.ok(homeSrc.includes("localizePath('/studio', locale)"), 'app/page.tsx primary CTA must point to /studio');
   const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
   assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
+});
+
+test('cost control: 7-day / 3-sketch free trial cap and gpt-4.1-mini chat routing with gpt-4.1 QA retained', () => {
+  assert.equal(DEFAULT_STUDIO_CHAT_MODEL, 'gpt-4.1-mini');
+  assert.equal(DEFAULT_SKETCH_QA_MODEL, 'gpt-4.1');
+  assert.equal(resolveStudioChatModel({}), 'gpt-4.1-mini');
+  assert.equal(resolveStudioChatModel({ OPENAI_MODEL: 'gpt-4.1' }), 'gpt-4.1-mini');
+  assert.equal(resolveStudioChatModel({ NOVORA_STUDIO_MODEL: 'gpt-4.1' }), 'gpt-4.1');
+
+  const chatSrc = readFileSync(new URL('../app/api/studio-chat/route.ts', import.meta.url), 'utf8');
+  assert.ok(chatSrc.includes('resolveStudioChatModel()'), 'studio-chat must use resolveStudioChatModel()');
+  const qaSrc = readFileSync(new URL('../lib/studio/sketch-qa.ts', import.meta.url), 'utf8');
+  assert.ok(qaSrc.includes("'gpt-4.1'"), 'sketch-qa must stay on gpt-4.1 for structural QA');
+
+  const t0 = Date.parse('2026-12-25T00:00:00.000Z');
+  const created = '2026-12-25T00:00:00.000Z';
+
+  // Day 1: 0 used, not used today -> eligible
+  const d1 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 0, usedFreeToday: false, nowMs: t0 });
+  assert.equal(d1.eligibleToday, true);
+  assert.equal(d1.reason, 'ready');
+  assert.equal(d1.freeRemainingTotal, 3);
+  assert.equal(d1.trialDaysRemaining, 7);
+
+  // Day 2: 1 used, already used today -> daily_limit
+  const d2 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 1, usedFreeToday: true, nowMs: t0 + 86_400_000 });
+  assert.equal(d2.eligibleToday, false);
+  assert.equal(d2.reason, 'daily_limit');
+  assert.equal(d2.freeRemainingTotal, 2);
+
+  // Day 4: 3 used, not used today -> trial_cap_reached
+  const d4 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 3, usedFreeToday: false, nowMs: t0 + 3 * 86_400_000 });
+  assert.equal(d4.eligibleToday, false);
+  assert.equal(d4.reason, 'trial_cap_reached');
+  assert.equal(d4.freeRemainingTotal, 0);
+
+  // Day 8: 0 used, not used today -> trial_expired
+  const d8 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 0, usedFreeToday: false, nowMs: t0 + 7 * 86_400_000 });
+  assert.equal(d8.eligibleToday, false);
+  assert.equal(d8.reason, 'trial_expired');
+  assert.equal(d8.trialDaysRemaining, 0);
+  assert.equal(d8.freeRemainingTotal, 0);
+
+  // Owner test bypasses cap & expiration
+  const owner = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 10, usedFreeToday: true, isOwnerTest: true, nowMs: t0 + 30 * 86_400_000 });
+  assert.equal(owner.eligibleToday, true);
+  assert.equal(owner.reason, 'owner_unlimited');
+
+  const storeSrc = readFileSync(new URL('../lib/studio/server-store.ts', import.meta.url), 'utf8');
+  assert.ok(storeSrc.includes("'TRIAL_CAP_REACHED'"));
+  assert.ok(storeSrc.includes("'TRIAL_EXPIRED'"));
+
+  for (const rel of [
+    '../lib/studio/i18n.ts',
+    '../lib/studio/trial-policy.ts',
+    '../app/studio/page.tsx',
+    '../components/StudioWorkspace.tsx',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    for (const word of ['定制', '绘制', '联系', '确认', '免费', '注册', '登录', '账号', '运费', '关税', '隐私', '订阅', '订单', '坠饰', '手链', '耳饰', '机甲', '赛博']) {
+      assert.equal(src.includes(word), false, `Found Simplified-only token "${word}" in ${rel}`);
+    }
+  }
 });

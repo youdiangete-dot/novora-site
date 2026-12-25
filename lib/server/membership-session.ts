@@ -33,12 +33,14 @@ export function membershipRequired() {
   return process.env.NOVORA_MEMBERSHIP_ENABLED === "true";
 }
 
-export async function verifyMemberToken(token?: string | null) {
+export async function verifyMemberToken(
+  token?: string | null,
+): Promise<{ id: string; email: string; createdAt?: string | null } | null> {
   const client = getMembershipClient();
   if (!client || !token || token.length > 4096) return null;
   const { data, error } = await client.auth.getUser(token);
   const user = data?.user;
   return !error && user?.email_confirmed_at && validMemberEmail(user.email)
-    ? { id: user.id, email: user.email.trim().toLowerCase() }
+    ? { id: user.id, email: user.email.trim().toLowerCase(), createdAt: user.created_at ?? null }
     : null;
 }
