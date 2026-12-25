@@ -7,7 +7,11 @@ import {
   resolveCanonicalBrief,
   type SketchBriefForGuard,
 } from '../../../lib/studio/sketch-guardrails';
-import { auditSketchImageStructure, shouldAutoRepairSketch } from '../../../lib/studio/sketch-qa';
+import {
+  auditSketchImageStructure,
+  evaluateSketchReleaseGate,
+  shouldAutoRepairSketch,
+} from '../../../lib/studio/sketch-qa';
 import { stampNovoraLetterheadOnSketch } from '../../../lib/studio/brand-stamp';
 import { maskEmailAddress, sendStudioSketchBackupEmail } from '../../../lib/studio/sketch-backup-email';
 import { OPENAI_FIRST_PREVIEW_MODEL } from '../../../lib/server/ai-sketch/openai-first-preview-provider';
@@ -18,6 +22,7 @@ import {
   finalizeStudioAllowance,
   readStudioAssetBytes,
   readStudioMember,
+  readStudioMemberPaidCredits,
   readStudioMemberTrialStatus,
   recordStudioSketch,
   reserveStudioAllowance,
@@ -292,7 +297,7 @@ export async function POST(request: NextRequest) {
       mimeType: 'image/png',
       blueprint,
       locale,
-      timeoutMs: 18_000,
+      timeoutMs: 20_000,
       signal: request.signal,
     });
     let finalQa = qa1;
@@ -324,12 +329,33 @@ export async function POST(request: NextRequest) {
           mimeType: 'image/png',
           blueprint,
           locale,
-          timeoutMs: 14_000,
+          timeoutMs: 20_000,
           signal: request.signal,
         });
       } catch {
-        // Keep attempt #1 if silent retry errors.
+        // Keep finalQa = qa1 so an unrepaired defective sketch is still blocked by the gate below.
+        finalQa = qa1;
       }
+    }
+
+    // Hard fail-closed QA release gate: NEVER stamp, store, email, or charge for a failed/defective sketch.
+    const releaseDecision = evaluateSketchReleaseGate(finalQa, {
+      failOpenWhenUnaudited: process.env.NOVORA_SKETCH_QA_FAIL_OPEN === '1',
+    });
+    if (releaseDecision.allowRelease === false) {
+      const rejectReason = 'reason' in releaseDecision ? releaseDecision.reason : 'qa_failed';
+      await finalizeStudioAllowance(member, reservation, false);
+      return NextResponse.json(
+        {
+          error: locale === 'zh-TW'
+            ? '本次手繪稿未通過結構邏輯審稿，系統未保存或寄出不合格圖檔，並已自動退回您的額度。請微調描述後重新繪製。'
+            : 'This sketch did not pass structural quality inspection. Nothing was saved or emailed, and your credit was refunded — please adjust your description slightly and try again.',
+          code: 'SKETCH_QA_REJECTED',
+          reason: rejectReason,
+          refunded: true,
+        },
+        { status: 422, headers: { 'Cache-Control': 'private, no-store' } },
+      );
     }
 
     // Deterministically composite the official NOVORA letterhead onto the top-left paper margin
@@ -362,7 +388,10 @@ export async function POST(request: NextRequest) {
     });
 
     await finalizeStudioAllowance(member, reservation, true);
-    const trialStatus = await readStudioMemberTrialStatus(member);
+    const [trialStatus, paidCredits] = await Promise.all([
+      readStudioMemberTrialStatus(member),
+      readStudioMemberPaidCredits(member.id),
+    ]);
 
     // Always email a backup copy (initial draw AND refined versions) with continue-to-CAD deep-link.
     let backupEmailStatus: 'sent' | 'skipped' | 'unconfigured' | 'failed' = 'skipped';
@@ -394,6 +423,9 @@ export async function POST(request: NextRequest) {
         brief: effectiveBrief,
         detailNotes: blueprint.localizedDetailCard,
         usedFreeToday: reservation.usedFreeToday,
+        usedPaidCredit: reservation.kind === 'paid_credit',
+        paidCreditsAvailable: paidCredits.available,
+        paidCreditsUsable: paidCredits.usable,
         usedFreeRefinement: reservation.kind === 'free_refinement',
         refinementsTotal: reservation.refinementsTotal,
         refinementsUsed: reservation.refinementsUsed,
@@ -407,7 +439,7 @@ export async function POST(request: NextRequest) {
           metalPurityLock: blueprint.metalPurityLock,
           visionAudited: finalQa.audited,
           autoRepaired,
-          passed: finalQa.passed,
+          passed: releaseDecision.qaVerified,
         },
       },
       { status: 200, headers: { 'Cache-Control': 'private, no-store' } },

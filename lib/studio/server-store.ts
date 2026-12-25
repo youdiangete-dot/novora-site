@@ -14,6 +14,12 @@ import {
   resolveFreeTrialConfig,
   type StudioFreeTrialStatus,
 } from './trial-policy';
+import {
+  createStudioPaidCreditManager,
+  createSupabasePaidCreditDriver,
+  isStudioPaidCreditConsumeEnabled,
+  resolveStudioPaidCreditEnvironment,
+} from './paid-credit';
 
 export const FREE_REFINEMENTS_PER_SKETCH = 3;
 
@@ -143,7 +149,39 @@ export type StudioAllowanceReservation =
       refinementsRemaining: number;
       attemptId: string;
       usedFreeToday: true;
+    }
+  | {
+      kind: 'paid_credit';
+      rootSketchId: null;
+      refinementsTotal: number;
+      refinementsUsed: 0;
+      refinementsRemaining: number;
+      orderId: string;
+      attemptId: string;
+      usedFreeToday: false;
     };
+
+export async function readStudioMemberPaidCredits(
+  memberId: string,
+): Promise<{ available: number; usable: boolean }> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    return { available: 0, usable: false };
+  }
+  try {
+    const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
+    const available = await manager.countAvailableCredits(
+      memberId,
+      resolveStudioPaidCreditEnvironment(),
+    );
+    return {
+      available,
+      usable: isStudioPaidCreditConsumeEnabled() && available > 0,
+    };
+  } catch {
+    return { available: 0, usable: false };
+  }
+}
 
 export class StudioQuotaError extends Error {
   readonly status: number;
@@ -455,26 +493,59 @@ export async function reserveStudioAllowance(
     }
   }
 
+  const tryReservePaidOrThrow = async (fallbackErr: StudioQuotaError): Promise<StudioAllowanceReservation> => {
+    if (db && isStudioPaidCreditConsumeEnabled()) {
+      try {
+        const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
+        const reserved = await manager.reserveOneCredit(
+          member.id,
+          resolveStudioPaidCreditEnvironment(),
+        );
+        if (reserved) {
+          return {
+            kind: 'paid_credit',
+            rootSketchId: null,
+            refinementsTotal: FREE_REFINEMENTS_PER_SKETCH,
+            refinementsUsed: 0,
+            refinementsRemaining: FREE_REFINEMENTS_PER_SKETCH,
+            orderId: reserved.orderId,
+            attemptId: reserved.attemptId,
+            usedFreeToday: false,
+          };
+        }
+      } catch {
+        // Fall through to original quota error if paid ledger cannot reserve.
+      }
+    }
+    throw fallbackErr;
+  };
+
   // Enforce 7-day / 3-sketch new-member free trial cap before consuming daily allowance.
   const ownerTest = isStudioOwnerTestMember(member.email);
   if (!ownerTest) {
     const trial = await readStudioMemberTrialStatus(member);
     if (trial && !trial.eligibleToday) {
       if (trial.reason === 'trial_expired') {
-        throw new StudioQuotaError(
-          `Your ${trial.trialDaysTotal}-day new-member free trial has ended.`,
-          402,
-          'TRIAL_EXPIRED',
+        return tryReservePaidOrThrow(
+          new StudioQuotaError(
+            `Your ${trial.trialDaysTotal}-day new-member free trial has ended.`,
+            402,
+            'TRIAL_EXPIRED',
+          ),
         );
       }
       if (trial.reason === 'trial_cap_reached') {
-        throw new StudioQuotaError(
-          `You have used all ${trial.freeTotalCap} free trial sketches.`,
-          402,
-          'TRIAL_CAP_REACHED',
+        return tryReservePaidOrThrow(
+          new StudioQuotaError(
+            `You have used all ${trial.freeTotalCap} free trial sketches.`,
+            402,
+            'TRIAL_CAP_REACHED',
+          ),
         );
       }
-      throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+      return tryReservePaidOrThrow(
+        new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED'),
+      );
     }
   }
 
@@ -501,7 +572,9 @@ export async function reserveStudioAllowance(
 
   const attemptId = await reserveMemberSketch(member.id, ownerTest);
   if (!attemptId) {
-    throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+    return tryReservePaidOrThrow(
+      new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED'),
+    );
   }
   if (!ownerTest) {
     const { freeTotalCap } = resolveFreeTrialConfig();
@@ -513,10 +586,12 @@ export async function reserveStudioAllowance(
       .in('state', ['reserved', 'delivered']);
     if (typeof count === 'number' && count > freeTotalCap) {
       await settleMemberSketch({ attemptId }, 'returned');
-      throw new StudioQuotaError(
-        `You have used all ${freeTotalCap} free trial sketches.`,
-        402,
-        'TRIAL_CAP_REACHED',
+      return tryReservePaidOrThrow(
+        new StudioQuotaError(
+          `You have used all ${freeTotalCap} free trial sketches.`,
+          402,
+          'TRIAL_CAP_REACHED',
+        ),
       );
     }
   }
@@ -557,6 +632,13 @@ export async function finalizeStudioAllowance(
         .eq('sketch_id', reservation.rootSketchId)
         .eq('member_id', member.id);
     }
+    return;
+  }
+
+  if (reservation.kind === 'paid_credit') {
+    if (!db) return;
+    const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
+    await manager.settleCredit(reservation.attemptId, ok);
     return;
   }
 

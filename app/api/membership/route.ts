@@ -7,7 +7,8 @@ const reply = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
 import { readDesignCreditMpgSettings } from "../../../lib/server/design-credit-mpg-config";
 import { createSupabaseAdminClientOrNull } from "../../../lib/server/supabase";
-import { readStudioMemberTrialStatus } from "../../../lib/studio/server-store";
+import { readStudioMemberPaidCredits, readStudioMemberTrialStatus } from "../../../lib/studio/server-store";
+import { isStudioPaidCreditConsumeEnabled } from "../../../lib/studio/paid-credit";
 const sessionCookie = { path: "/", secure: true, httpOnly: true, sameSite: "lax" } as const;
 
 export async function GET(request: NextRequest) {
@@ -69,7 +70,13 @@ export async function GET(request: NextRequest) {
         }
       }
     }
-    const trial = await readStudioMemberTrialStatus(member).catch(() => null);
+    const [trial, paidCredits] = await Promise.all([
+      readStudioMemberTrialStatus(member).catch(() => null),
+      readStudioMemberPaidCredits(member.id).catch(() => ({ available: 0, usable: false })),
+    ]);
+    if (paidCredits.available > 0 || creditedDesigns === null) {
+      creditedDesigns = paidCredits.available;
+    }
     return reply({enabled:true,authenticated:true,email:member.email,profile,allowance:{
       freeRemaining,freeState,creditedDesigns,unlimitedTest,
       trial: trial
@@ -81,7 +88,7 @@ export async function GET(request: NextRequest) {
             reason: trial.reason,
           }
         : null,
-      paidUsable:process.env.NOVORA_FORMAL_PAID_CONSUME_ENABLED==="true"&&(creditedDesigns??0)>0&&member.email==="youdiangete@gmail.com",
+      paidUsable: isStudioPaidCreditConsumeEnabled() && (creditedDesigns ?? 0) > 0,
       purchaseAvailable:member.email==="youdiangete@gmail.com"&&(unlimitedTest||freeState==="delivered")&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
       resetTimezone:"Asia/Taipei"
     }});
