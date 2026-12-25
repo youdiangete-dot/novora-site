@@ -54,6 +54,8 @@ type GeneratedSketch = {
     autoRepaired: boolean;
     passed: boolean;
   };
+  backupEmailStatus?: 'sent' | 'skipped' | 'unconfigured' | 'failed';
+  backupEmailTo?: string | null;
 };
 
 export default function StudioWorkspace({
@@ -64,6 +66,7 @@ export default function StudioWorkspace({
   initialMemberEmail = null,
   initialUnlimitedTest = false,
   initialRecentSketches = [],
+  initialActiveSketchId = null,
   initialMoodPlate,
   stylePreviewPlates,
   initialStyleId = null,
@@ -75,6 +78,7 @@ export default function StudioWorkspace({
   initialMemberEmail?: string | null;
   initialUnlimitedTest?: boolean;
   initialRecentSketches?: GeneratedSketch[];
+  initialActiveSketchId?: string | null;
   initialMoodPlate: SketchPlate;
   stylePreviewPlates: Record<string, SketchPlate>;
   initialStyleId?: string | null;
@@ -103,10 +107,16 @@ export default function StudioWorkspace({
   const [dismissedStyleIds, setDismissedStyleIds] = useState<string[]>([]);
   const [customStyleText, setCustomStyleText] = useState('');
   const [dismissedCustomStyle, setDismissedCustomStyle] = useState(false);
+  const initialSelectedSketch = initialActiveSketchId
+    ? initialRecentSketches.find((item) => item.assetId.toLowerCase() === initialActiveSketchId.toLowerCase()) ?? null
+    : null;
   const [generating, setGenerating] = useState(false);
-  const [generated, setGenerated] = useState<GeneratedSketch | null>(null);
+  const [generated, setGenerated] = useState<GeneratedSketch | null>(initialSelectedSketch);
   const [recentSketches, setRecentSketches] = useState<GeneratedSketch[]>(initialRecentSketches);
-  const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>([]);
+  const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>(initialSelectedSketch ? [initialSelectedSketch] : []);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
   const [showRefine, setShowRefine] = useState(false);
   const [refineText, setRefineText] = useState('');
   const [shareUrl, setShareUrl] = useState<string | null>(null);
@@ -443,6 +453,8 @@ export default function StudioWorkspace({
         refinementsUsed: typeof json.refinementsUsed === 'number' ? json.refinementsUsed : 0,
         refinementsRemaining: typeof json.refinementsRemaining === 'number' ? json.refinementsRemaining : 3,
         qaSummary: json.qaSummary,
+        backupEmailStatus: json.backupEmailStatus,
+        backupEmailTo: json.backupEmailTo ?? null,
       };
       try {
         window.sessionStorage.removeItem(draftStorageKey);
@@ -451,6 +463,8 @@ export default function StudioWorkspace({
       }
       setRestorableDraft(null);
       setGenerated(nextSketch);
+      setBackupNotice(null);
+      setBackupError(null);
       setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
       setSketchVersions((prev) => {
         if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
@@ -472,6 +486,44 @@ export default function StudioWorkspace({
       setErrorMsg(err instanceof Error ? err.message : copy.genericError);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleEmailBackup = async () => {
+    if (!generated || backupBusy) return;
+    setBackupBusy(true);
+    setBackupNotice(null);
+    setBackupError(null);
+    try {
+      const res = await fetch('/api/studio-sketches/backup-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assetId: generated.assetId, locale }),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; sentTo?: string; error?: string } | null;
+      if (!res.ok || !json?.ok) {
+        setBackupError(
+          json?.error ||
+            (locale === 'zh-TW'
+              ? '郵件寄送失敗，請稍後再試或直接下載 PNG。'
+              : 'Could not send backup email right now. Please try again or download the PNG.'),
+        );
+        return;
+      }
+      const dest = json.sentTo || (locale === 'zh-TW' ? '您的信箱' : 'your email');
+      setBackupNotice(
+        locale === 'zh-TW'
+          ? `✓ 已將 PNG 備份寄出至 ${dest}`
+          : `✓ PNG backup emailed to ${dest}`,
+      );
+    } catch {
+      setBackupError(
+        locale === 'zh-TW'
+          ? '連線異常，請稍後再試或直接下載 PNG。'
+          : 'Network error. Please retry or use Download PNG.',
+      );
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -600,6 +652,8 @@ export default function StudioWorkspace({
     setLockedTone(null);
     setGenerated(null);
     setSketchVersions([]);
+    setBackupNotice(null);
+    setBackupError(null);
     setRefImageDataUrl(null);
     setRefImageSentToChat(false);
     setShowStyles(false);
@@ -956,6 +1010,8 @@ export default function StudioWorkspace({
                   onClick={() => {
                     setGenerated(ver);
                     setShareUrl(null);
+                    setBackupNotice(null);
+                    setBackupError(null);
                     setContactDone(null);
                     setContactErr(null);
                   }}
@@ -968,6 +1024,13 @@ export default function StudioWorkspace({
 
           {generated ? (
             <div className={styles.actions}>
+              {generated.backupEmailStatus === 'sent' && generated.backupEmailTo && !backupNotice ? (
+                <p className={styles.verified}>
+                  {locale === 'zh-TW'
+                    ? `✓ 已自動將 PNG 備份寄至 ${generated.backupEmailTo}（亦可於會員中心畫廊隨時下載）`
+                    : `✓ A PNG backup has been emailed to ${generated.backupEmailTo} (also saved in your Membership gallery)`}
+                </p>
+              ) : null}
               <button type="button" className={styles.btnPrimary} onClick={openCadHandoff}>
                 {copy.proceedCadCta}
               </button>
@@ -991,6 +1054,28 @@ export default function StudioWorkspace({
                   {sharing ? copy.sharingBusy : copy.shareCta}
                 </button>
               </div>
+
+              <div className={styles.row}>
+                <a
+                  href={`/api/studio-assets/${generated.assetId}?download=1`}
+                  download
+                  className={styles.btnOutline}
+                >
+                  {locale === 'zh-TW' ? '下載 PNG' : 'Download PNG'}
+                </a>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  disabled={backupBusy}
+                  onClick={() => void handleEmailBackup()}
+                >
+                  {backupBusy
+                    ? (locale === 'zh-TW' ? '寄送中…' : 'Sending…')
+                    : (locale === 'zh-TW' ? '寄送郵件備份' : 'Email PNG backup')}
+                </button>
+              </div>
+              {backupNotice ? <p role="status" className={styles.verified}>{backupNotice}</p> : null}
+              {backupError ? <p role="alert" className={styles.error}>{backupError}</p> : null}
 
               {showRefine ? (
                 <div className={styles.calloutBox}>

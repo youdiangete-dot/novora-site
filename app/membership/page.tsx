@@ -3,6 +3,7 @@ import Link from "next/link";
 import {useI18n} from "../../lib/i18n/client";
 import {localizePath} from "../../lib/i18n/routing";
 import MemberDesignHistory from "../../components/MemberDesignHistory";
+import MemberStudioGallery from "../../components/MemberStudioGallery";
 import MemberOrders from "../../components/MemberOrders";
 import DesignAllowanceCard,{parseDesignAllowance,type DesignAllowance} from "../../components/DesignAllowanceCard";
 import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
@@ -67,7 +68,7 @@ export default function Membership() {
   const submit = (e: FormEvent) => { e.preventDefault(); void request(authMode==="password"?"password":sent?(authMode==="otp"?"verify":"verify-password"):authMode==="reset"?"send-reset":"send"); };
   const switchMode=(mode:typeof authMode)=>{setAuthMode(mode);setSent(false);setCode("");setPassword("");setConfirmPassword("");setMessage("");};
   return (
-    <main className="container" lang={locale} style={{ maxWidth: 640, paddingBlock: "4rem" }}>
+    <main className="container" lang={locale} style={{ maxWidth: status === "member" ? 880 : 640, paddingBlock: "4rem" }}>
       <h1>{status === "member" ? t("會員中心","My account") : t("登入／註冊","Sign in / Register")}</h1>
       {status === "loading" && <p role="status">{t("正在讀取會員狀態⋯","Checking your account…")}</p>}
       {status === "off" && <p>{t("會員功能尚未開放。您仍可使用既有設計需求流程。","Membership is not available right now. You can still use the existing design request flow.")}</p>}
@@ -96,7 +97,7 @@ export default function Membership() {
       <p role="status">{message}</p>
       <p><Link href={localizePath(hasDraft ? "/design/brief" : "/design/start",locale)}>{hasDraft ? t("回到這個分頁的設計草稿","Return to your design draft in this tab") : t("開始設計需求","Start a design")}</Link></p>
       <p><Link href={hasStudioDraft ? `${localizePath("/studio",locale)}?resume=1` : localizePath("/studio",locale)}>{hasStudioDraft ? t("回到手繪工作室繼續創作 →","Return to Sketch Studio →") : t("前往手繪工作室 →","Open Sketch Studio →")}</Link></p>
-      {status==="member"&&<><MemberDesignHistory/><MemberOrders/></>}
+      {status==="member"&&<><MemberStudioGallery/><MemberDesignHistory/><MemberOrders/></>}
       <h2 id="design-uses">{t("設計次數","Design credits")}</h2>
       {status==="member"&&<DesignAllowanceCard allowance={allowance} traditional={zh} href={localizePath(hasDraft?"/design/brief":"/design/start",locale)}/>} 
       <p>{t("已驗證會員每天可免費出稿一次，台北時間午夜更新。","Verified members receive one free sketch per day, resetting at midnight Taipei time.")}</p>

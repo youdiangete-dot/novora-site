@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readStudioAssetBytes, readStudioMember } from '../../../../lib/studio/server-store';
+import { findStudioSketchByAsset, readStudioAssetBytes, readStudioMember } from '../../../../lib/studio/server-store';
+import { buildDownloadContentDisposition } from '../../../../lib/studio/sketch-backup-email';
 
 export const runtime = 'nodejs';
 
@@ -42,12 +43,20 @@ export async function GET(
   if (!owned) {
     return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
   }
+  const headers: Record<string, string> = {
+    'Content-Type': owned.mimeType,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (request.nextUrl.searchParams.get('download') === '1') {
+    const sketch = await findStudioSketchByAsset(member.id, assetId);
+    headers['Content-Disposition'] = buildDownloadContentDisposition(
+      sketch?.sketchId ?? assetId.slice(0, 8),
+      sketch?.title,
+    );
+  }
   return new NextResponse(new Uint8Array(owned.bytes), {
     status: 200,
-    headers: {
-      'Content-Type': owned.mimeType,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
+    headers,
   });
 }
