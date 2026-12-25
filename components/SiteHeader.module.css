@@ -2,9 +2,9 @@
   position: sticky;
   top: 0;
   z-index: 40;
-  backdrop-filter: blur(10px);
-  background: rgba(252, 249, 242, 0.9);
-  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  background: rgba(250, 249, 247, 0.94);
+  border-bottom: 1px solid #e4ded5;
 }
 
 .inner {
@@ -12,28 +12,106 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 1.25rem;
 }
 
 .brand {
-  font-size: 1.1rem;
-  letter-spacing: 0.08em;
-  font-weight: 700;
-  color: #2f3129;
+  font-family: Georgia, "Times New Roman", "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  font-size: 1.125rem;
+  font-weight: 400;
+  letter-spacing: 0.22em;
+  color: #282723;
   flex: 0 0 auto;
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  color: #5f6355;
-  font-size: 0.95rem;
+  gap: 1.35rem;
+  color: #282723;
+  font-size: 0.875rem;
 }
 
 .nav a:hover,
 .nav a:focus-visible {
+  color: #223c32;
+}
+
+.inner :global(.btn) {
+  border-radius: 0;
+  background: transparent;
+  border: 1px solid #223c32;
+  color: #223c32;
+  font-weight: 500;
+  font-size: 0.875rem;
+  padding: 0.58rem 1rem;
+}
+
+.inner :global(.btn:hover),
+.inner :global(.btn:focus-visible) {
+  background: #223c32;
+  color: #faf9f7;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 0 0 auto;
+}
+
+.languageSwitcher,
+.languageSwitcherPlaceholder {
+  width: 5.4rem;
+  min-height: 2rem;
+}
+
+.languageSwitcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem;
+  border: 1px solid #e4ded5;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.languageSwitcherPlaceholder {
+  display: inline-block;
+}
+
+.languageOption {
+  min-width: 2.5rem;
+  min-height: 1.7rem;
+  padding: 0.24rem 0.38rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #686c5f;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.languageOption:hover,
+.languageOption:focus-visible {
   color: #314332;
+}
+
+.languageOption:focus-visible {
+  outline: 2px solid #314332;
+  outline-offset: 2px;
+}
+
+.languageOptionActive {
+  background: #314332;
+  color: #fffdf8;
+}
+
+.languageOptionActive:hover,
+.languageOptionActive:focus-visible {
+  color: #fffdf8;
 }
 
 @media (max-width: 900px) {
@@ -49,10 +127,17 @@
 @media (max-width: 520px) {
   .inner {
     gap: 0.65rem;
+    flex-wrap: wrap;
+    padding-block: 0.55rem;
   }
 
   .brand {
     font-size: 1rem;
+  }
+
+  .actions {
+    gap: 0.45rem;
+    margin-left: auto;
   }
 
   .inner :global(.btn) {
@@ -63,8 +148,19 @@
 }
 
 @media (max-width: 380px) {
+  .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
   .inner :global(.btn) {
     max-width: 10.5rem;
     font-size: 0.9rem;
   }
 }
+
+.memberIdentity { display:inline-flex;align-items:center;gap:.35rem; min-width:0; font-size:.9rem; }
+.memberName { max-width:7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.memberDot { width:.55rem;height:.55rem;border-radius:50%;background:#39804d;flex:none; }
+.memberBadge { color:#426448;font-size:.72rem;white-space:nowrap; }
+@media(max-width:520px){.memberName{max-width:5rem}.memberBadge{font-size:.65rem}}

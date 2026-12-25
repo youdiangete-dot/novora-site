@@ -1,12 +1,13 @@
 import "server-only";
 
 import { randomUUID } from "crypto";
+import { MAX_REFERENCE_BATCH_BYTES } from "../reference-draft-files";
 
 import { createSupabaseAdminClientOrNull } from "./supabase";
 
 export const REFERENCE_ASSET_FILE_FIELD = "referenceImages";
 export const REFERENCE_ASSET_MAX_FILES = 3;
-export const REFERENCE_ASSET_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+export const REFERENCE_ASSET_MAX_FILE_SIZE_BYTES = MAX_REFERENCE_BATCH_BYTES;
 export const REFERENCE_ASSET_ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -132,6 +133,7 @@ function readValidReferenceFiles(formData: FormData): File[] | ReferenceAssetUpl
     };
   }
 
+  if(files.length!==values.length || files.reduce((sum,file)=>sum+file.size,0)>MAX_REFERENCE_BATCH_BYTES) return {ok:false,message:'Reference image batch is invalid or exceeds 4 MB.'};
   for (const file of files) {
     if (!REFERENCE_ASSET_ALLOWED_MIME_TYPES.has(file.type)) {
       return {
@@ -143,7 +145,7 @@ function readValidReferenceFiles(formData: FormData): File[] | ReferenceAssetUpl
     if (file.size > REFERENCE_ASSET_MAX_FILE_SIZE_BYTES) {
       return {
         ok: false,
-        message: "Each reference image must be 5 MB or smaller.",
+        message: "Each reference image and the whole image batch must be 4 MB or smaller.",
       };
     }
   }
@@ -260,6 +262,7 @@ export async function uploadConceptBriefReferenceAssets(formData: FormData): Pro
         message: insertError?.message,
       });
 
+      // The upload is private; retain on uncertain database acknowledgement rather than deleting a possibly referenced object.
       return {
         ok: false,
         message: "Reference image metadata could not be saved. Your concept brief was still submitted.",

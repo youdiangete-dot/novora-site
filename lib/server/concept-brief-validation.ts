@@ -1,4 +1,5 @@
 import "server-only";
+import {getIntakeIssues} from "../design-intake-completeness";
 
 export type ConceptBriefSubmissionPayload = {
   customerName?: unknown;
@@ -89,6 +90,8 @@ export function validateConceptBriefSubmission(payload: unknown): ConceptBriefVa
     errors.push("Concept brief payload is required.");
   }
 
+  const brief=isRecord(submission.brief)?submission.brief:isRecord(submission.conceptBrief)?submission.conceptBrief:null;
+  if(brief&&typeof brief.stoneLogic==="string")errors.push(...getIntakeIssues(brief).map(x=>x.en));
   return {
     valid: errors.length === 0,
     errors,

@@ -1,0 +1,1 @@
+export function createNoticeHandler(config:{adapter:{readNotice(bytes:Uint8Array):unknown};findOrder(merchant:string,reference:string):Promise<string|null>;settle(event:any):Promise<string>}):(bytes:Uint8Array)=>Promise<Response>;

@@ -968,3 +968,12 @@
     opacity: 0.06;
   }
 }
+
+/* Responsive selection cards: no clipped content or horizontal overflow. */
+.form,.selectorGroup,.summaryPanel,.panel,.fieldset,.compactGrid,.layout>*{min-width:0;max-width:100%;}
+.fieldset{overflow:visible;}
+.optionRow{flex-wrap:wrap;min-width:0;}
+.choiceChip{min-height:42px;white-space:normal;overflow-wrap:anywhere;max-width:100%;}
+.progressStep{min-width:0;white-space:normal;overflow-wrap:anywhere;}
+@media(max-width:1280px){.layout,.reviewLayout{grid-template-columns:minmax(0,1fr) minmax(280px,340px);}}
+@media(max-width:980px){.layout,.reviewLayout{grid-template-columns:minmax(0,1fr);}.summaryPanel{position:static;max-height:none;}}

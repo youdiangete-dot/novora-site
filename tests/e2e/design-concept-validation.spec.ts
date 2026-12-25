@@ -171,9 +171,12 @@ async function fillValidContactFields(page: Page) {
   await page.getByLabel('Additional contact note optional').fill('Please follow up in the afternoon.');
 }
 
-async function seedConfirmedSubmittedBrief(page: Page) {
+async function seedConfirmedSubmittedBrief(
+  page: Page,
+  publicReference = 'NOVORA-CB-20260601-LINK',
+) {
   await page.goto('/');
-  await page.evaluate(() => {
+  await page.evaluate((reference) => {
     window.localStorage.setItem(
       'novora_submitted_concept_brief',
       JSON.stringify({
@@ -182,12 +185,305 @@ async function seedConfirmedSubmittedBrief(page: Page) {
         customerEmail: 'mina@example.com',
         apiSubmission: {
           persisted: true,
-          publicReference: 'NOVORA-CB-20260601-LINK',
+          publicReference: reference,
           conceptBriefId: '77777777-7777-4777-8777-777777777777',
         },
       }),
     );
+  }, publicReference);
+}
+
+type SubmittedReceiptCase =
+  | 'array-record'
+  | 'class-instance-record'
+  | 'custom-prototype-api-submission'
+  | 'date-record'
+  | 'getter-api-submission'
+  | 'getter-concept-brief-id'
+  | 'getter-persisted'
+  | 'getter-public-reference'
+  | 'incomplete-own-receipt'
+  | 'inherited-concept-brief-id'
+  | 'inherited-persisted'
+  | 'inherited-public-reference'
+  | 'malformed-json'
+  | 'non-enumerable-api-submission'
+  | 'non-enumerable-concept-brief-id'
+  | 'non-enumerable-persisted'
+  | 'non-enumerable-public-reference'
+  | 'null-prototype-api-submission'
+  | 'null-prototype-record'
+  | 'object-prototype-api-submission'
+  | 'persisted-false'
+  | 'primitive-record'
+  | 'public-reference-alone'
+  | 'setter-api-submission'
+  | 'setter-backed-authoritative-fields'
+  | 'throwing-descriptor-inspection'
+  | 'throwing-prototype-inspection';
+
+async function seedSubmittedReceiptCase(page: Page, receiptCase: SubmittedReceiptCase) {
+  await page.addInitScript((caseName) => {
+    const storageKey = 'novora_submitted_concept_brief';
+
+    if (caseName === 'malformed-json') {
+      window.localStorage.setItem(storageKey, '{"apiSubmission":');
+      return;
+    }
+
+    const marker = `__NOVORA_SUBMITTED_RECEIPT_CASE__${caseName}`;
+    const originalParse = JSON.parse;
+    const restorers: Array<() => void> = [];
+
+    const restoreMutations = () => {
+      while (restorers.length > 0) {
+        restorers.pop()?.();
+      }
+    };
+
+    Object.defineProperty(window, '__novoraRestoreSubmittedReceiptTestMutations', {
+      configurable: true,
+      value: restoreMutations,
+    });
+
+    const validApiSubmission = () => ({
+      persisted: true,
+      publicReference: 'NOVORA-CB-20260601-HARD',
+      conceptBriefId: '88888888-8888-4888-8888-888888888888',
+    });
+    const validRecord = () => ({
+      submittedAt: '2026-06-01T08:00:00.000Z',
+      customerName: 'Mina Chen',
+      customerEmail: 'mina@example.com',
+      apiSubmission: validApiSubmission(),
+    });
+    const replaceObjectPrototypeProperty = (property: string, value: unknown) => {
+      const previousDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, property);
+
+      Object.defineProperty(Object.prototype, property, {
+        configurable: true,
+        enumerable: false,
+        value,
+        writable: true,
+      });
+      restorers.push(() => {
+        if (previousDescriptor) {
+          Object.defineProperty(Object.prototype, property, previousDescriptor);
+        } else {
+          delete (Object.prototype as Record<string, unknown>)[property];
+        }
+      });
+    };
+    const defineAccessor = (object: object, property: string, getterValue?: unknown) => {
+      Object.defineProperty(object, property, {
+        configurable: true,
+        enumerable: true,
+        ...(getterValue === undefined ? { set: () => undefined } : { get: () => getterValue }),
+      });
+    };
+    const defineNonEnumerable = (object: object, property: string, value: unknown) => {
+      Object.defineProperty(object, property, {
+        configurable: true,
+        enumerable: false,
+        value,
+        writable: true,
+      });
+    };
+
+    JSON.parse = ((text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) => {
+      if (text !== marker) {
+        return originalParse(text, reviver);
+      }
+
+      JSON.parse = originalParse;
+
+      switch (caseName) {
+        case 'null-prototype-record':
+          return Object.assign(Object.create(null), validRecord());
+        case 'null-prototype-api-submission': {
+          const record = validRecord();
+          record.apiSubmission = Object.assign(Object.create(null), validApiSubmission());
+          return record;
+        }
+        case 'object-prototype-api-submission': {
+          replaceObjectPrototypeProperty('apiSubmission', validApiSubmission());
+          const record = validRecord();
+          delete (record as Partial<typeof record>).apiSubmission;
+          return record;
+        }
+        case 'custom-prototype-api-submission': {
+          const record = validRecord();
+          record.apiSubmission = Object.assign(Object.create({ receiptEvidence: true }), validApiSubmission());
+          return record;
+        }
+        case 'getter-api-submission': {
+          const record = validRecord();
+          delete (record as Partial<typeof record>).apiSubmission;
+          defineAccessor(record, 'apiSubmission', validApiSubmission());
+          return record;
+        }
+        case 'setter-api-submission': {
+          const record = validRecord();
+          delete (record as Partial<typeof record>).apiSubmission;
+          defineAccessor(record, 'apiSubmission');
+          return record;
+        }
+        case 'non-enumerable-api-submission': {
+          const record = validRecord();
+          defineNonEnumerable(record, 'apiSubmission', validApiSubmission());
+          return record;
+        }
+        case 'inherited-persisted': {
+          replaceObjectPrototypeProperty('persisted', true);
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).persisted;
+          return record;
+        }
+        case 'inherited-public-reference': {
+          replaceObjectPrototypeProperty('publicReference', 'NOVORA-CB-20260601-HARD');
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).publicReference;
+          return record;
+        }
+        case 'inherited-concept-brief-id': {
+          replaceObjectPrototypeProperty('conceptBriefId', '88888888-8888-4888-8888-888888888888');
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).conceptBriefId;
+          return record;
+        }
+        case 'getter-persisted': {
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).persisted;
+          defineAccessor(record.apiSubmission, 'persisted', true);
+          return record;
+        }
+        case 'getter-public-reference': {
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).publicReference;
+          defineAccessor(record.apiSubmission, 'publicReference', 'NOVORA-CB-20260601-HARD');
+          return record;
+        }
+        case 'getter-concept-brief-id': {
+          const record = validRecord();
+          delete (record.apiSubmission as Partial<typeof record.apiSubmission>).conceptBriefId;
+          defineAccessor(record.apiSubmission, 'conceptBriefId', '88888888-8888-4888-8888-888888888888');
+          return record;
+        }
+        case 'setter-backed-authoritative-fields': {
+          const record = validRecord();
+          for (const property of ['persisted', 'publicReference', 'conceptBriefId']) {
+            delete (record.apiSubmission as Record<string, unknown>)[property];
+            defineAccessor(record.apiSubmission, property);
+          }
+          return record;
+        }
+        case 'non-enumerable-persisted': {
+          const record = validRecord();
+          defineNonEnumerable(record.apiSubmission, 'persisted', true);
+          return record;
+        }
+        case 'non-enumerable-public-reference': {
+          const record = validRecord();
+          defineNonEnumerable(record.apiSubmission, 'publicReference', 'NOVORA-CB-20260601-HARD');
+          return record;
+        }
+        case 'non-enumerable-concept-brief-id': {
+          const record = validRecord();
+          defineNonEnumerable(record.apiSubmission, 'conceptBriefId', '88888888-8888-4888-8888-888888888888');
+          return record;
+        }
+        case 'primitive-record':
+          return 42;
+        case 'array-record':
+          return [validRecord()];
+        case 'date-record':
+          return new Date('2026-06-01T08:00:00.000Z');
+        case 'class-instance-record': {
+          class SubmittedRecord {
+            apiSubmission = validApiSubmission();
+            submittedAt = '2026-06-01T08:00:00.000Z';
+          }
+
+          return new SubmittedRecord();
+        }
+        case 'incomplete-own-receipt':
+          return {
+            ...validRecord(),
+            apiSubmission: {
+              persisted: true,
+              publicReference: 'NOVORA-CB-20260601-HARD',
+            },
+          };
+        case 'persisted-false':
+          return {
+            ...validRecord(),
+            apiSubmission: {
+              ...validApiSubmission(),
+              persisted: false,
+            },
+          };
+        case 'public-reference-alone':
+          return {
+            ...validRecord(),
+            apiSubmission: {
+              publicReference: 'NOVORA-CB-20260601-HARD',
+            },
+          };
+        case 'throwing-prototype-inspection':
+          return new Proxy(validRecord(), {
+            getPrototypeOf() {
+              throw new Error('prototype inspection denied');
+            },
+          });
+        case 'throwing-descriptor-inspection':
+          return new Proxy(validRecord(), {
+            getOwnPropertyDescriptor(target, property) {
+              if (property === 'apiSubmission') {
+                throw new Error('descriptor inspection denied');
+              }
+
+              return Reflect.getOwnPropertyDescriptor(target, property);
+            },
+          });
+      }
+    }) as typeof JSON.parse;
+    restorers.push(() => {
+      JSON.parse = originalParse;
+    });
+    window.localStorage.setItem(storageKey, marker);
+  }, receiptCase);
+}
+
+async function restoreSubmittedReceiptTestMutations(page: Page) {
+  await page.evaluate(() => {
+    const testWindow = window as typeof window & {
+      __novoraRestoreSubmittedReceiptTestMutations?: () => void;
+    };
+
+    testWindow.__novoraRestoreSubmittedReceiptTestMutations?.();
+    delete testWindow.__novoraRestoreSubmittedReceiptTestMutations;
   });
+}
+
+async function expectRejectedSubmittedReceipt(page: Page, receiptCase: SubmittedReceiptCase) {
+  let protectedAssetRequestCount = 0;
+
+  await page.route('**/api/first-preview-assets/**', async (route) => {
+    protectedAssetRequestCount += 1;
+    await route.abort();
+  });
+  await seedSubmittedReceiptCase(page, receiptCase);
+
+  try {
+    await page.goto('/design/submitted');
+
+    await expect(page.getByRole('heading', { name: 'Server receipt not confirmed' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Concept brief received' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open your First Preview' })).toHaveCount(0);
+    expect(protectedAssetRequestCount).toBe(0);
+  } finally {
+    await restoreSubmittedReceiptTestMutations(page);
+  }
 }
 
 function delay(milliseconds: number) {
@@ -271,30 +567,70 @@ test.describe('/design/start conversion flow', () => {
         'NOVORA received your Concept Brief for studio review and may follow up using the contact details you provided.',
       ),
     ).toBeVisible();
-    const mockPreviewLink = page.getByRole('link', { name: 'View demo mock preview' });
+    const previewLink = page.getByRole('link', { name: 'Open your First Preview' });
 
-    await expect(mockPreviewLink).toBeVisible();
-    await expect(mockPreviewLink).toHaveAttribute(
+    await expect(previewLink).toBeVisible();
+    await expect(previewLink).toHaveAttribute(
       'href',
-      '/design/preview/NOVORA-CB-MOCK-001?state=first_preview_ready',
+      '/design/preview/NOVORA-CB-20260601-STRT',
     );
-    await expect(page.getByText('Demo mock preview route')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Demo navigation testing only' })).toBeVisible();
+    await expect(page.getByText('Customer First Preview')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Current First Preview status' })).toBeVisible();
+    await expect(
+      page.getByText('Your Concept Brief was received and validated. This secure status connection does not add live AI generation', {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Opening the query-free Preview page does not mean generation has started.', { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('The customer link reads only a trusted server-mediated state.', {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('a receipt cannot manufacture a ready result.', {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Once live generation is operating', { exact: false }),
+    ).toBeVisible();
     await expect(
       page.getByText(
-        'This demo link is for navigation testing only. It is not connected to your submitted Concept Brief, does not display a generated image, and is not customer-safe final delivery.',
+        'This exact, query-free link is tied to your validated customer reference and a secure server proof.',
+        { exact: false },
       ),
     ).toBeVisible();
     await expect(
-      page.getByText('Human review and offline follow-up remain required.', { exact: false }),
+      page.getByText(
+        'Human intervention during automatic First Preview preparation is exception-only when the system cannot safely converge.',
+        { exact: false },
+      ),
     ).toBeVisible();
-    await expect(page.getByText('not CAD, not a quote', { exact: false })).toBeVisible();
-    await expect(page.getByText('first_preview_ready is separate from approved_for_customer.')).toBeVisible();
+    await expect(page.getByText('structural logic, gemstone orientation and composition', { exact: false })).toBeVisible();
+    await expect(
+      page.getByText(
+        'Paid CAD, gemstone and material confirmation, quotation, order, payment, and production decisions remain human-controlled.',
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(page.getByText('per-image human pre-approval', { exact: false })).toBeVisible();
+    await expect(page.getByText('It is not CAD, a final quote, an order', { exact: false })).toBeVisible();
     await expect(page.getByText('generated image is ready', { exact: false })).toHaveCount(0);
     await expect(page.getByText('image API completed', { exact: false })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'View AI Sketch Preview' })).toHaveCount(0);
     await expect(page.locator('a[href="/design/sketch"]')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'What NOVORA reviews next' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Open the guarded First Preview status' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your automatic First Preview workflow' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Follow your automatic concept-preview progress' })).toHaveCount(0);
+    await expect(
+      page.getByText('Your confirmed Concept Brief automatically enters the First Preview workflow.', { exact: false }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText('Human handling is exception-only when the system cannot safely converge.', { exact: true }),
+    ).toHaveCount(0);
     await expect(
       page.getByText(
         'NOVORA will use the submitted email or contact information for follow-up about this Concept Brief. This receipt is not final order, payment, CAD, quote, or production confirmation. No automated customer email is sent from this submission flow.',
@@ -337,109 +673,182 @@ test.describe('/design/start conversion flow', () => {
     expect(conceptBriefRequestCount).toBe(1);
 
     await Promise.all([
-      page.waitForURL('**/design/preview/NOVORA-CB-MOCK-001?state=first_preview_ready'),
-      mockPreviewLink.click(),
+      page.waitForURL('**/design/preview/NOVORA-CB-20260601-STRT'),
+      previewLink.click(),
     ]);
 
-    await expect(page.getByRole('heading', { name: 'Customer concept preview' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toBeVisible();
-    await expect(page.getByText('no real generated image exists here', { exact: false })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Customer First Preview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'First Preview unavailable' })).toBeVisible();
     expect(conceptBriefRequestCount).toBe(1);
   });
 });
 
-test.describe('/design/preview mock boundaries', () => {
-  test('preview valid mock route renders the successful MVP mock state', async ({ page }) => {
-    await page.goto('/design/preview/NOVORA-CB-MOCK-001?state=first_preview_ready');
+test.describe('/design/preview customer boundaries', () => {
+  test('normal canonical request fails closed to unavailable', async ({ page }) => {
+    await page.goto('/design/preview/NOVORA-CB-20260731-AB12');
 
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toBeVisible();
-    await expect(page.getByText('This is a mock preview for MVP flow testing only.')).toBeVisible();
-    await expect(page.getByText('It is not generated by a live image provider', { exact: false })).toBeVisible();
-    await expect(page.getByText('no real generated image exists here', { exact: false })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'First Preview unavailable' })).toBeVisible();
     await expect(
-      page.getByText(
-        'This is not customer-safe final delivery. Human review is required before any customer-facing delivery, and first_preview_ready is separate from approved_for_customer.',
-      ),
-    ).toBeVisible();
-    await expect(page.getByText('Human review is required before any customer-facing delivery')).toBeVisible();
+      page.getByRole('img', {
+        name: 'Early AI hand-drawn jewelry concept sketch for the submitted NOVORA design direction',
+      }),
+    ).toHaveCount(0);
+    await expect(page.getByText('provider, database, storage', { exact: false })).toBeVisible();
+  });
+
+  test('query state cannot select ready and is removed from the canonical URL', async ({ page }) => {
+    await page.goto('/design/preview/NOVORA-CB-20260731-AB12?state=ready&next=https://example.com');
+
+    await expect(page).toHaveURL('/design/preview/NOVORA-CB-20260731-AB12');
+    await expect(page.getByRole('heading', { name: 'First Preview unavailable' })).toBeVisible();
     await expect(
-      page.getByText('first_preview_ready is separate from approved_for_customer', { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText('Not CAD', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not a quote', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not order approval', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not payment approval', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not production approval', { exact: true })).toBeVisible();
-    await expect(page.getByText('Mock bridge preview data')).toHaveCount(0);
-    await expect(page.getByText('Image URL')).toHaveCount(0);
-    await expect(page.getByText('Provider output')).toHaveCount(0);
-    await expect(page.getByText('Prompt chain')).toHaveCount(0);
+      page.getByRole('img', {
+        name: 'Early AI hand-drawn jewelry concept sketch for the submitted NOVORA design direction',
+      }),
+    ).toHaveCount(0);
   });
 
-  test('preview missing state renders the safe unavailable state', async ({ page }) => {
-    await page.goto('/design/preview/NOVORA-CB-MOCK-001');
+  test('malformed reference fails closed without reflecting it as a customer reference', async ({ page }) => {
+    await page.goto('/design/preview/NOVORA-CB-NOT-REAL');
 
-    await expect(page.getByRole('heading', { name: 'Preview unavailable' })).toBeVisible();
-    await expect(page.getByText('This preview is unavailable or the demo link is invalid.')).toBeVisible();
-    await expect(page.getByText('This does not mean a real customer record was found.')).toBeVisible();
-    await expect(page.getByText('No generated image is available here.')).toBeVisible();
-    await expect(page.getByText('No Supabase or database lookup happened', { exact: false })).toBeVisible();
-    await expect(page.getByText('no GPT, OpenAI, or image-provider work happened', { exact: false })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'First Preview unavailable' })).toBeVisible();
+    await expect(page.getByText('Reference unavailable', { exact: true })).toBeVisible();
+    await expect(page.getByText('NOVORA-CB-NOT-REAL', { exact: true })).toHaveCount(0);
   });
 
-  test('preview unsupported state renders the safe unavailable state', async ({ page }) => {
-    await page.goto('/design/preview/NOVORA-CB-MOCK-001?state=unexpected_state');
-
-    await expect(page.getByRole('heading', { name: 'Preview unavailable' })).toBeVisible();
-    await expect(page.getByText('This preview is unavailable or the demo link is invalid.')).toBeVisible();
-    await expect(page.getByText('No generated image is available here.')).toBeVisible();
-    await expect(page.getByText('Not CAD', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not a quote', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not order approval', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not payment approval', { exact: true })).toBeVisible();
-    await expect(page.getByText('Not production approval', { exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toHaveCount(0);
-  });
-
-  test('preview approved_for_customer does not render first_preview_ready', async ({ page }) => {
-    await page.goto('/design/preview/NOVORA-CB-MOCK-001?state=approved_for_customer');
-
-    await expect(page.getByRole('heading', { name: 'Preview unavailable' })).toBeVisible();
-    await expect(page.getByText('First preview ready', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toHaveCount(0);
-    await expect(page.getByText('This does not mean a real customer record was found.')).toBeVisible();
-  });
-
-  test('preview unsupported public reference renders the safe unavailable state', async ({ page }) => {
-    await page.goto('/design/preview/NOVORA-CB-NOT-REAL?state=first_preview_ready');
-
-    await expect(page.getByRole('heading', { name: 'Preview unavailable' })).toBeVisible();
-    await expect(page.getByText('NOVORA-CB-NOT-REAL')).toBeVisible();
-    await expect(page.getByText('This does not mean a real customer record was found.')).toBeVisible();
-    await expect(page.getByText('No Supabase or database lookup happened', { exact: false })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Mock first concept preview' })).toHaveCount(0);
-  });
-
-  test('preview submitted page demo link copy is hardened and target remains exact', async ({ page }) => {
+  test('submitted receipt Preview link copy is bounded and target remains exact', async ({ page }) => {
     await seedConfirmedSubmittedBrief(page);
 
     await page.goto('/design/submitted');
 
-    const mockPreviewLink = page.getByRole('link', { name: 'View demo mock preview' });
+    const previewLink = page.getByRole('link', { name: 'Open your First Preview' });
 
-    await expect(mockPreviewLink).toBeVisible();
-    await expect(mockPreviewLink).toHaveAttribute(
+    await expect(previewLink).toBeVisible();
+    await expect(previewLink).toHaveAttribute(
       'href',
-      '/design/preview/NOVORA-CB-MOCK-001?state=first_preview_ready',
+      '/design/preview/NOVORA-CB-20260601-LINK',
     );
-    await expect(page.getByText('Demo mock preview route')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Demo navigation testing only' })).toBeVisible();
-    await expect(page.getByText('not connected to your submitted Concept Brief', { exact: false })).toBeVisible();
-    await expect(page.getByText('does not display a generated image', { exact: false })).toBeVisible();
-    await expect(page.getByText('not customer-safe final delivery', { exact: false })).toBeVisible();
-    await expect(page.getByText('Human review and offline follow-up remain required.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Customer First Preview')).toBeVisible();
+    await expect(page.getByText('query-free link', { exact: false })).toBeVisible();
+    await expect(page.getByText('Live First Preview generation is not yet connected', { exact: false })).toBeVisible();
+    await expect(page.getByText('does not mean generation has started', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('trusted server-mediated state', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('structural logic, gemstone orientation and composition', { exact: false })).toBeVisible();
+    await expect(page.getByText('quotation, order, payment, and production decisions remain human-controlled', { exact: false })).toBeVisible();
+    await expect(page.getByText('not CAD, a final quote, an order', { exact: false })).toBeVisible();
+    await expect(page.getByText('automatically starts an AI hand-drawn First Preview for every eligible submission', { exact: false })).toBeVisible();
+    await expect(page.getByText('Human handling is exception-only', { exact: false })).toHaveCount(0);
   });
+});
+
+test.describe('/design/submitted receipt JSON authority', () => {
+  test('accepts one valid normal JSON receipt without changing the confirmed page', async ({ page }) => {
+    await seedConfirmedSubmittedBrief(page);
+
+    await page.goto('/design/submitted');
+
+    await expect(page.getByRole('heading', { name: 'Concept brief received' })).toBeVisible();
+    await expect(page.getByText('NOVORA-CB-20260601-LINK')).toBeVisible();
+    await expect(page.getByText('Jun 1, 2026', { exact: false })).toBeVisible();
+    await expectTextsVisible(page, ['Mina Chen', 'mina@example.com']);
+    await expect(page.getByRole('heading', { name: 'Important boundary' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open your First Preview' })).toHaveAttribute(
+      'href',
+      '/design/preview/NOVORA-CB-20260601-LINK',
+    );
+  });
+
+  for (const publicReference of [
+    'NOVORA-CB-20260228-AB12',
+    'NOVORA-CB-20240229-AB12',
+  ]) {
+    test(`accepts a persisted receipt with real calendar date ${publicReference}`, async ({ page }) => {
+      await seedConfirmedSubmittedBrief(page, publicReference);
+
+      await page.goto('/design/submitted');
+
+      await expect(page.getByRole('heading', { name: 'Concept brief received' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Open your First Preview' })).toHaveAttribute(
+        'href',
+        `/design/preview/${publicReference}`,
+      );
+    });
+  }
+
+  for (const publicReference of [
+    'NOVORA-CB-20260229-AB12',
+    'NOVORA-CB-20260230-AB12',
+    'NOVORA-CB-20260431-AB12',
+    'NOVORA-CB-20260001-AB12',
+    'NOVORA-CB-20261301-AB12',
+    'NOVORA-CB-20260100-AB12',
+    'NOVORA-CB-00000101-AB12',
+  ]) {
+    test(`rejects a persisted receipt with impossible calendar date ${publicReference}`, async ({ page }) => {
+      await seedConfirmedSubmittedBrief(page, publicReference);
+
+      await page.goto('/design/submitted');
+
+      await expect(page.getByRole('heading', { name: 'Server receipt not confirmed' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Open your First Preview' })).toHaveCount(0);
+    });
+  }
+
+  for (const receiptCase of ['null-prototype-record', 'null-prototype-api-submission'] as const) {
+    test(`accepts a valid ${receiptCase.replaceAll('-', ' ')}`, async ({ page }) => {
+      await seedSubmittedReceiptCase(page, receiptCase);
+
+      try {
+        await page.goto('/design/submitted');
+
+        await expect(page.getByRole('heading', { name: 'Concept brief received' })).toBeVisible();
+        await expect(page.getByText('NOVORA-CB-20260601-HARD')).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Open your First Preview' })).toHaveAttribute(
+          'href',
+          '/design/preview/NOVORA-CB-20260601-HARD',
+        );
+      } finally {
+        await restoreSubmittedReceiptTestMutations(page);
+      }
+    });
+  }
+
+  const rejectedReceiptCases: ReadonlyArray<{
+    receiptCase: SubmittedReceiptCase;
+    title: string;
+  }> = [
+    { receiptCase: 'object-prototype-api-submission', title: 'rejects Object.prototype apiSubmission' },
+    { receiptCase: 'custom-prototype-api-submission', title: 'rejects custom-prototype apiSubmission' },
+    { receiptCase: 'getter-api-submission', title: 'rejects getter apiSubmission' },
+    { receiptCase: 'setter-api-submission', title: 'rejects setter-only apiSubmission' },
+    { receiptCase: 'non-enumerable-api-submission', title: 'rejects non-enumerable apiSubmission' },
+    { receiptCase: 'inherited-persisted', title: 'rejects inherited persisted' },
+    { receiptCase: 'inherited-public-reference', title: 'rejects inherited publicReference' },
+    { receiptCase: 'inherited-concept-brief-id', title: 'rejects inherited conceptBriefId' },
+    { receiptCase: 'getter-persisted', title: 'rejects getter persisted' },
+    { receiptCase: 'getter-public-reference', title: 'rejects getter publicReference' },
+    { receiptCase: 'getter-concept-brief-id', title: 'rejects getter conceptBriefId' },
+    { receiptCase: 'setter-backed-authoritative-fields', title: 'rejects setter-backed authoritative fields' },
+    { receiptCase: 'non-enumerable-persisted', title: 'rejects non-enumerable persisted' },
+    { receiptCase: 'non-enumerable-public-reference', title: 'rejects non-enumerable publicReference' },
+    { receiptCase: 'non-enumerable-concept-brief-id', title: 'rejects non-enumerable conceptBriefId' },
+    { receiptCase: 'primitive-record', title: 'rejects a primitive record' },
+    { receiptCase: 'array-record', title: 'rejects an array record' },
+    { receiptCase: 'date-record', title: 'rejects a Date record' },
+    { receiptCase: 'class-instance-record', title: 'rejects a class-instance record' },
+    { receiptCase: 'malformed-json', title: 'rejects malformed JSON' },
+    { receiptCase: 'incomplete-own-receipt', title: 'rejects an incomplete own receipt' },
+    { receiptCase: 'persisted-false', title: 'rejects persisted false' },
+    { receiptCase: 'public-reference-alone', title: 'rejects publicReference alone' },
+    { receiptCase: 'throwing-prototype-inspection', title: 'rejects throwing prototype inspection' },
+    { receiptCase: 'throwing-descriptor-inspection', title: 'rejects throwing descriptor inspection' },
+  ];
+
+  for (const { receiptCase, title } of rejectedReceiptCases) {
+    test(title, async ({ page }) => {
+      await expectRejectedSubmittedReceipt(page, receiptCase);
+    });
+  }
 });
 
 test.describe('P0 public copy boundaries', () => {
@@ -1174,8 +1583,8 @@ test.describe('/admin/briefs protected review UI', () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          mode: 'create',
           conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
           reviewStatus: 'internal_draft_not_generated',
         }),
       });
@@ -1217,30 +1626,59 @@ test.describe('/admin/briefs protected review UI', () => {
       const payloads: Array<string | Record<string, unknown>> = [
         '{',
         {
-          mode: 'create',
           conceptBriefId: '',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
           reviewStatus: 'internal_draft_not_generated',
         },
         {
-          mode: 'create',
           conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '',
+          reviewStatus: 'internal_draft_not_generated',
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: 'not-an-output-uuid',
+          reviewStatus: 'internal_draft_not_generated',
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
           reviewStatus: 'pending',
         },
         {
-          mode: 'create',
           conceptBriefId: '55555555-5555-4555-8555-555555555555',
-          reviewStatus: 'legacy_review_status',
-        },
-        {
-          mode: 'replace',
-          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
           reviewStatus: 'internal_draft_not_generated',
+          mode: 'update',
         },
         {
-          mode: 'create',
           conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
           reviewStatus: 'internal_draft_not_generated',
           customer_safe_note: 'must not be accepted',
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
+          reviewStatus: 'needs_revision',
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
+          reviewStatus: 'needs_revision',
+          revisionInstruction: '   ',
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
+          reviewStatus: 'needs_revision',
+          revisionInstruction: 'x'.repeat(2001),
+        },
+        {
+          conceptBriefId: '55555555-5555-4555-8555-555555555555',
+          aiSketchOutputId: '66666666-6666-4666-8666-666666666666',
+          reviewStatus: 'needs_revision',
+          revisionInstruction: { instruction: 'must be a string' },
         },
       ];
 
@@ -1260,7 +1698,7 @@ test.describe('/admin/briefs protected review UI', () => {
       );
     });
 
-    expect(responseStatuses).toEqual([400, 400, 400, 400, 400, 400]);
+    expect(responseStatuses).toEqual([400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400]);
   });
 
   test('uses legacy admin access cookie scope for admin-path review state saves', async ({ baseURL, context, page }) => {
@@ -1402,29 +1840,6 @@ test.describe('/admin/briefs protected review UI', () => {
     await expect(
       page.getByText('No CAD requests, quotes, final pricing, production orders, emails, payments, or file storage are created here.').first(),
     ).toBeVisible();
-    await page.route('/admin/briefs/ai-sketch-review', async (route) => {
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-
-      expect(payload).toEqual({
-        mode: 'create',
-        conceptBriefId: '55555555-5555-4555-8555-555555555555',
-        reviewStatus: 'needs_revision',
-      });
-      expect(payload).not.toHaveProperty('reviewer_note');
-      expect(payload).not.toHaveProperty('customer_safe_note');
-
-      await route.fulfill({
-        contentType: 'application/json',
-        status: 200,
-        body: JSON.stringify({
-          ok: true,
-          state: {
-            hasPersistedReview: true,
-            reviewStatus: 'needs_revision',
-          },
-        }),
-      });
-    });
     await expect(page.getByRole('heading', { name: 'Concept Brief summary' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Contact summary' })).toBeVisible();
     await expect(page.getByText('Mina Chen', { exact: true })).toBeVisible();
@@ -1433,22 +1848,28 @@ test.describe('/admin/briefs protected review UI', () => {
     await expect(page.getByRole('heading', { name: 'Reference images metadata' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'AI sketch instruction / concept direction' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'AI Sketch Review Workflow' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Protected First Preview review' })).toBeVisible();
+    await expect(
+      page.getByText('No exact current First Preview is available for this Concept Brief.'),
+    ).toBeVisible();
     const aiSketchWorkflowSection = page.getByRole('region', { name: 'AI Sketch Review Workflow' });
     const planningArtifactsSection = page.getByRole('region', { name: 'Internal design planning artifacts' });
 
     await expect(aiSketchWorkflowSection).toContainText('Current review state');
     await expect(aiSketchWorkflowSection).toContainText('Internal draft not generated');
-    await expect(aiSketchWorkflowSection).toContainText('No persisted AI sketch review yet');
-    await expect(aiSketchWorkflowSection).toContainText('No internal sketch drafts yet.');
+    await expect(aiSketchWorkflowSection).toContainText('No persisted lifecycle-owned review state');
+    await expect(aiSketchWorkflowSection).toContainText('No exact current First Preview is available.');
     await expect(aiSketchWorkflowSection).toContainText('Draft generated');
     await expect(aiSketchWorkflowSection).toContainText('Needs revision');
     await expect(aiSketchWorkflowSection).toContainText('Approved for customer');
     await expect(
       page.getByText(
-        'AI sketches are internal drafts until reviewed and approved. Customers must only see sketches approved by the NOVORA design team.',
+        'The initial First Preview is customer-visible only after trusted automatic readiness gates pass. Human review remains a separate post-preview step.',
       ),
     ).toBeVisible();
-    await expect(page.getByText('This does not generate, store, or deliver sketches yet.')).toBeVisible();
+    await expect(
+      page.getByText('This section displays and reviews the current output; it does not generate, regenerate, send, or publish it.'),
+    ).toBeVisible();
     await expect(planningArtifactsSection).toContainText('Admin only');
     await expect(planningArtifactsSection).toContainText('Read-only');
     await expect(planningArtifactsSection).toContainText('Human review required');
@@ -1465,23 +1886,13 @@ test.describe('/admin/briefs protected review UI', () => {
     await expect(planningArtifactsSection.getByRole('link')).toHaveCount(0);
     await expect(planningArtifactsSection.getByRole('textbox')).toHaveCount(0);
     await expect(planningArtifactsSection.getByRole('combobox')).toHaveCount(0);
-    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).toContainText(
-      'Internal draft not generated',
-    );
-    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).toContainText(
-      'Draft generated',
-    );
-    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).toContainText('Needs revision');
-    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).toContainText(
-      'Approved for customer',
-    );
-    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).not.toContainText('pending');
+    await expect(page.getByRole('combobox', { name: 'AI sketch review status' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save AI sketch status' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'reviewer_note' })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'customer_safe_note' })).toHaveCount(0);
-    await page.getByRole('combobox', { name: 'AI sketch review status' }).selectOption('needs_revision');
-    await page.getByRole('button', { name: 'Save AI sketch status' }).click();
-    await expect(page.getByText('AI sketch review status saved.')).toBeVisible();
-    await expect(aiSketchWorkflowSection).toContainText('Saved internal review state');
+    await expect(
+      page.getByText('No exact current First Preview is available. Review controls are unavailable.').first(),
+    ).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Admin review status' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Admin notification status' })).toBeVisible();
     await expect(

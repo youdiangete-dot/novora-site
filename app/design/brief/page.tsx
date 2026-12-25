@@ -1,9 +1,16 @@
 'use client';
 
 import Link from 'next/link';
+import DesignAllowanceCard,{parseDesignAllowance,type DesignAllowance} from '../../../components/DesignAllowanceCard';
+import DesignCreditSandboxButton from '../../../components/DesignCreditSandboxButton';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import styles from './brief.module.css';
+import { useI18n } from '../../../lib/i18n/client';
+import { formatMessage } from '../../../lib/i18n/format';
+import { localizePath } from '../../../lib/i18n/routing';
+import {loadReferenceDraft,saveReferenceDraft,clearReferenceDraft,validReferenceSelection,referenceManifest,sameReferenceManifest,type ReferenceManifestEntry} from '../../../lib/reference-draft-files';
+import { loadDesignCreditDraft, matchesResumedReferenceSelection } from '../../../lib/design-credit-resume-client';
 
 type StoneLogic = 'none' | 'center_stone' | 'multi_stone' | 'repeated_stone' | 'optional_stone' | 'manual_review' | '';
 
@@ -30,6 +37,9 @@ type ConceptBriefApiSubmissionMetadata = {
   publicReference?: string;
   conceptBriefId?: string;
   rateLimited?: boolean;
+  admissionCode?: string;
+  referenceReview?: 'received' | 'upload_failed';
+  referenceUploadedCount?: number;
 };
 
 type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetadata & {
@@ -39,6 +49,9 @@ type ConfirmedConceptBriefApiSubmissionMetadata = ConceptBriefApiSubmissionMetad
 };
 
 type ConceptBriefApiResponse = {
+  code?: unknown;
+  referenceReview?: unknown;
+  referenceUploadedCount?: unknown;
   ok?: unknown;
   persisted?: unknown;
   mode?: unknown;
@@ -96,6 +109,11 @@ type StoredConceptBrief = {
   repeatedStoneCoverage?: string;
   repeatedStoneFeeling?: string;
   repeatedStoneSize?: string;
+  individualStoneSizeMode?:string;
+  individualStoneSize?:string;
+  settingPreference?:string;
+  pieceFit?:string;
+  goldColor?:string;
   repeatedSettingStyle?: string;
   optionalStoneDirection?: string;
   stoneDirection?: string;
@@ -114,6 +132,8 @@ type StoredConceptBrief = {
   referenceDetails?: string;
   referenceImageCount?: number;
   referenceImageNames?: string[];
+  referenceDraftId?: string;
+  referenceManifest?: ReferenceManifestEntry[];
   referenceNotes?: string;
   mustInclude?: string;
   mustAvoid?: string;
@@ -133,9 +153,7 @@ type StoredConceptBrief = {
 
 const STORAGE_KEY = 'novora_concept_brief';
 const SUBMITTED_BRIEF_STORAGE_KEY = 'novora_submitted_concept_brief';
-const CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS = 15000;
-const SERVER_RECEIPT_WARNING =
-  'We could not confirm server receipt. Your brief is still saved in this browser. Please try again in a moment or contact NOVORA.';
+const CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS = 60000;
 const initialContactFields: ContactFields = {
   customerName: '',
   customerEmail: '',
@@ -144,346 +162,10 @@ const initialContactFields: ContactFields = {
   contactNote: '',
 };
 
-const labels: Record<string, Record<string, string>> = {
-  pieceType: {
-    ring: 'Ring',
-    pendant_necklace: 'Pendant / Necklace',
-    bracelet_bangle: 'Bracelet / Bangle',
-    earrings: 'Earrings',
-    other_custom: 'Other / custom piece',
-  },
-  branch: {
-    pendant_only: 'Pendant only',
-    pendant_with_chain: 'Pendant with matching chain',
-    necklace_chain_only: 'Necklace / chain only',
-    fully_custom_pendant_necklace: 'Fully custom pendant / necklace',
-    not_sure: 'Not sure yet',
-  },
-  structure: {
-    ring_center_stone: 'Center-stone ring',
-    ring_multi_stone: 'Multi-stone ring',
-    ring_eternity_band: 'Eternity / repeated-stone band',
-    ring_pave_full: 'Pave / fully set ring',
-    ring_simple_band: 'Simple band / wedding band',
-    ring_signet_nameplate: 'Signet / nameplate ring',
-    ring_custom: 'Custom ring direction',
-    pendant_center_stone: 'Center-stone pendant',
-    pendant_multi_stone: 'Multi-stone pendant',
-    pendant_pave_full: 'Pave / fully set pendant',
-    pendant_metal_only: 'Metal-only pendant',
-    pendant_charm_tag: 'Charm / tag / nameplate pendant',
-    pendant_locket_medallion: 'Locket / medallion pendant',
-    pendant_custom: 'Custom pendant direction',
-    necklace_machine_woven_chain: 'Machine-woven chain',
-    necklace_station: 'Station necklace',
-    necklace_tennis: 'Tennis necklace',
-    necklace_stone_set: 'Stone-set necklace',
-    necklace_full_pave: 'Full pave necklace',
-    necklace_custom_chain_only: 'Custom chain-only direction',
-    bracelet_chain: 'Chain bracelet',
-    bracelet_tennis: 'Tennis bracelet',
-    bracelet_bangle: 'Bangle',
-    bracelet_cuff: 'Cuff bracelet',
-    bracelet_charm: 'Charm bracelet',
-    bracelet_id_nameplate: 'ID / nameplate bracelet',
-    bracelet_custom: 'Custom bracelet direction',
-    earrings_stud: 'Stud earrings',
-    earrings_drop: 'Drop / dangle earrings',
-    earrings_hoop: 'Hoop earrings',
-    earrings_huggie: 'Huggie earrings',
-    earrings_cuff_climber: 'Ear cuff / climber',
-    earrings_custom: 'Custom earrings direction',
-    custom_brooch_pin: 'Brooch / pin',
-    custom_cufflinks: 'Cufflinks',
-    custom_hair_jewelry: 'Hair jewelry',
-    custom_pet_tag_keepsake: 'Pet tag / keepsake',
-    custom_keychain_object: 'Keychain / object',
-    custom_symbolic_piece: 'Custom symbolic piece',
-    not_sure: 'Not sure yet',
-  },
-  subStructure: {
-    bangle_metal_only: 'Metal-only bangle',
-    bangle_local_stone: 'Single/local stone accent',
-    bangle_multi_stone: 'Multi-stone bangle',
-    bangle_pave_full: 'Pave / fully set bangle',
-    bangle_custom: 'Custom bangle direction',
-    cuff_metal_only: 'Metal-only cuff',
-    cuff_local_stone: 'Single/local stone accent',
-    cuff_multi_stone: 'Multi-stone cuff',
-    cuff_pave_full: 'Pave / fully set cuff',
-    bracelet_cuff_custom: 'Custom cuff direction',
-    charm_metal_only: 'Metal-only charm bracelet',
-    charm_local_stone: 'Charm with single/local stone',
-    charm_multi_stone: 'Multiple stone charms',
-    charm_pave_stone_set: 'Pave / stone-set charms',
-    charm_custom: 'Custom charm bracelet direction',
-    nameplate_metal_only: 'Metal-only nameplate',
-    nameplate_small_stone_accents: 'Nameplate with small stone accents',
-    nameplate_pave_stone_set: 'Pave / stone-set nameplate',
-    nameplate_engraved_text: 'Engraved / text-focused',
-    nameplate_custom: 'Custom nameplate bracelet direction',
-    stud_center_stone: 'Center-stone stud',
-    stud_cluster: 'Cluster stud',
-    stud_pave: 'Pave stud',
-    stud_metal_only: 'Metal-only stud',
-    stud_pearl_bead: 'Pearl / bead stud',
-    stud_custom: 'Custom stud direction',
-    drop_single_stone: 'Single-stone drop',
-    drop_multi_stone: 'Multi-stone drop',
-    drop_chain: 'Chain drop',
-    drop_pearl_bead: 'Pearl / bead drop',
-    drop_metal_only: 'Metal-only drop',
-    drop_custom: 'Custom drop direction',
-    hoop_plain: 'Plain hoop',
-    hoop_pave: 'Pave hoop',
-    hoop_stone_charm: 'Stone charm hoop',
-    hoop_full_stone: 'Full stone hoop',
-    hoop_custom: 'Custom hoop direction',
-    huggie_plain: 'Plain huggie',
-    huggie_pave: 'Pave huggie',
-    huggie_stone_charm: 'Stone charm huggie',
-    huggie_custom: 'Custom huggie direction',
-    cuff_plain: 'Plain ear cuff',
-    cuff_pave: 'Pave ear cuff',
-    climber_with_stones: 'Ear climber with stones',
-    cuff_custom: 'Custom ear cuff direction',
-    not_sure: 'Not sure yet',
-  },
-  earringPairDirection: {
-    pair: 'Pair',
-    single_earring: 'Single earring',
-    not_sure: 'Not sure yet',
-  },
-  chainStyle: {
-    o_chain: 'O chain / Cable chain',
-    box_chain: 'Box chain / Cross chain',
-    curb_chain: 'Curb chain',
-    water_wave_chain: 'Water wave chain',
-    not_sure: 'Not sure yet',
-    special_request: 'Special request / manual confirmation',
-  },
-  chainThickness: {
-    '0.25_mm_ultra_fine': '0.25 mm - ultra fine',
-    '0.30_mm_fine': '0.30 mm - fine',
-    '0.40_mm_standard_light': '0.40 mm - standard light',
-    '0.45_mm_standard': '0.45 mm - standard',
-    '0.55_mm_stronger': '0.55 mm - stronger',
-    not_sure: 'Not sure yet',
-    special_request: 'Special request / manual confirmation',
-  },
-  chainLength: {
-    '16_inch': '16 inch',
-    '18_inch': '18 inch',
-    '20_inch': '20 inch',
-    '22_inch': '22 inch',
-    not_sure: 'Not sure yet',
-    special_request: 'Special request / manual confirmation',
-  },
-  stationType: {
-    small_stone_stations: 'Small stone stations',
-    pearl_bead_stations: 'Pearl / bead stations',
-    metal_motif_stations: 'Metal motif stations',
-    mixed_stations: 'Mixed stations',
-    not_sure: 'Not sure yet',
-  },
-  stationSpacing: {
-    even_spacing: 'Even spacing',
-    front_focused_stations: 'Front-focused stations',
-    scattered_stations: 'Scattered stations',
-    graduated_spacing: 'Graduated spacing',
-    not_sure: 'Not sure yet',
-  },
-  stationDetailSize: {
-    very_small_accents: 'Very small accents',
-    small_visible_stations: 'Small visible stations',
-    mixed_sizes: 'Mixed sizes',
-    not_sure: 'Not sure yet',
-  },
-  stationSetting: {
-    bezel_set: 'Bezel set',
-    prong_set: 'Prong set',
-    wire_connected: 'Wire connected',
-    fixed_onto_chain: 'Fixed onto chain',
-    not_sure: 'Not sure yet',
-  },
-  stoneLogic: {
-    none: 'No required stones',
-    center_stone: 'Center stone / focal stone',
-    multi_stone: 'Multiple focal stones',
-    repeated_stone: 'Repeated stones / full setting',
-    optional_stone: 'Optional stone decoration',
-    manual_review: 'Manual review',
-  },
-  focalStoneType: {
-    lab_diamond: 'Lab diamond',
-    natural_diamond: 'Natural diamond',
-    lab_grown_colored_gemstone: 'Lab-grown colored gemstone',
-    natural_colored_gemstone: 'Natural colored gemstone',
-    moissanite: 'Moissanite',
-    pearl: 'Pearl',
-    not_sure: 'Not sure yet',
-  },
-  multiStoneTypeMix: {
-    lab_diamond: 'Lab diamond',
-    natural_diamond: 'Natural diamond',
-    lab_grown_colored_gemstone: 'Lab-grown colored gemstone',
-    natural_colored_gemstone: 'Natural colored gemstone',
-    moissanite: 'Moissanite',
-    pearl: 'Pearl',
-    mixed_stones: 'Mixed stones',
-    not_sure: 'Not sure yet',
-  },
-  focalStoneColor: {
-    blue: 'Blue',
-    green: 'Green',
-    pink: 'Pink',
-    red: 'Red',
-    purple: 'Purple',
-    yellow: 'Yellow',
-    white_colorless: 'White / colorless',
-    black: 'Black',
-    not_sure: 'Not sure yet',
-  },
-  focalStoneShape: {
-    round: 'Round',
-    oval: 'Oval',
-    pear: 'Pear',
-    emerald: 'Emerald',
-    cushion: 'Cushion',
-    marquise: 'Marquise',
-    heart: 'Heart',
-    other_fancy_cut: 'Other fancy cut',
-    custom: 'Custom',
-    not_sure: 'Not sure yet',
-  },
-  multiStoneShapeMix: {
-    same_shape: 'Same shape',
-    mixed_shapes: 'Mixed shapes',
-    round: 'Round',
-    oval: 'Oval',
-    pear: 'Pear',
-    emerald: 'Emerald',
-    cushion: 'Cushion',
-    marquise: 'Marquise',
-    heart: 'Heart',
-    other_fancy_cut: 'Other fancy cut',
-    custom: 'Custom',
-    not_sure: 'Not sure yet',
-  },
-  multiStoneSizeRelationship: {
-    same_size_stones: 'Same size stones',
-    center_larger_side_stones: 'Center larger with smaller side stones',
-    graduated_sizes: 'Graduated sizes',
-    mixed_sizes: 'Mixed sizes',
-    not_sure: 'Not sure yet',
-  },
-  repeatedStoneCoverage: {
-    full_coverage: 'Full coverage / full eternity',
-    half_coverage: 'Half coverage',
-    front_facing: 'Front-facing only',
-    scattered: 'Scattered',
-    custom: 'Custom',
-    not_sure: 'Not sure yet',
-  },
-  repeatedStoneFeeling: {
-    minimal: 'Minimal',
-    balanced: 'Balanced',
-    dense: 'Dense',
-    fully_paved: 'Fully paved',
-    statement: 'Statement',
-    not_sure: 'Not sure yet',
-  },
-  repeatedStoneSize: {
-    melee: 'Very small melee stones',
-    small: 'Small repeated stones',
-    medium: 'Medium matched stones',
-    graduated: 'Graduated sizes',
-    not_sure: 'Not sure yet',
-  },
-  repeatedSettingStyle: {
-    pave: 'Pave',
-    micro_pave: 'Micro pave',
-    prong: 'Prong set',
-    shared_prong: 'Shared prong',
-    channel: 'Channel set',
-    bezel: 'Bezel set',
-    not_sure: 'Not sure yet',
-  },
-  styleDirection: {
-    minimal: 'Minimal',
-    classic: 'Classic',
-    romantic: 'Romantic',
-    vintage: 'Vintage',
-    modern: 'Modern',
-    bold: 'Bold',
-    cute_playful: 'Cute / playful',
-    organic_floral: 'Organic / floral',
-    gothic_dark: 'Gothic / dark',
-    luxury: 'Luxury',
-    not_sure: 'Not sure yet',
-  },
-  metalDirection: {
-    '925_sterling_silver': '925 Sterling Silver',
-    '14k_gold': '14K Gold',
-    '18k_gold': '18K Gold',
-    platinum: 'Platinum',
-    not_sure: 'Not sure yet',
-  },
-  finishDirection: {
-    high_polish: 'High polish',
-    matte_satin: 'Matte / satin',
-    brushed: 'Brushed',
-    hammered_textured: 'Hammered / textured',
-    two_tone: 'Two-tone',
-    not_sure: 'Not sure yet',
-  },
-  bandWidthDirection: {
-    slim: 'Slim',
-    medium: 'Medium',
-    bold: 'Bold',
-    not_sure: 'Not sure yet',
-  },
-  bandProfileDirection: {
-    rounded: 'Rounded',
-    flat: 'Flat',
-    comfort_fit: 'Comfort fit',
-    not_sure: 'Not sure yet',
-  },
-  engravingDirection: {
-    no_engraving: 'No engraving',
-    inside_engraving: 'Inside engraving',
-    outside_engraving: 'Outside engraving',
-    not_sure: 'Not sure yet',
-  },
-};
-
-function label(group: keyof typeof labels, value?: string) {
-  if (!value || value === 'not_sure') {
-    return '';
-  }
-
-  return labels[group][value] || value;
-}
-
-function labelRequired(group: keyof typeof labels, value?: string) {
-  if (!value) {
-    return '';
-  }
-
-  return labels[group][value] || value;
-}
-
 function addBriefItem(items: SummaryItem[], labelText: string, value?: string) {
   if (value && value.trim()) {
     items.push({ label: labelText, value });
   }
-}
-
-function addChainBriefItems(items: SummaryItem[], brief: StoredConceptBrief) {
-  addBriefItem(items, 'Chain style', labelRequired('chainStyle', brief.chainStyle));
-  addBriefItem(items, 'Chain thickness / wire profile', labelRequired('chainThickness', brief.chainThickness));
-  addBriefItem(items, 'Chain length', labelRequired('chainLength', brief.chainLength));
-  addBriefItem(items, 'Chain note', brief.chainNote?.trim() || 'Not sure yet');
 }
 
 function isValidEmail(value: string) {
@@ -525,82 +207,171 @@ async function notifyAdminConceptBrief(apiSubmission: ConceptBriefApiSubmissionM
   }
 }
 
-async function postConceptBriefSkeleton(payload: Record<string, unknown>): Promise<ConceptBriefApiSubmissionMetadata> {
-  const fallbackMetadata: ConceptBriefApiSubmissionMetadata = {
-    ok: false,
-    persisted: false,
-    message: SERVER_RECEIPT_WARNING,
-  };
-
-  const controller = new AbortController();
-  // The persisted response carries the ids required to trigger admin notification,
-  // so keep this timeout generous and reserve fallback for real request failures.
-  const timeoutId = window.setTimeout(() => controller.abort(), CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS);
-
-  try {
-    const response = await fetch('/api/concept-briefs', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    const data = (await response.json().catch(() => null)) as ConceptBriefApiResponse | null;
-
-    if (response.status === 429) {
-      return {
-        ok: false,
-        persisted: false,
-        message:
-          readApiString(data?.message) ||
-          'Too many Concept Brief submission attempts. Please wait a few minutes before trying again.',
-        rateLimited: true,
-      };
-    }
-
-    if (!response.ok || !data?.ok) {
-      return fallbackMetadata;
-    }
-
-    return {
-      ok: true,
-      persisted: data.persisted === true,
-      mode: readApiString(data.mode),
-      message: readApiString(data.message) || 'Concept Brief API skeleton received the submission for review.',
-      publicReference: readApiString(data.publicReference),
-      conceptBriefId: readApiString(data.conceptBriefId),
-    };
-  } catch {
-    return fallbackMetadata;
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
-}
-
 export default function DesignBriefPage() {
+  const { dictionary, locale } = useI18n();
+  const copy = dictionary.designBrief;
+  const validationCopy = dictionary.validation;
+  const errorCopy = dictionary.errors;
+  const labels = copy.labels as unknown as Readonly<Record<string, Readonly<Record<string, string>>>>;
+  const label = (group: string, value?: string) => {
+    if (!value || value === 'not_sure') return '';
+    return labels[group]?.[value] || value;
+  };
+  const labelRequired = (group: string, value?: string) => {
+    if (!value) return '';
+    return labels[group]?.[value] || value;
+  };
+  const addChainBriefItems = (items: SummaryItem[], value: StoredConceptBrief) => {
+    addBriefItem(items, copy.chainStyleLabel, labelRequired('chainStyle', value.chainStyle));
+    addBriefItem(items, copy.chainThicknessLabel, labelRequired('chainThickness', value.chainThickness));
+    addBriefItem(items, copy.chainLengthLabel, labelRequired('chainLength', value.chainLength));
+    addBriefItem(items, copy.chainNoteLabel, value.chainNote?.trim() || copy.notSureYet);
+  };
+  const postConceptBriefSkeleton = async (payload: Record<string, unknown>, files:File[]): Promise<ConceptBriefApiSubmissionMetadata> => {
+    const fallbackMetadata: ConceptBriefApiSubmissionMetadata = {
+      ok: false,
+      persisted: false,
+      message: errorCopy.serverReceiptWarning,
+    };
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), CONCEPT_BRIEF_SUBMISSION_TIMEOUT_MS);
+
+    try {
+      const form=new FormData();
+      if(files.length){form.append('payload',JSON.stringify(payload));files.forEach(file=>form.append('referenceImages',file));}
+      const response = await fetch('/api/concept-briefs', {
+        method: 'POST',
+        ...(files.length?{body:form}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),
+        signal: controller.signal,
+      });
+      const data = (await response.json().catch(() => null)) as ConceptBriefApiResponse | null;
+      if (response.status === 429) {
+        return {
+          ok: false,
+          persisted: false,
+          message: locale === 'zh-TW' ? copy.rateLimitFallback : readApiString(data?.message) || copy.rateLimitFallback,
+          rateLimited: true,
+        };
+      }
+      if (!response.ok || !data?.ok) {
+        return { ...fallbackMetadata, admissionCode: readApiString(data?.code) };
+      }
+      return {
+        ok: true,
+        persisted: data.persisted === true,
+        mode: readApiString(data.mode),
+        message: locale === 'zh-TW' ? copy.skeletonReceivedFallback : readApiString(data.message) || copy.skeletonReceivedFallback,
+        publicReference: readApiString(data.publicReference),
+        conceptBriefId: readApiString(data.conceptBriefId),
+        referenceReview: data.referenceReview==='received'||data.referenceReview==='upload_failed'?data.referenceReview:undefined,
+        referenceUploadedCount: typeof data.referenceUploadedCount==='number'?data.referenceUploadedCount:undefined,
+      };
+    } catch {
+      return fallbackMetadata;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  };
   const router = useRouter();
   const [brief, setBrief] = useState<StoredConceptBrief | null>(null);
+  const [allowance,setAllowance]=useState<DesignAllowance|null>(null);
+  const [verifiedMemberEmail, setVerifiedMemberEmail] = useState<string | null>(null);
   const [contactFields, setContactFields] = useState<ContactFields>(initialContactFields);
   const [contactErrors, setContactErrors] = useState<ContactErrors>({});
   const [referenceFiles, setReferenceFiles] = useState<File[]>([]);
   const [referenceUploadMessage, setReferenceUploadMessage] = useState('');
   const [submissionError, setSubmissionError] = useState('');
+  const [designAdmission, setDesignAdmission] = useState('');
+  const [checkoutSnapshot, setCheckoutSnapshot] = useState<Record<string, unknown> | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [resumeError, setResumeError] = useState('');
+  const [sandboxCreditState, setSandboxCreditState] = useState<'pending' | 'settled' | null>(null);
+  const [resumeOrder,setResumeOrder]=useState<string|null>(null);
+  const [paidResumeBusy,setPaidResumeBusy]=useState(false);
+  const [paidResumeMessage,setPaidResumeMessage]=useState('');
+  const [resumeReferences, setResumeReferences] = useState<{ count: number; names: string[] } | null>(null);
+  const [originalReferencesMissing,setOriginalReferencesMissing]=useState(false);
+  const [restoringReferences,setRestoringReferences]=useState(false);
+  const mustReselectReferences = originalReferencesMissing || restoringReferences || (resumeReferences !== null &&
+    !matchesResumedReferenceSelection(resumeReferences, referenceFiles));
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('resumeDesignOrder')) {
+      const controller = new AbortController();
+      const order = params.getAll('resumeDesignOrder');
+      const timeout = window.setTimeout(() => {
+        setResumeError('unavailable');
+        setIsLoaded(true);
+        controller.abort();
+      }, 10000);
+      void loadDesignCreditDraft(order.length === 1 ? order[0] : '', controller.signal)
+        .then(result => {
+          if (controller.signal.aborted) return;
+          setBrief(result.brief as StoredConceptBrief);
+          setContactFields(result.contact);
+          setResumeReferences(result.references);
+          setSandboxCreditState(result.state);
+          setResumeOrder(order[0]);
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            setResumeError(error instanceof Error ? error.message : 'unavailable');
+          }
+        })
+        .finally(() => {
+          window.clearTimeout(timeout);
+          if (!controller.signal.aborted) setIsLoaded(true);
+        });
+      return () => {
+        window.clearTimeout(timeout);
+        controller.abort();
+      };
+    }
+
     try {
       const rawBrief = window.sessionStorage.getItem(STORAGE_KEY);
 
       if (rawBrief) {
-        setBrief(JSON.parse(rawBrief) as StoredConceptBrief);
+        const restored=JSON.parse(rawBrief) as StoredConceptBrief;
+        setBrief(restored);
+        if((restored.referenceImageCount??0)>0){
+          setRestoringReferences(true);
+          setOriginalReferencesMissing(true);
+          if(restored.referenceDraftId && restored.referenceManifest){
+            void loadReferenceDraft(restored.referenceDraftId).then(async files=>{
+              if(sameReferenceManifest(await referenceManifest(files),restored.referenceManifest??[])){
+                setReferenceFiles(files);setOriginalReferencesMissing(false);
+              }
+            }).catch(()=>{}).finally(()=>setRestoringReferences(false));
+          }else setRestoringReferences(false);
+        }
       }
     } catch {
       setBrief(null);
     } finally {
       setIsLoaded(true);
     }
+  }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    if (new URLSearchParams(window.location.search).has('resumeDesignOrder')) return;
+    void fetch('/api/membership', {credentials:'same-origin',cache:'no-store',signal:ctrl.signal})
+      .then(async response => {
+        if (!response.ok) return;
+        const value = await response.json();
+        if (ctrl.signal.aborted || value.authenticated !== true || typeof value.email !== 'string' || !isValidEmail(value.email)) return;
+        setVerifiedMemberEmail(value.email);
+        setAllowance(parseDesignAllowance(value.allowance));
+        setContactFields(current => ({...current,customerEmail:value.email,
+          customerName:current.customerName || (typeof value.profile?.name === 'string' ? value.profile.name : ''),
+          customerPhone:current.customerPhone || (typeof value.profile?.phone === 'string' ? value.profile.phone : ''),
+          customerCountry:current.customerCountry || (typeof value.profile?.country === 'string' ? value.profile.country : ''),
+        }));
+      }).catch(()=>{});
+    return () => ctrl.abort();
   }, []);
 
   const displayItems = useMemo(() => {
@@ -613,63 +384,67 @@ export default function DesignBriefPage() {
     }
 
     const items: SummaryItem[] = [];
-    addBriefItem(items, 'Recipient', brief.startSelection?.recipientLabel);
-    addBriefItem(items, 'Start style preference', brief.startSelection?.styleLabel);
-    addBriefItem(items, 'Budget planning range', brief.startSelection?.budget);
-    addBriefItem(items, 'Piece type', label('pieceType', brief.pieceType));
-    addBriefItem(items, 'Branch', label('branch', brief.branch));
-    addBriefItem(items, 'Structure', label('structure', brief.structure));
-    addBriefItem(items, 'Sub-structure', label('subStructure', brief.subStructure));
+    addBriefItem(items, copy.db001, brief.startSelection?.recipientLabel);
+    addBriefItem(items, copy.db002, brief.startSelection?.styleLabel);
+    addBriefItem(items, copy.db003, brief.startSelection?.budget);
+    addBriefItem(items, copy.db004, label('pieceType', brief.pieceType));
+    addBriefItem(items, copy.db005, label('branch', brief.branch));
+    addBriefItem(items, copy.db006, label('structure', brief.structure));
+    addBriefItem(items, copy.db007, label('subStructure', brief.subStructure));
     if (brief.structure === 'bracelet_chain') {
-      addBriefItem(items, 'Chain bracelet structure note', brief.braceletStructureNote?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db008, brief.braceletStructureNote?.trim() || copy.db009);
     }
     if (brief.structure === 'necklace_station') {
-      addBriefItem(items, 'Station type', labelRequired('stationType', brief.stationType));
-      addBriefItem(items, 'Station spacing direction', labelRequired('stationSpacing', brief.stationSpacing));
-      addBriefItem(items, 'Station stone / detail size', labelRequired('stationDetailSize', brief.stationDetailSize));
+      addBriefItem(items, copy.db010, labelRequired('stationType', brief.stationType));
+      addBriefItem(items, copy.db011, labelRequired('stationSpacing', brief.stationSpacing));
+      addBriefItem(items, copy.db012, labelRequired('stationDetailSize', brief.stationDetailSize));
       addBriefItem(
         items,
-        'Station setting / connection direction',
+        copy.db013,
         labelRequired('stationSetting', brief.stationSetting),
       );
-      addBriefItem(items, 'Station necklace note', brief.stationNote?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db014, brief.stationNote?.trim() || copy.db009);
     }
     if (brief.chainIncluded) {
       addChainBriefItems(items, brief);
     }
-    addBriefItem(items, 'Stone logic', label('stoneLogic', brief.stoneLogic));
-    if (brief.stoneLogic === 'multi_stone') {
-      addBriefItem(items, 'Stone type / stone mix', labelRequired('multiStoneTypeMix', brief.multiStoneTypeMix));
-      addBriefItem(items, 'Color direction', labelRequired('focalStoneColor', brief.focalStoneColor));
-      addBriefItem(items, 'Shape / cut mix', labelRequired('multiStoneShapeMix', brief.multiStoneShapeMix));
+    addBriefItem(items, copy.db015, label('stoneLogic', brief.stoneLogic));
+    if (brief.stoneLogic === 'multi_stone' || brief.stoneLogic === 'repeated_stone') {
+      addBriefItem(items, copy.db016, labelRequired('multiStoneTypeMix', brief.multiStoneTypeMix));
+      addBriefItem(items, copy.db017, labelRequired('focalStoneColor', brief.focalStoneColor));
+      addBriefItem(items, copy.db018, labelRequired('multiStoneShapeMix', brief.multiStoneShapeMix));
       addBriefItem(
         items,
-        'Stone size relationship',
+        copy.db019,
         labelRequired('multiStoneSizeRelationship', brief.multiStoneSizeRelationship),
       );
-      addBriefItem(items, 'Multi-stone layout direction', brief.multiStoneLayout?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db020, brief.multiStoneLayout?.trim() || copy.db009);
+      addBriefItem(items,locale==='zh-TW'?'單顆寶石大小':'Per-stone size',brief.individualStoneSizeMode==='designer_recommend'?(locale==='zh-TW'?'由設計師建議':'Designer recommendation'):brief.individualStoneSize?`${brief.individualStoneSize} ${brief.individualStoneSizeMode}`:copy.db009);
     }
-    addBriefItem(items, 'Visual focus', brief.visualFocus);
-    addBriefItem(items, 'Style direction', label('styleDirection', brief.styleDirection));
+    addBriefItem(items, copy.db021, brief.visualFocus);
+    addBriefItem(items, copy.db022, label('styleDirection', brief.styleDirection));
     if (brief.pieceType === 'ring' && brief.structure === 'ring_simple_band') {
-      addBriefItem(items, 'Band width direction', labelRequired('bandWidthDirection', brief.bandWidthDirection));
-      addBriefItem(items, 'Band profile direction', labelRequired('bandProfileDirection', brief.bandProfileDirection));
-      addBriefItem(items, 'Engraving direction', labelRequired('engravingDirection', brief.engravingDirection));
+      addBriefItem(items, copy.db023, labelRequired('bandWidthDirection', brief.bandWidthDirection));
+      addBriefItem(items, copy.db024, labelRequired('bandProfileDirection', brief.bandProfileDirection));
+      addBriefItem(items, copy.db025, labelRequired('engravingDirection', brief.engravingDirection));
     }
-    addBriefItem(items, 'Metal direction', label('metalDirection', brief.metalDirection));
-    addBriefItem(items, 'Finish direction', label('finishDirection', brief.finishDirection));
-    addBriefItem(items, 'Wearability', brief.wearability);
-    addBriefItem(items, 'Personalization', brief.personalization);
-    addBriefItem(items, 'Reference details', brief.referenceDetails);
-    addBriefItem(items, 'Reference images', `${brief.referenceImageCount || 0} file(s) selected`);
+    addBriefItem(items, copy.db026, label('metalDirection', brief.metalDirection));
+    addBriefItem(items, copy.db027, label('finishDirection', brief.finishDirection));
+    addBriefItem(items, copy.db028, brief.wearability);
+    addBriefItem(items, copy.db029, brief.personalization);
+    addBriefItem(items, copy.db030, brief.referenceDetails);
+    addBriefItem(items, copy.db031, formatMessage(copy.db032, { value0: brief.referenceImageCount || 0 }));
     if (brief.referenceImageNames?.length) {
-      addBriefItem(items, 'Reference image names', brief.referenceImageNames.join(', '));
+      addBriefItem(items, copy.db033, brief.referenceImageNames.join(', '));
     }
-    addBriefItem(items, 'Reference notes', brief.referenceNotes?.trim() || 'Not sure yet');
-    addBriefItem(items, 'Must include', brief.mustInclude);
-    addBriefItem(items, 'Must avoid', brief.mustAvoid);
+    addBriefItem(items, copy.db034, brief.referenceNotes?.trim() || copy.db009);
+    addBriefItem(items,locale==="zh-TW"?"佩戴尺寸／長度":"Wearer size / length",brief.pieceFit);
+    addBriefItem(items,locale==="zh-TW"?"鑲嵌方式偏好":"Setting preference",brief.settingPreference);
+    addBriefItem(items,locale==="zh-TW"?"金屬顏色":"Metal color",brief.goldColor);
+    addBriefItem(items, copy.db035, brief.mustInclude);
+    addBriefItem(items, copy.db036, brief.mustAvoid);
     return items;
-  }, [brief]);
+  }, [brief, copy, locale]);
 
   function validateContactFields() {
     const nextErrors: ContactErrors = {};
@@ -677,13 +452,13 @@ export default function DesignBriefPage() {
     const customerEmail = contactFields.customerEmail.trim();
 
     if (!customerName) {
-      nextErrors.customerName = 'Customer name is required.';
+      nextErrors.customerName = validationCopy.customerNameRequired;
     }
 
     if (!customerEmail) {
-      nextErrors.customerEmail = 'Email address is required.';
+      nextErrors.customerEmail = validationCopy.emailRequired;
     } else if (!isValidEmail(customerEmail)) {
-      nextErrors.customerEmail = 'Enter a valid email address.';
+      nextErrors.customerEmail = validationCopy.emailInvalid;
     }
 
     setContactErrors(nextErrors);
@@ -692,6 +467,8 @@ export default function DesignBriefPage() {
   }
 
   function updateContactField(field: keyof ContactFields, value: string) {
+    if (field === 'customerEmail' && verifiedMemberEmail) return;
+    setCheckoutSnapshot(null);
     setContactFields((current) => ({
       ...current,
       [field]: value,
@@ -705,95 +482,60 @@ export default function DesignBriefPage() {
     }
   }
 
-  function updateReferenceFiles(files: FileList | null) {
+  async function updateReferenceFiles(files: FileList | null) {
+    setCheckoutSnapshot(null);
     const nextFiles = Array.from(files || []);
-
-    setReferenceFiles(nextFiles);
+    if(!validReferenceSelection(nextFiles)){
+      setReferenceUploadMessage(locale==='zh-TW'?'最多 3 張 JPG、PNG 或 WebP，合計不超過 4 MB。':'Up to 3 JPG, PNG or WebP files, 4 MB total.');
+      return;
+    }
+    if(!nextFiles.length)return;
+    if(restoringReferences || isSubmitting || !brief)return;
+    setRestoringReferences(true);
+    try{
+      const nextManifest=await referenceManifest(nextFiles);
+      if(originalReferencesMissing && brief.referenceManifest && !sameReferenceManifest(nextManifest,brief.referenceManifest)){
+        setReferenceUploadMessage(locale==='zh-TW'?'請重新選取與原始需求完全相同的參考圖。':'Select the exact original reference images.');return;
+      }
+      if(originalReferencesMissing && !brief.referenceManifest && !matchesResumedReferenceSelection({count:brief.referenceImageCount??0,names:brief.referenceImageNames??[]},nextFiles)){
+        setReferenceUploadMessage(locale==='zh-TW'?'請重新選取原本的參考圖片。':'Select the original reference images.');return;
+      }
+      const newId=crypto.randomUUID();
+      await saveReferenceDraft(newId,nextFiles);
+      const summary=brief.summaryItems?.filter(item=>item.label!==copy.db031&&item.label!==copy.db033);
+      const nextBrief={...brief,referenceDraftId:newId,referenceManifest:nextManifest,referenceImageCount:nextFiles.length,referenceImageNames:nextFiles.map(file=>file.name),...(summary?{summaryItems:[...summary,{label:copy.db031,value:String(nextFiles.length)},{label:copy.db033,value:nextFiles.map(f=>f.name).join(', ')}]}:{})};
+      window.sessionStorage.setItem(STORAGE_KEY,JSON.stringify(nextBrief));
+      if(brief.referenceDraftId)void clearReferenceDraft(brief.referenceDraftId).catch(()=>{});
+      setBrief(nextBrief);setOriginalReferencesMissing(false);setReferenceFiles(nextFiles);
+    }catch{setReferenceUploadMessage(locale==='zh-TW'?'無法保存參考圖，請重試。':'Could not retain reference files. Please retry.');return;}
+    finally{setRestoringReferences(false);}
     setReferenceUploadMessage(
       nextFiles.length
-        ? `${nextFiles.length} reference image${nextFiles.length === 1 ? '' : 's'} ready to upload with this concept brief.`
+        ? formatMessage(copy.db040, { value0: nextFiles.length, value1: nextFiles.length === 1 ? '' : 's' })
         : '',
     );
   }
 
-  async function uploadReferenceImages(
-    apiSubmission: ConceptBriefApiSubmissionMetadata,
-  ): Promise<ReferenceAssetUploadMetadata> {
-    if (!referenceFiles.length) {
-      return {
-        ok: true,
-        uploaded: false,
-        message: 'No final reference images were selected for upload.',
-        uploadedCount: 0,
-        fileNames: [],
-      };
-    }
-
-    if (!hasConfirmedServerReceipt(apiSubmission)) {
-      return {
-        ok: false,
-        uploaded: false,
-        message: 'Reference images could not be uploaded because the concept brief was saved locally only.',
-        uploadedCount: 0,
-        fileNames: referenceFiles.map((file) => file.name),
-      };
-    }
-
-    const formData = new FormData();
-
-    formData.append('conceptBriefId', apiSubmission.conceptBriefId);
-    formData.append('publicReference', apiSubmission.publicReference);
-    for (const file of referenceFiles) {
-      formData.append('referenceImages', file);
-    }
-
-    try {
-      const response = await fetch('/api/concept-brief-reference-assets', {
-        method: 'POST',
-        body: formData,
-      });
-      const result = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        message?: string;
-        assets?: Array<{
-          originalFilename?: string;
-        }>;
-      } | null;
-
-      if (!response.ok || !result?.ok) {
-        return {
-          ok: false,
-          uploaded: false,
-          message: readApiString(result?.message) || 'Reference image upload is temporarily unavailable.',
-          uploadedCount: 0,
-          fileNames: referenceFiles.map((file) => file.name),
-        };
+  async function continuePaidDesign(){
+    if(!resumeOrder||sandboxCreditState!=='settled'||paidResumeBusy||mustReselectReferences)return;
+    setPaidResumeBusy(true);setPaidResumeMessage('');
+    try{
+      const response=await fetch('/api/design-credit/consume',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({orderId:resumeOrder}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
+      const receipt=await response.json();
+      if(!response.ok||receipt.ok!==true||typeof receipt.publicReference!=='string'||!/^NOVORA-CB-\d{8}-[A-Z0-9]{4}$/.test(receipt.publicReference)){
+        setPaidResumeMessage(locale==='zh-TW'?'目前無法開始出稿，已核驗的付款不會重複扣款。請稍後用原訂單重試，勿再次付款。':'Could not start the sketch. Your verified payment will not be charged again. Retry this same order later without making another payment.');return;
       }
-
-      return {
-        ok: true,
-        uploaded: true,
-        message: readApiString(result.message) || 'Reference images were attached for concept review.',
-        uploadedCount: result.assets?.length || referenceFiles.length,
-        fileNames: result.assets?.map((asset) => asset.originalFilename || '').filter(Boolean) || referenceFiles.map((file) => file.name),
-      };
-    } catch {
-      return {
-        ok: false,
-        uploaded: false,
-        message: 'Reference image upload is temporarily unavailable.',
-        uploadedCount: 0,
-        fileNames: referenceFiles.map((file) => file.name),
-      };
-    }
+      router.push(localizePath(`/design/preview/${receipt.publicReference}`,locale));
+    }catch{setPaidResumeMessage(locale==='zh-TW'?'連線暫時中斷，請用同一筆訂單重試，勿再次付款。':'Connection interrupted. Retry the same order without paying again.');}
+    finally{setPaidResumeBusy(false);}
   }
 
-  async function submitConceptBrief() {
+  async function submitConceptBrief(paymentTrial = false) {
     if (!brief) {
       return;
     }
 
-    if (isSubmitting) {
+    if (isSubmitting || mustReselectReferences || sandboxCreditState !== null) {
       return;
     }
 
@@ -803,12 +545,21 @@ export default function DesignBriefPage() {
 
     setIsSubmitting(true);
     setSubmissionError('');
+    setDesignAdmission('');
+    setCheckoutSnapshot(null);
 
     const customerName = contactFields.customerName.trim();
     const customerEmail = contactFields.customerEmail.trim();
     const customerPhone = contactFields.customerPhone.trim();
     const customerCountry = contactFields.customerCountry.trim();
     const contactNote = contactFields.contactNote.trim();
+    let manifest:ReferenceManifestEntry[];
+    try{manifest=await referenceManifest(referenceFiles);}catch{
+      setSubmissionError(locale==='zh-TW'?'無法讀取參考圖，請重新選取。':'Could not read reference images. Select them again.');
+      setIsSubmitting(false);return;
+    }
+    const {referenceDraftId:localDraftId,...briefFields}=brief;
+    const submittedConcept={...briefFields,referenceImageCount:referenceFiles.length,referenceImageNames:referenceFiles.map(file=>file.name),referenceManifest:manifest};
     const apiPayload = {
       customerName,
       customerEmail,
@@ -824,8 +575,8 @@ export default function DesignBriefPage() {
         customerCountry,
         contactNote,
       },
-      brief,
-      conceptBrief: brief,
+      brief:submittedConcept,
+      conceptBrief: submittedConcept,
       startSelection: brief.startSelection,
       summaryItems: displayItems,
       recipient: brief.startSelection?.recipient || '',
@@ -837,21 +588,49 @@ export default function DesignBriefPage() {
       subStructure: brief.subStructure || '',
       aiSketchInstruction: brief.aiSketchInstruction || '',
     };
-    const apiSubmission = await postConceptBriefSkeleton(apiPayload);
+    if(paymentTrial) {
+      if(referenceFiles.length){
+        setSubmissionError(locale==='zh-TW'?'附圖需求暫不進入受控付款測試，請先確認人工審稿。':'Requests with images are not eligible for this controlled payment test.');
+      }else setCheckoutSnapshot(apiPayload);
+      setIsSubmitting(false);
+      return;
+    }
+    const apiSubmission = await postConceptBriefSkeleton(apiPayload,referenceFiles);
 
+    if(apiSubmission.admissionCode==='reference_files_invalid'){
+      setSubmissionError(locale==='zh-TW'?'參考圖缺失或檔案不符，請重新選取原圖。':'Reference files are missing or invalid. Select the originals again.');setIsSubmitting(false);return;
+    }
     if (apiSubmission.rateLimited) {
       setSubmissionError(apiSubmission.message);
       setIsSubmitting(false);
       return;
     }
 
+    if (apiSubmission.admissionCode === 'daily_design_limit' ||
+        apiSubmission.admissionCode === 'membership_required' ||
+        apiSubmission.admissionCode === 'member_email_mismatch' ||
+        apiSubmission.admissionCode === 'quota_unavailable') {
+      setDesignAdmission(apiSubmission.admissionCode);
+      if(apiSubmission.admissionCode==='daily_design_limit') {
+        void fetch('/api/membership',{cache:'no-store',credentials:'same-origin'}).then(async r=>{if(r.ok){const x=await r.json();setAllowance(parseDesignAllowance(x.allowance));}}).catch(()=>{});
+      }
+      if (apiSubmission.admissionCode === 'daily_design_limit' && !resumeReferences && !referenceFiles.length) {
+        setCheckoutSnapshot(apiPayload);
+      }
+      setIsSubmitting(false);
+      return;
+    }
     if (!hasConfirmedServerReceipt(apiSubmission)) {
-      setSubmissionError(SERVER_RECEIPT_WARNING);
+      setSubmissionError(errorCopy.serverReceiptWarning);
       setIsSubmitting(false);
       return;
     }
 
-    const referenceUpload = await uploadReferenceImages(apiSubmission);
+    const referenceUpload:ReferenceAssetUploadMetadata=referenceFiles.length?{
+      ok:apiSubmission.referenceReview==='received',uploaded:apiSubmission.referenceReview==='received',
+      message:apiSubmission.referenceReview==='received'?'Reference images received for manual review.':'Reference upload failed; manual follow-up required.',
+      uploadedCount:apiSubmission.referenceUploadedCount??0,fileNames:submittedConcept.referenceImageNames,
+    }:{ok:true,uploaded:false,message:copy.db041,uploadedCount:0,fileNames:[]};
     await notifyAdminConceptBrief(apiSubmission);
     const finalReferenceImageNames = referenceFiles.length
       ? referenceUpload.fileNames
@@ -881,11 +660,13 @@ export default function DesignBriefPage() {
       referenceImageNames: finalReferenceImageNames,
       referenceNotes: brief.referenceNotes || '',
       referenceUpload,
+      referenceReview:apiSubmission.referenceReview,
       ...(brief.aiSketchInstruction ? { aiSketchInstruction: brief.aiSketchInstruction } : {}),
     };
 
     window.localStorage.setItem(SUBMITTED_BRIEF_STORAGE_KEY, JSON.stringify(submittedBrief));
-    router.push('/design/submitted');
+    if(localDraftId && apiSubmission.referenceReview==='received')void clearReferenceDraft(localDraftId).catch(()=>{});
+    router.push(localizePath(referenceFiles.length?'/design/submitted':`/design/preview/${apiSubmission.publicReference}`, locale));
   }
 
   const aiBrief = useMemo(() => {
@@ -894,39 +675,39 @@ export default function DesignBriefPage() {
     }
 
     const items: SummaryItem[] = [];
-    addBriefItem(items, 'Design objective', 'Organize a clear jewelry concept direction from the applicable customer direction only.');
-    addBriefItem(items, 'Recipient', brief.startSelection?.recipientLabel);
-    addBriefItem(items, 'Start style preference', brief.startSelection?.styleLabel);
-    addBriefItem(items, 'Budget planning range', brief.startSelection?.budget);
-    addBriefItem(items, 'Piece type', label('pieceType', brief.pieceType));
-    addBriefItem(items, 'Branch', label('branch', brief.branch));
-    addBriefItem(items, 'Structure', label('structure', brief.structure));
-    addBriefItem(items, 'Sub-structure', label('subStructure', brief.subStructure));
+    addBriefItem(items, copy.db045, copy.db046);
+    addBriefItem(items, copy.db001, brief.startSelection?.recipientLabel);
+    addBriefItem(items, copy.db002, brief.startSelection?.styleLabel);
+    addBriefItem(items, copy.db003, brief.startSelection?.budget);
+    addBriefItem(items, copy.db004, label('pieceType', brief.pieceType));
+    addBriefItem(items, copy.db005, label('branch', brief.branch));
+    addBriefItem(items, copy.db006, label('structure', brief.structure));
+    addBriefItem(items, copy.db007, label('subStructure', brief.subStructure));
     if (brief.structure === 'bracelet_chain') {
-      addBriefItem(items, 'Chain bracelet structure note', brief.braceletStructureNote?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db008, brief.braceletStructureNote?.trim() || copy.db009);
     }
     if (brief.structure === 'necklace_station') {
-      addBriefItem(items, 'Station type', labelRequired('stationType', brief.stationType));
-      addBriefItem(items, 'Station spacing direction', labelRequired('stationSpacing', brief.stationSpacing));
-      addBriefItem(items, 'Station stone / detail size', labelRequired('stationDetailSize', brief.stationDetailSize));
+      addBriefItem(items, copy.db010, labelRequired('stationType', brief.stationType));
+      addBriefItem(items, copy.db011, labelRequired('stationSpacing', brief.stationSpacing));
+      addBriefItem(items, copy.db012, labelRequired('stationDetailSize', brief.stationDetailSize));
       addBriefItem(
         items,
-        'Station setting / connection direction',
+        copy.db013,
         labelRequired('stationSetting', brief.stationSetting),
       );
-      addBriefItem(items, 'Station necklace note', brief.stationNote?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db014, brief.stationNote?.trim() || copy.db009);
     }
-    addBriefItem(items, 'Stone logic', label('stoneLogic', brief.stoneLogic));
+    addBriefItem(items, copy.db015, label('stoneLogic', brief.stoneLogic));
 
     if (brief.stoneLogic === 'center_stone') {
       addBriefItem(
         items,
-        'Focal stone / pearl / bead direction',
+        copy.db047,
         [
           labelRequired('focalStoneType', brief.focalStoneType),
           labelRequired('focalStoneColor', brief.focalStoneColor),
           labelRequired('focalStoneShape', brief.focalStoneShape),
-          brief.focalStoneSize?.trim() || 'Approximate focal size: Not sure yet',
+          brief.focalStoneSize?.trim() || copy.db048,
         ]
           .filter(Boolean)
           .join(', '),
@@ -934,27 +715,27 @@ export default function DesignBriefPage() {
     }
 
     if (brief.stoneLogic === 'multi_stone') {
-      addBriefItem(items, 'Stone type / stone mix', labelRequired('multiStoneTypeMix', brief.multiStoneTypeMix));
-      addBriefItem(items, 'Color direction', labelRequired('focalStoneColor', brief.focalStoneColor));
-      addBriefItem(items, 'Shape / cut mix', labelRequired('multiStoneShapeMix', brief.multiStoneShapeMix));
+      addBriefItem(items, copy.db016, labelRequired('multiStoneTypeMix', brief.multiStoneTypeMix));
+      addBriefItem(items, copy.db017, labelRequired('focalStoneColor', brief.focalStoneColor));
+      addBriefItem(items, copy.db018, labelRequired('multiStoneShapeMix', brief.multiStoneShapeMix));
       addBriefItem(
         items,
-        'Stone size relationship',
+        copy.db019,
         labelRequired('multiStoneSizeRelationship', brief.multiStoneSizeRelationship),
       );
-      addBriefItem(items, 'Multi-stone layout direction', brief.multiStoneLayout?.trim() || 'Not sure yet');
+      addBriefItem(items, copy.db020, brief.multiStoneLayout?.trim() || copy.db009);
     }
 
-    if (brief.stoneLogic === 'repeated_stone') {
+    if (brief.stoneLogic === 'repeated_stone' || (brief.stoneLogic==='multi_stone'&&brief.pieceType==='ring')) {
       addBriefItem(
         items,
-        'Repeated-stone direction',
+        copy.db049,
         [
           labelRequired('repeatedStoneCoverage', brief.repeatedStoneCoverage),
           labelRequired('repeatedStoneFeeling', brief.repeatedStoneFeeling),
           labelRequired('repeatedStoneSize', brief.repeatedStoneSize),
           labelRequired('repeatedSettingStyle', brief.repeatedSettingStyle),
-          brief.stoneDirection?.trim() || 'Repeated-stone direction note: Not sure yet',
+          brief.stoneDirection?.trim() || copy.db050,
         ]
           .filter(Boolean)
           .join(', '),
@@ -962,7 +743,7 @@ export default function DesignBriefPage() {
     }
 
     if (brief.stoneLogic === 'optional_stone') {
-      addBriefItem(items, 'Optional stone direction', brief.optionalStoneDirection);
+      addBriefItem(items, copy.db051, brief.optionalStoneDirection);
     }
 
     if (brief.chainIncluded) {
@@ -972,7 +753,7 @@ export default function DesignBriefPage() {
     if (brief.pieceType === 'ring' && brief.structure === 'ring_simple_band') {
       addBriefItem(
         items,
-        'Simple band structure',
+        copy.db052,
         [
           labelRequired('bandWidthDirection', brief.bandWidthDirection),
           labelRequired('bandProfileDirection', brief.bandProfileDirection),
@@ -983,36 +764,53 @@ export default function DesignBriefPage() {
       );
     }
 
-    addBriefItem(items, 'Visual mood', [brief.visualFocus, label('styleDirection', brief.styleDirection), brief.silhouette].filter(Boolean).join(', '));
-    addBriefItem(items, 'Metal and finish direction', [label('metalDirection', brief.metalDirection), label('finishDirection', brief.finishDirection)].filter(Boolean).join(', '));
-    addBriefItem(items, 'Wearability', brief.wearability);
-    addBriefItem(items, 'Personalization', brief.personalization);
-    addBriefItem(items, 'Emotional story', brief.emotionalStory);
-    addBriefItem(items, 'Reference details', brief.referenceDetails);
-    addBriefItem(items, 'Reference images', `${brief.referenceImageCount || 0} file(s) selected`);
+    addBriefItem(items, copy.db053, [brief.visualFocus, label('styleDirection', brief.styleDirection), brief.silhouette].filter(Boolean).join(', '));
+    addBriefItem(items, copy.db054, [label('metalDirection', brief.metalDirection), label('finishDirection', brief.finishDirection)].filter(Boolean).join(', '));
+    addBriefItem(items, copy.db028, brief.wearability);
+    addBriefItem(items, copy.db029, brief.personalization);
+    addBriefItem(items, copy.db055, brief.emotionalStory);
+    addBriefItem(items, copy.db030, brief.referenceDetails);
+    addBriefItem(items, copy.db031, formatMessage(copy.db032, { value0: brief.referenceImageCount || 0 }));
     if (brief.referenceImageNames?.length) {
-      addBriefItem(items, 'Reference image names', brief.referenceImageNames.join(', '));
+      addBriefItem(items, copy.db033, brief.referenceImageNames.join(', '));
     }
-    addBriefItem(items, 'Reference notes', brief.referenceNotes?.trim() || 'Not sure yet');
-    addBriefItem(items, 'Must include', brief.mustInclude);
-    addBriefItem(items, 'Must avoid', brief.mustAvoid);
+    addBriefItem(items, copy.db034, brief.referenceNotes?.trim() || copy.db009);
+    addBriefItem(items, copy.db035, brief.mustInclude);
+    addBriefItem(items, copy.db036, brief.mustAvoid);
 
     if (brief.manualConfirmation || brief.manualChainConfirmationRequired || brief.stoneLogic === 'manual_review') {
-      addBriefItem(items, 'Manual confirmation', brief.manualConfirmation || 'This direction may require manual confirmation before CAD, sourcing, or production.');
+      addBriefItem(items, copy.db056, brief.manualConfirmation || copy.db057);
     }
 
     addBriefItem(
       items,
-      'Concept direction instruction',
+      copy.db058,
       brief.aiSketchInstruction ||
-        'This is a hand-drawn concept sketch brief only and should not be treated as CAD-ready production confirmation.',
+        copy.db059,
     );
 
     return items;
-  }, [brief]);
+  }, [brief, copy]);
 
   if (!isLoaded) {
     return <main className={styles.pageBackground} />;
+  }
+
+  if (resumeError) {
+    return (
+      <main className={styles.pageBackground}>
+        <section className={`${styles.shell} ${styles.emptyShell}`}>
+          <div className={styles.emptyPanel}>
+            <p role="alert">{resumeError === 'sign_in'
+              ? (locale === 'zh-TW' ? '請以原會員帳號登入，再回到本分頁重新整理。' : 'Sign in with the original member account, then refresh this tab.')
+              : (locale === 'zh-TW' ? '無法開啟這份草稿。請返回原付款流程或稍後重新整理。' : 'This draft could not be opened. Return to the original checkout or refresh later.')}</p>
+            {resumeError === 'sign_in' ? <Link href={localizePath('/membership', locale)} target="_blank" rel="noopener noreferrer">
+              {locale === 'zh-TW' ? '另開分頁登入' : 'Sign in in a new tab'}
+            </Link> : null}
+          </div>
+        </section>
+      </main>
+    );
   }
 
   if (!brief) {
@@ -1020,14 +818,12 @@ export default function DesignBriefPage() {
       <main className={styles.pageBackground}>
         <section className={`${styles.shell} ${styles.emptyShell}`}>
           <div className={styles.emptyPanel}>
-            <p className={styles.eyebrow}>Concept brief</p>
-            <h1>No concept direction found</h1>
+            <p className={styles.eyebrow}>{copy.db060}</p>
+            <h1>{copy.db061}</h1>
             <p>
-              Start the concept intake first so NOVORA can organize your choices into a concept-direction brief.
-            </p>
-            <Link className={styles.primaryButton} href="/design/concept">
-              Start concept intake
-            </Link>
+              {copy.db062}</p>
+            <Link className={styles.primaryButton} href={localizePath('/design/concept', locale)}>
+              {copy.db063}</Link>
           </div>
         </section>
       </main>
@@ -1038,19 +834,18 @@ export default function DesignBriefPage() {
     <main className={styles.pageBackground}>
       <div className={styles.shell}>
         <section className={styles.hero}>
-          <p className={styles.eyebrow}>NOVORA Concept Brief</p>
-          <h1>Your concept direction is ready</h1>
-          <p>NOVORA has organized your design choices into a concept-direction brief.</p>
+          <p className={styles.eyebrow}>{copy.db064}</p>
+          <h1>{copy.db065}</h1>
+          <p>{copy.db066}</p>
           <p className={styles.completionNote}>
-            This is not a final order or CAD file. It is the design direction NOVORA will review for personal follow-up.
-          </p>
+            {copy.db067}</p>
         </section>
 
         <section className={styles.grid}>
           <article className={styles.panel}>
             <div className={styles.sectionHeading}>
-              <p className={styles.eyebrow}>Your Design Direction</p>
-              <h2>Organized concept summary</h2>
+              <p className={styles.eyebrow}>{copy.db068}</p>
+              <h2>{copy.db069}</h2>
             </div>
             <div className={styles.directionList}>
               {displayItems.map((item) => (
@@ -1064,26 +859,20 @@ export default function DesignBriefPage() {
 
           <aside className={`${styles.panel} ${styles.nextPanel}`}>
             <div className={styles.sectionHeading}>
-              <p className={styles.eyebrow}>What happens next</p>
-              <h2>Concept direction first, paid CAD later</h2>
+              <p className={styles.eyebrow}>{copy.db070}</p>
+              <h2>{copy.db071}</h2>
             </div>
             <p>
-              Your next step is NOVORA studio review and personal follow-up. CAD is a separate paid step discussed after
-              NOVORA confirms the design direction, stone size, material, setting details, feasibility, and early quote
-              direction. Pricing and production details are not finalized at this stage.
-            </p>
-            <section className={styles.contactSection} aria-label="Contact for concept review">
+              {copy.db072}</p>
+            <section className={styles.contactSection} aria-label={copy.db073}>
               <div className={styles.contactHeading}>
-                <h3>Contact for concept review</h3>
+                <h3>{copy.db073}</h3>
                 <p>
-                  NOVORA uses these contact details for studio review and manual follow-up about this Concept Brief.
-                  Submitting the brief is not an order, payment, quote, CAD approval, or production confirmation. Please
-                  avoid highly sensitive personal information in the optional note.
-                </p>
+                  {copy.db074}</p>
               </div>
+              {verifiedMemberEmail && <p className={styles.readyMessage}>{locale === 'zh-TW' ? '已登入，會自動帶入您的會員聯絡資料，缺少的項目才需補充。' : 'Signed in. Your saved contact details are filled in; only missing information is needed.'}</p>}
               <label className={styles.fieldLabel}>
-                Customer name
-                <input
+                {copy.db075}<input
                   aria-invalid={Boolean(contactErrors.customerName)}
                   aria-describedby={contactErrors.customerName ? 'customer-name-error' : undefined}
                   className={styles.input}
@@ -1098,13 +887,13 @@ export default function DesignBriefPage() {
                 ) : null}
               </label>
               <label className={styles.fieldLabel}>
-                Email address
-                <input
+                {verifiedMemberEmail ? (locale === 'zh-TW' ? '已驗證會員信箱' : 'Verified member email') : copy.db076}<input
                   aria-invalid={Boolean(contactErrors.customerEmail)}
                   aria-describedby={contactErrors.customerEmail ? 'customer-email-error' : undefined}
                   className={styles.input}
                   onChange={(event) => updateContactField('customerEmail', event.target.value)}
                   type="email"
+                  readOnly={Boolean(verifiedMemberEmail)}
                   value={contactFields.customerEmail}
                 />
                 {contactErrors.customerEmail ? (
@@ -1114,8 +903,7 @@ export default function DesignBriefPage() {
                 ) : null}
               </label>
               <label className={styles.fieldLabel}>
-                Phone or WhatsApp optional
-                <input
+                {copy.db077}<input
                   className={styles.input}
                   onChange={(event) => updateContactField('customerPhone', event.target.value)}
                   type="text"
@@ -1123,8 +911,7 @@ export default function DesignBriefPage() {
                 />
               </label>
               <label className={styles.fieldLabel}>
-                Country / region optional
-                <input
+                {copy.db078}<input
                   className={styles.input}
                   onChange={(event) => updateContactField('customerCountry', event.target.value)}
                   type="text"
@@ -1132,28 +919,25 @@ export default function DesignBriefPage() {
                 />
               </label>
               <label className={styles.fieldLabel}>
-                Additional contact note optional
-                <textarea
+                {copy.db079}<textarea
                   className={styles.textarea}
                   onChange={(event) => updateContactField('contactNote', event.target.value)}
                   value={contactFields.contactNote}
                 />
               </label>
-              <section className={styles.referenceUploadPanel} aria-label="Final reference image upload">
+              <section className={styles.referenceUploadPanel} aria-label={copy.db080}>
                 <div className={styles.contactHeading}>
-                  <h3>Final reference upload optional</h3>
+                  <h3>{copy.db081}</h3>
                   <p>
-                    Attach the final reference images you want saved with this Concept Brief for studio review. Earlier
-                    concept-page image selections are planning references only and are not saved as final uploaded files.
-                  </p>
+                    {copy.db082}</p>
                 </div>
                 <label className={styles.fieldLabel}>
-                  Upload final JPG, PNG, or WebP images
-                  <input
+                  {copy.db083}<input
                     accept="image/jpeg,image/png,image/webp"
                     className={styles.input}
                     multiple
-                    onChange={(event) => updateReferenceFiles(event.target.files)}
+                    disabled={restoringReferences || isSubmitting}
+                    onChange={(event) => void updateReferenceFiles(event.target.files)}
                     type="file"
                   />
                 </label>
@@ -1161,50 +945,88 @@ export default function DesignBriefPage() {
                   <ul className={styles.uploadFileList}>
                     {referenceFiles.map((file) => (
                       <li key={`${file.name}-${file.size}`}>
-                        {file.name} / {file.type || 'image'} / {Math.max(1, Math.round(file.size / 1024))} KB
-                      </li>
+                        {file.name} {copy.db084}{file.type || 'image'} {copy.db084}{Math.max(1, Math.round(file.size / 1024))} {copy.db085}</li>
                     ))}
                   </ul>
                 ) : null}
                 <p className={styles.placeholderMessage}>
-                  Only files selected in this final upload area are saved with the Concept Brief for studio review.
-                  Upload only files you have the right to share. References support manual concept-direction review only;
-                  they do not confirm CAD, pricing, final design approval, or production.
-                </p>
+                  {locale==='zh-TW'?'最多 3 張圖片，合計 4 MB。附圖需求由設計師審閱，暫不自動扣除出稿次數。':'Up to 3 images, 4 MB total. Image-reference requests go to designer review and do not automatically consume a sketch credit.'}</p>
+                {restoringReferences ? <p role="status">{locale==='zh-TW'?'正在讀取參考圖原檔…':'Restoring original reference images…'}</p> : mustReselectReferences ? <p role="alert">{locale === 'zh-TW'
+                  ? '參考圖原檔未隨草稿恢復。請重新選取原本的參考圖，再提交。'
+                  : 'The original files were not restored. Select the original reference images again before submitting.'}</p> : null}
                 {referenceUploadMessage ? <p className={styles.readyMessage}>{referenceUploadMessage}</p> : null}
               </section>
             </section>
+            <p className={styles.readyMessage}>
+              {locale === 'zh-TW'
+                ? '付費客製設計將依個別需求製作；符合客製化例外且經事先告知時，不適用七日無理由解除權。'
+                : 'For paid work made to your specifications, the seven-day cancellation right may be excluded when the custom-service exception applies and advance notice is given.'}
+              {' '}<Link href="/terms" target="_blank" rel="noopener noreferrer">
+                {locale === 'zh-TW' ? '服務條款與退款政策（另開視窗）' : 'Terms & refund policy (opens in a new tab)'}
+              </Link>
+            </p>
+            {sandboxCreditState !== null && <div role="status" className={styles.readyMessage}>
+              <p>{sandboxCreditState === 'settled'
+                ? (locale === 'zh-TW' ? '付款已核驗，已入帳 1 次設計額度。原需求已恢復。' : 'Payment verified: one design credit recorded. Your original draft has been restored.')
+                : (locale === 'zh-TW' ? '目前尚無已核驗的付款通知，未入帳。' : 'No verified payment notification has arrived. No credit has been recorded.')}</p>
+              {sandboxCreditState === 'pending' && <button type="button" onClick={() => window.location.reload()}>
+                {locale === 'zh-TW' ? '重新確認付款狀態' : 'Check payment status again'}
+              </button>}
+              {sandboxCreditState==='settled' && process.env.NEXT_PUBLIC_NOVORA_FORMAL_PAID_CONSUME_BUTTON==='true' && !mustReselectReferences
+                ? <button type="button" disabled={paidResumeBusy} onClick={()=>void continuePaidDesign()}>{paidResumeBusy?(locale==='zh-TW'?'處理中…':'Processing…'):(locale==='zh-TW'?'使用已付款的次數，繼續原設計':'Continue original design with paid credit')}</button>
+                : <p>{locale === 'zh-TW' ? '這是受控付款驗收，不會自動啟動出稿。' : 'This is the controlled payment acceptance. No automatic image will be generated.'}</p>}
+              {paidResumeMessage&&<p role="alert">{paidResumeMessage}</p>}
+            </div>}
+            {process.env.NEXT_PUBLIC_NOVORA_MPG_CONTROLLED_BUTTON === 'true' && allowance?.purchaseAvailable === true && sandboxCreditState === null &&
+              contactFields.customerEmail.trim().toLowerCase() === 'youdiangete@gmail.com' && (
+              <div>
+                {!checkoutSnapshot ? <button type="button" onClick={() => void submitConceptBrief(true)}>
+                  {locale === 'zh-TW' ? '準備 NT$130 受控付款（不出稿）' : 'Prepare NT$130 controlled payment (no image)'}</button>
+                : <DesignCreditSandboxButton payload={checkoutSnapshot} traditional={locale === 'zh-TW'} />}
+              </div>
+            )}
+            {verifiedMemberEmail && sandboxCreditState===null && <DesignAllowanceCard allowance={allowance} traditional={locale==='zh-TW'} href={localizePath('/membership#design-uses',locale)} briefPage={true}/>}
             <div className={styles.actions}>
               <button
                 className={styles.primaryButton}
-                disabled={isSubmitting}
-                onClick={submitConceptBrief}
+                disabled={isSubmitting || mustReselectReferences || sandboxCreditState !== null || Boolean(verifiedMemberEmail && allowance?.freeRemaining===0 && !allowance?.unlimitedTest && !referenceFiles.length)}
+                onClick={() => void submitConceptBrief()}
                 type="button"
               >
-                {isSubmitting ? 'Submitting concept brief' : 'Submit concept brief'}
+                {isSubmitting ? copy.db087 : copy.db088}
               </button>
+              {designAdmission === 'membership_required' || designAdmission === 'member_email_mismatch' ? (
+                <div role="alert">
+                  <p>{locale === 'zh-TW' ? '請先登入，並使用已驗證的會員信箱提交。' : 'Sign in and submit with your verified member email.'}</p>
+                  <Link href={localizePath('/membership', locale)}>{locale === 'zh-TW' ? '登入／註冊' : 'Sign in / register'}</Link>
+                </div>
+              ) : null}
+              {designAdmission === 'daily_design_limit' ? (
+                <div role="alert">
+                  <p>{locale === 'zh-TW' ? '今日免費出稿已使用或正在處理；下次免費次數於台北時間午夜更新。' : 'Today’s free sketch is used or in progress. Your next free sketch resets at midnight Taipei time.'}</p>
+                  <Link href={localizePath('/membership#design-uses', locale)}>{locale === 'zh-TW' ? '查看升級選項' : 'See upgrade options'}</Link>
+                </div>
+              ) : null}
+              {designAdmission === 'quota_unavailable' ? (
+                <p role="alert">{locale === 'zh-TW' ? '暫時無法確認免費次數，未啟動出稿。請稍後再試。' : 'Could not verify the free allowance. No new sketch was started. Try again later.'}</p>
+              ) : null}
               {submissionError ? (
                 <p className={styles.errorText} role="alert">
                   {submissionError}
                 </p>
               ) : null}
-              <Link className={styles.tertiaryButton} href="/design/concept">
-                Edit my concept direction
-              </Link>
+              <Link className={styles.tertiaryButton} href={localizePath('/design/concept', locale)}>
+                {copy.db089}</Link>
             </div>
             <p className={styles.readyMessage}>
-              By submitting, you ask NOVORA to use this Concept Brief, your contact details, and any final uploaded
-              reference images for studio review and follow-up. This does not create an order, payment, final quote, CAD
-              approval, or production start. Paid professional CAD can be discussed later after NOVORA reviews the
-              submitted concept direction.
-            </p>
+              {copy.db090}</p>
           </aside>
         </section>
 
         <section className={`${styles.panel} ${styles.aiPanel}`}>
           <div className={styles.sectionHeading}>
-            <p className={styles.eyebrow}>Concept Direction Brief</p>
-            <h2>NOVORA Concept Direction Brief</h2>
+            <p className={styles.eyebrow}>{copy.db091}</p>
+            <h2>{copy.db092}</h2>
           </div>
           <dl className={styles.briefList}>
             {aiBrief.map((item) => (
@@ -1217,15 +1039,12 @@ export default function DesignBriefPage() {
         </section>
 
         <section className={styles.boundaryNote}>
-          <h2>Boundary note</h2>
+          <h2>{copy.db093}</h2>
           <p>
-            Stone availability, exact color matching, chain availability, strength, size, and setting feasibility will be
-            confirmed before any paid CAD or production step. This brief does not include final pricing. Final quotation
-            depends on confirmed stone size, metal, CAD structure, labor, and production details. This concept-direction
-            brief is not a production-ready CAD file.
-          </p>
+            {copy.db094}</p>
         </section>
       </div>
     </main>
   );
 }
+

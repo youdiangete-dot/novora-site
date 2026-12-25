@@ -14,19 +14,35 @@ export type FirstPreviewJobStatus =
   | "timed_out"
   | "cancelled";
 
-export type FirstPreviewAttemptNumber = 1 | 2;
+export const FIRST_PREVIEW_MAX_ATTEMPT_NUMBER = 32_767 as const;
+
+export type FirstPreviewAttemptNumber = number;
 
 export type FirstPreviewFailureCategory =
+  | "configuration_missing"
+  | "invalid_structured_input"
+  | "precondition_failed"
+  | "invalid_request"
+  | "authentication_failed"
+  | "permission_denied"
+  | "moderation_blocked"
   | "rate_limited"
   | "provider_unavailable"
   | "network_failure"
+  | "timeout"
+  | "cancelled"
   | "invalid_provider_response"
-  | "storage_failure"
+  | "invalid_base64"
+  | "invalid_image_format"
+  | "invalid_image_dimensions"
+  | "image_too_large"
+  | "unsafe_output"
   | "privacy_failure"
   | "access_failure"
+  | "storage_failure"
   | "lifecycle_conflict"
-  | "timeout"
-  | "cancelled";
+  | "budget_blocked"
+  | "unexpected_provider_error";
 
 export const FIRST_PREVIEW_PROVIDER_PROFILE = {
   providerName: "openai",
@@ -55,7 +71,7 @@ export type FirstPreviewJobRecord = Readonly<{
   idempotencyKey: string;
   lineageIdentity: typeof FIRST_PREVIEW_LINEAGE_IDENTITY;
   parentJobId: string | null;
-  sourceOutputId: null;
+  sourceOutputId: string | null;
   designSpecVersion: string;
   designSpecSha256: string;
   handSketchInstructionVersion: string;
@@ -108,6 +124,7 @@ export type FirstPreviewReviewRecord = Readonly<{
     | "draft_generated_internal_only"
     | "needs_revision"
     | "approved_for_customer";
+  revisionInstruction: string | null;
   createdAt: string;
 }>;
 
@@ -121,6 +138,7 @@ export type FirstPreviewRepositoryFailureCode =
   | "job_not_active"
   | "parent_job_invalid"
   | "retry_not_eligible"
+  | "revision_not_eligible"
   | "output_not_found"
   | "output_already_exists"
   | "review_linkage_conflict"
@@ -147,6 +165,7 @@ export type ReserveFirstPreviewJobInput = Readonly<{
   conceptBriefId: string;
   attemptNumber: FirstPreviewAttemptNumber;
   parentJobId: string | null;
+  sourceOutputId: string | null;
   designSpecVersion: string;
   designSpecSha256: string;
   handSketchInstructionVersion: string;
@@ -166,7 +185,7 @@ export type FirstPreviewCanonicalIdentity = Readonly<{
   hand_sketch_instruction_version: string;
   lineage_identity: typeof FIRST_PREVIEW_LINEAGE_IDENTITY;
   parent_job_id: string | null;
-  source_output_id: null;
+  source_output_id: string | null;
   version: typeof FIRST_PREVIEW_IDEMPOTENCY_VERSION;
 }>;
 
@@ -239,6 +258,10 @@ export interface FirstPreviewRepository {
     jobId: string,
   ): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>>;
 
+  recordProviderDispatch(
+    jobId: string,
+  ): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>>;
+
   recordProviderRequest(
     jobId: string,
     request: RecordFirstPreviewProviderRequestInput,
@@ -268,6 +291,8 @@ export interface FirstPreviewRepository {
 
   findJobByIdempotencyKey(idempotencyKey: string): Promise<FirstPreviewJobRecord | null>;
 
+  findJobById(jobId: string): Promise<FirstPreviewJobRecord | null>;
+
   findCustomerReadyOutput(conceptBriefId: string): Promise<FirstPreviewOutputRecord | null>;
 
   findReviewByConceptBriefId(
@@ -289,8 +314,11 @@ export function isValidFirstPreviewReservationIdentity(
   return (
     UUID_PATTERN.test(input.jobId) &&
     UUID_PATTERN.test(input.conceptBriefId) &&
-    (input.attemptNumber === 1 || input.attemptNumber === 2) &&
+    Number.isSafeInteger(input.attemptNumber) &&
+    input.attemptNumber >= 1 &&
+    input.attemptNumber <= FIRST_PREVIEW_MAX_ATTEMPT_NUMBER &&
     (input.parentJobId === null || UUID_PATTERN.test(input.parentJobId)) &&
+    (input.sourceOutputId === null || UUID_PATTERN.test(input.sourceOutputId)) &&
     isTrimmedSystemIdentifier(input.designSpecVersion) &&
     SHA256_PATTERN.test(input.designSpecSha256) &&
     isTrimmedSystemIdentifier(input.handSketchInstructionVersion) &&
@@ -300,7 +328,7 @@ export function isValidFirstPreviewReservationIdentity(
     input.costCurrency === "USD" &&
     isTrimmedSystemIdentifier(input.pricingAssumptionVersion) &&
     (input.attemptNumber === 1
-      ? input.parentJobId === null
+      ? input.parentJobId === null && input.sourceOutputId === null
       : input.parentJobId !== null)
   );
 }
@@ -325,7 +353,7 @@ export function createFirstPreviewCanonicalIdentity(
     hand_sketch_instruction_version: input.handSketchInstructionVersion,
     lineage_identity: FIRST_PREVIEW_LINEAGE_IDENTITY,
     parent_job_id: input.parentJobId,
-    source_output_id: null,
+    source_output_id: input.sourceOutputId,
     version: FIRST_PREVIEW_IDEMPOTENCY_VERSION,
   };
 }
@@ -355,6 +383,10 @@ class UnavailableFirstPreviewRepository implements FirstPreviewRepository {
     return unavailable();
   }
 
+  recordProviderDispatch(): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>> {
+    return unavailable();
+  }
+
   recordJobSucceeded(): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>> {
     return unavailable();
   }
@@ -380,6 +412,10 @@ class UnavailableFirstPreviewRepository implements FirstPreviewRepository {
   }
 
   findJobByIdempotencyKey(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
+  findJobById(): Promise<null> {
     return Promise.resolve(null);
   }
 

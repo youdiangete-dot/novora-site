@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { FIRST_PREVIEW_COST_CONTRACT } from "./first-preview-cost-contract";
+
 // This dependency-injected implementation contains no credentials and creates
 // no client by itself. Production construction is exposed only through the
 // mechanically server-only first-preview-persistence facade.
@@ -10,6 +12,7 @@ import {
   FIRST_PREVIEW_ASSET_VALIDATOR_VERSION,
   FIRST_PREVIEW_AUTOMATIC_GATE_POLICY_VERSION,
   FIRST_PREVIEW_LINEAGE_IDENTITY,
+  FIRST_PREVIEW_MAX_ATTEMPT_NUMBER,
   FIRST_PREVIEW_PERSISTENCE_CONTRACT_VERSION,
   FIRST_PREVIEW_PROVIDER_PROFILE,
   type FirstPreviewAutomaticGateEvidence,
@@ -93,6 +96,7 @@ export type FirstPreviewReviewRow = {
   ai_sketch_output_id: string;
   concept_brief_id: string;
   review_status: string;
+  revision_instruction: string | null;
   created_at: string;
 };
 
@@ -112,6 +116,11 @@ export interface FirstPreviewDatabaseClient {
     id: string,
     allowedStatuses: readonly FirstPreviewJobStatus[],
     patch: RowPatch,
+  ): DatabaseResult<FirstPreviewJobRow>;
+  claimProviderDispatch(
+    id: string,
+    actualCostMicros: number,
+    updatedAt: string,
   ): DatabaseResult<FirstPreviewJobRow>;
   claimProviderRequestIdentity(
     id: string,
@@ -151,7 +160,7 @@ const OUTPUT_COLUMNS = [
 ].join(", ");
 
 const REVIEW_COLUMNS =
-  "ai_sketch_output_id, concept_brief_id, review_status, created_at";
+  "ai_sketch_output_id, concept_brief_id, review_status, revision_instruction, created_at";
 
 export function createFirstPreviewDatabaseClient(
   supabase: SupabaseClient,
@@ -204,6 +213,19 @@ export function createFirstPreviewDatabaseClient(
         .update(patch)
         .eq("id", id)
         .in("status", [...allowedStatuses])
+        .select(JOB_COLUMNS)
+        .maybeSingle();
+    },
+    async claimProviderDispatch(id, actualCostMicros, updatedAt) {
+      return supabase
+        .from("ai_sketch_jobs")
+        .update({
+          actual_cost_micros: actualCostMicros,
+          updated_at: updatedAt,
+        })
+        .eq("id", id)
+        .eq("status", "processing")
+        .is("actual_cost_micros", null)
         .select(JOB_COLUMNS)
         .maybeSingle();
     },
@@ -272,9 +294,14 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const FAILURE_CATEGORIES = new Set<FirstPreviewFailureCategory>([
-  "rate_limited", "provider_unavailable", "network_failure",
-  "invalid_provider_response", "storage_failure", "privacy_failure",
-  "access_failure", "lifecycle_conflict", "timeout", "cancelled",
+  "configuration_missing", "invalid_structured_input", "precondition_failed",
+  "invalid_request", "authentication_failed", "permission_denied",
+  "moderation_blocked", "rate_limited", "provider_unavailable",
+  "network_failure", "timeout", "cancelled", "invalid_provider_response",
+  "invalid_base64", "invalid_image_format", "invalid_image_dimensions",
+  "image_too_large", "unsafe_output", "privacy_failure", "access_failure",
+  "storage_failure", "lifecycle_conflict", "budget_blocked",
+  "unexpected_provider_error",
 ]);
 const JOB_STATUSES = new Set<FirstPreviewJobStatus>([
   "queued", "processing", "succeeded", "failed", "timed_out", "cancelled",
@@ -299,6 +326,15 @@ function isUniqueConflict(error: DatabaseError | null): boolean {
 
 function isNonblank(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
+}
+
+function normalizeRevisionInstruction(
+  value: unknown,
+): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= 2000 ? trimmed : undefined;
 }
 
 function readSafeInteger(value: unknown): number | null {
@@ -339,9 +375,13 @@ function mapJob(row: FirstPreviewJobRow | null): FirstPreviewJobRecord | null {
     !row || !UUID_PATTERN.test(row.id) || !UUID_PATTERN.test(row.concept_brief_id) ||
     !JOB_STATUSES.has(row.status as FirstPreviewJobStatus) ||
     row.generation_purpose !== "first_preview" ||
-    (row.attempt_number !== 1 && row.attempt_number !== 2) ||
+    typeof row.attempt_number !== "number" ||
+    !Number.isSafeInteger(row.attempt_number) ||
+    row.attempt_number < 1 ||
+    row.attempt_number > FIRST_PREVIEW_MAX_ATTEMPT_NUMBER ||
     !SHA256_PATTERN.test(row.idempotency_key ?? "") ||
     row.lineage_identity !== FIRST_PREVIEW_LINEAGE_IDENTITY ||
+    (row.source_output_id !== null && !UUID_PATTERN.test(row.source_output_id)) ||
     !isNonblank(row.design_spec_version) || !SHA256_PATTERN.test(row.design_spec_hash ?? "") ||
     !isNonblank(row.hand_sketch_instruction_version) ||
     !SHA256_PATTERN.test(row.hand_sketch_instruction_hash ?? "") ||
@@ -369,7 +409,7 @@ function mapJob(row: FirstPreviewJobRow | null): FirstPreviewJobRecord | null {
     idempotencyKey: row.idempotency_key!,
     lineageIdentity: FIRST_PREVIEW_LINEAGE_IDENTITY,
     parentJobId: row.parent_job_id,
-    sourceOutputId: null,
+    sourceOutputId: row.source_output_id,
     designSpecVersion: row.design_spec_version!,
     designSpecSha256: row.design_spec_hash!,
     handSketchInstructionVersion: row.hand_sketch_instruction_version!,
@@ -432,10 +472,12 @@ function mapOutput(row: FirstPreviewOutputRow | null): FirstPreviewOutputRecord 
 }
 
 function mapReview(row: FirstPreviewReviewRow | null): FirstPreviewReviewRecord | null {
+  const revisionInstruction = normalizeRevisionInstruction(row?.revision_instruction);
   if (
     !row || !UUID_PATTERN.test(row.ai_sketch_output_id) ||
     !UUID_PATTERN.test(row.concept_brief_id) ||
     !REVIEW_STATUSES.has(row.review_status as FirstPreviewReviewRecord["reviewStatus"]) ||
+    revisionInstruction === undefined ||
     !isIsoTimestamp(row.created_at)
   ) {
     return null;
@@ -444,6 +486,7 @@ function mapReview(row: FirstPreviewReviewRow | null): FirstPreviewReviewRecord 
     outputId: row.ai_sketch_output_id,
     conceptBriefId: row.concept_brief_id,
     reviewStatus: row.review_status as FirstPreviewReviewRecord["reviewStatus"],
+    revisionInstruction,
     createdAt: row.created_at,
   };
 }
@@ -451,6 +494,7 @@ function mapReview(row: FirstPreviewReviewRow | null): FirstPreviewReviewRecord 
 function identityMatches(job: FirstPreviewJobRecord, input: ReserveFirstPreviewJobInput): boolean {
   return job.conceptBriefId === input.conceptBriefId &&
     job.attemptNumber === input.attemptNumber && job.parentJobId === input.parentJobId &&
+    job.sourceOutputId === input.sourceOutputId &&
     job.designSpecVersion === input.designSpecVersion &&
     job.designSpecSha256 === input.designSpecSha256 &&
     job.handSketchInstructionVersion === input.handSketchInstructionVersion &&
@@ -470,7 +514,7 @@ export class SupabaseFirstPreviewRepository implements FirstPreviewRepository {
     this.processingTimeoutMs =
       Number.isSafeInteger(options.processingTimeoutMs) && options.processingTimeoutMs! > 0
         ? options.processingTimeoutMs!
-        : 30_000;
+        : 150_000;
   }
 
   async reserveJob(input: ReserveFirstPreviewJobInput): Promise<ReserveFirstPreviewJobResult> {
@@ -499,15 +543,63 @@ export class SupabaseFirstPreviewRepository implements FirstPreviewRepository {
     if (active.error) return failure("repository_unavailable");
     if (active.data) return failure("active_job_exists");
 
-    if (input.attemptNumber === 2) {
+    if (input.attemptNumber >= 2) {
       const parentResult = await this.database.findJobById(input.parentJobId!);
       if (parentResult.error) return failure("repository_unavailable");
       const parent = mapJob(parentResult.data);
-      if (!parent || parent.conceptBriefId !== input.conceptBriefId || parent.attemptNumber !== 1) {
+      if (
+        !parent ||
+        parent.conceptBriefId !== input.conceptBriefId ||
+        parent.attemptNumber !== input.attemptNumber - 1
+      ) {
         return failure("parent_job_invalid");
       }
-      if (parent.status !== "failed" || parent.retryEligible !== true) {
-        return failure("retry_not_eligible");
+      if (input.sourceOutputId === null) {
+        if (
+          parent.status !== "failed" ||
+          parent.retryEligible !== true ||
+          (parent.attemptNumber !== 1 && parent.sourceOutputId === null)
+        ) {
+          return failure("retry_not_eligible");
+        }
+      } else {
+        if (parent.status !== "succeeded") {
+          return failure("revision_not_eligible");
+        }
+
+        const outputResult = await this.database.findOutputById(input.sourceOutputId);
+        if (outputResult.error) return failure("repository_unavailable");
+        const output = mapOutput(outputResult.data);
+        if (outputResult.data && !output) return failure("repository_unavailable");
+        if (!output) return failure("output_not_found");
+        if (
+          output.id !== input.sourceOutputId ||
+          output.jobId !== parent.id ||
+          output.conceptBriefId !== input.conceptBriefId
+        ) {
+          return failure("linkage_mismatch");
+        }
+        if (
+          output.readinessStatus !== "first_preview_ready" ||
+          output.isCurrentCustomerPreview !== true
+        ) {
+          return failure("revision_not_eligible");
+        }
+
+        const reviewResult = await this.database.findReviewByConceptBriefId(
+          input.conceptBriefId,
+        );
+        if (reviewResult.error) return failure("repository_unavailable");
+        const review = mapReview(reviewResult.data);
+        if (
+          !review ||
+          review.outputId !== input.sourceOutputId ||
+          review.conceptBriefId !== input.conceptBriefId ||
+          review.reviewStatus !== "needs_revision" ||
+          review.revisionInstruction === null
+        ) {
+          return failure("revision_not_eligible");
+        }
       }
     }
 
@@ -524,9 +616,10 @@ export class SupabaseFirstPreviewRepository implements FirstPreviewRepository {
       attempt_number: input.attemptNumber,
       lineage_identity: FIRST_PREVIEW_LINEAGE_IDENTITY,
       parent_job_id: input.parentJobId,
-      parent_generation_purpose: input.attemptNumber === 2 ? "first_preview" : null,
-      parent_attempt_number: input.attemptNumber === 2 ? 1 : null,
-      source_output_id: null,
+      parent_generation_purpose: input.attemptNumber >= 2 ? "first_preview" : null,
+      parent_attempt_number:
+        input.attemptNumber >= 2 ? input.attemptNumber - 1 : null,
+      source_output_id: input.sourceOutputId,
       design_spec_version: input.designSpecVersion,
       design_spec_hash: input.designSpecSha256,
       hand_sketch_instruction_version: input.handSketchInstructionVersion,
@@ -568,6 +661,34 @@ export class SupabaseFirstPreviewRepository implements FirstPreviewRepository {
       started_at: startedAt,
       deadline_at: addMilliseconds(startedAt, this.processingTimeoutMs),
     });
+  }
+
+  async recordProviderDispatch(
+    jobId: string,
+  ): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>> {
+    if (!UUID_PATTERN.test(jobId)) return failure("invalid_input");
+    const claim = await this.database.claimProviderDispatch(
+      jobId,
+      FIRST_PREVIEW_COST_CONTRACT.estimatedCostMicros,
+      this.clock(),
+    );
+    if (claim.error) return failure("repository_unavailable");
+    const claimed = mapJob(claim.data);
+    if (claim.data && !claimed) return failure("repository_unavailable");
+    if (claimed) return { ok: true, value: claimed };
+
+    const currentResult = await this.database.findJobById(jobId);
+    if (currentResult.error) return failure("repository_unavailable");
+    const current = mapJob(currentResult.data);
+    if (!current) {
+      return currentResult.data
+        ? failure("repository_unavailable")
+        : failure("job_not_found");
+    }
+    return current.status === "processing" &&
+      current.actualCostMicros !== null
+      ? failure("idempotency_conflict")
+      : failure("job_not_active");
   }
 
   async recordProviderRequest(
@@ -812,6 +933,12 @@ export class SupabaseFirstPreviewRepository implements FirstPreviewRepository {
   async findJobByIdempotencyKey(key: string): Promise<FirstPreviewJobRecord | null> {
     if (!SHA256_PATTERN.test(key)) return null;
     const result = await this.database.findJobByIdempotencyKey(key);
+    return result.error ? null : mapJob(result.data);
+  }
+
+  async findJobById(jobId: string): Promise<FirstPreviewJobRecord | null> {
+    if (!UUID_PATTERN.test(jobId)) return null;
+    const result = await this.database.findJobById(jobId);
     return result.error ? null : mapJob(result.data);
   }
 

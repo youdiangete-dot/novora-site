@@ -18,6 +18,9 @@ import {
   isValidFirstPreviewPublicReference,
   sha256FirstPreviewAsset,
   type FirstPreviewAssetAccessAuthorizer,
+  type FirstPreviewAssetDeliveryDiagnosticReporter,
+  type FirstPreviewAssetDeliveryFailureCode,
+  type FirstPreviewAssetDeliveryStage,
   type FirstPreviewAuthorizedAssetDescriptor,
   type FirstPreviewGeneratedAssetFailureCode,
   type FirstPreviewGeneratedAssetResult,
@@ -26,6 +29,7 @@ import {
   type PersistFirstPreviewGeneratedAssetInput,
   type PersistFirstPreviewGeneratedAssetResult,
   type ReadFirstPreviewGeneratedAssetResult,
+  reportFirstPreviewAssetDeliveryDiagnosticSafely,
 } from "./first-preview-generated-assets-contract";
 
 type StorageClientError = Readonly<{
@@ -94,6 +98,21 @@ function failure<T>(
   return { ok: false, code };
 }
 
+function readFailure(
+  stage: FirstPreviewAssetDeliveryStage,
+  code: Extract<
+    FirstPreviewGeneratedAssetFailureCode,
+    FirstPreviewAssetDeliveryFailureCode
+  >,
+  reportDiagnostic?: FirstPreviewAssetDeliveryDiagnosticReporter,
+): ReadFirstPreviewGeneratedAssetResult {
+  reportFirstPreviewAssetDeliveryDiagnosticSafely(reportDiagnostic, {
+    assetDeliveryStage: stage,
+    assetDeliveryFailureCode: code,
+  });
+  return failure(code);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -123,6 +142,37 @@ function readMimeType(metadata: unknown): string | null {
 
 function isIsoTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function strictIsoTimestampMilliseconds(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,6}))?(Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.exec(value);
+  if (!match) return null;
+
+  const [, date, hour, minute, second, fraction = "", zone] = match;
+  const wallClock = `${date}T${hour}:${minute}:${second}`;
+  const calendarDate = new Date(`${wallClock}Z`);
+  if (
+    !Number.isFinite(calendarDate.getTime()) ||
+    calendarDate.toISOString().slice(0, 19) !== wallClock ||
+    (zone !== "Z" && zone.slice(1, 3) === "14" && zone.slice(4) !== "00")
+  ) {
+    return null;
+  }
+
+  const milliseconds = fraction.padEnd(3, "0").slice(0, 3);
+  const instant = Date.parse(`${wallClock}.${milliseconds}${zone}`);
+  return Number.isFinite(instant) ? instant : null;
+}
+
+export function isSameIsoInstantToMillisecond(first: unknown, second: unknown): boolean {
+  const firstMilliseconds = strictIsoTimestampMilliseconds(first);
+  const secondMilliseconds = strictIsoTimestampMilliseconds(second);
+  return (
+    firstMilliseconds !== null &&
+    secondMilliseconds !== null &&
+    firstMilliseconds === secondMilliseconds
+  );
 }
 
 function crc32(bytes: Uint8Array): number {
@@ -579,29 +629,50 @@ export class SupabaseFirstPreviewGeneratedAssetStore
       outputId: string;
       accessProof: string;
     },
+    reportDiagnostic?: FirstPreviewAssetDeliveryDiagnosticReporter,
   ): Promise<ReadFirstPreviewGeneratedAssetResult> {
     if (
       !isValidFirstPreviewPublicReference(request.publicReference) ||
       !isValidFirstPreviewAssetUuid(request.outputId)
     ) {
-      return failure("invalid_input");
+      return readFailure(
+        "initial_authorization",
+        "invalid_input",
+        reportDiagnostic,
+      );
     }
 
     let authorization;
     try {
       authorization = await this.authorizer.authorize(request);
     } catch {
-      return failure("access_denied");
+      return readFailure(
+        "initial_authorization",
+        "access_denied",
+        reportDiagnostic,
+      );
     }
     if (
       !authorization.authorized ||
       !descriptorIsAuthorizedAndConsistent(request, authorization.descriptor)
     ) {
-      return failure("access_denied");
+      return readFailure(
+        "initial_authorization",
+        "access_denied",
+        reportDiagnostic,
+      );
     }
 
     const privateBucket = await this.requirePrivateBucket();
-    if (privateBucket.ok === false) return privateBucket;
+    if (privateBucket.ok === false) {
+      return readFailure(
+        "bucket_privacy",
+        privateBucket.code === "privacy_failure"
+          ? "privacy_failure"
+          : "storage_unavailable",
+        reportDiagnostic,
+      );
+    }
     const asset = authorization.descriptor.asset;
     let download;
     try {
@@ -610,19 +681,31 @@ export class SupabaseFirstPreviewGeneratedAssetStore
         asset.assetId,
       );
     } catch {
-      return failure("storage_unavailable");
+      return readFailure(
+        "object_download",
+        "storage_unavailable",
+        reportDiagnostic,
+      );
     }
     if (download.error || !download.data) {
-      return download.error?.kind === "not_found"
-        ? failure("asset_not_found")
-        : failure("storage_unavailable");
+      return readFailure(
+        "object_download",
+        download.error?.kind === "not_found"
+          ? "asset_not_found"
+          : "storage_unavailable",
+        reportDiagnostic,
+      );
     }
     if (
       download.data.byteLength !== asset.byteSize ||
       sha256FirstPreviewAsset(download.data) !== asset.contentSha256 ||
       !isValidatedFirstPreviewPng(download.data)
     ) {
-      return failure("asset_integrity_failure");
+      return readFailure(
+        "image_integrity",
+        "asset_integrity_failure",
+        reportDiagnostic,
+      );
     }
 
     let object;
@@ -632,27 +715,45 @@ export class SupabaseFirstPreviewGeneratedAssetStore
         asset.assetId,
       );
     } catch {
-      return failure("storage_unavailable");
+      return readFailure(
+        "object_metadata",
+        "storage_unavailable",
+        reportDiagnostic,
+      );
     }
     if (object.error || !object.data) {
-      return object.error?.kind === "not_found"
-        ? failure("asset_not_found")
-        : failure("storage_unavailable");
+      return readFailure(
+        "object_metadata",
+        object.error?.kind === "not_found"
+          ? "asset_not_found"
+          : "storage_unavailable",
+        reportDiagnostic,
+      );
     }
     if (
       object.data.byteSize !== download.data.byteLength ||
       object.data.mimeType !== "image/png" ||
-      object.data.createdAt !== asset.assetCreatedAt ||
-      !isIsoTimestamp(object.data.createdAt)
+      !isSameIsoInstantToMillisecond(
+        object.data.createdAt,
+        asset.assetCreatedAt,
+      )
     ) {
-      return failure("asset_integrity_failure");
+      return readFailure(
+        "object_metadata",
+        "asset_integrity_failure",
+        reportDiagnostic,
+      );
     }
 
     let finalAuthorization;
     try {
       finalAuthorization = await this.authorizer.authorize(request);
     } catch {
-      return failure("access_denied");
+      return readFailure(
+        "final_authorization",
+        "access_denied",
+        reportDiagnostic,
+      );
     }
     if (
       !finalAuthorization.authorized ||
@@ -665,7 +766,11 @@ export class SupabaseFirstPreviewGeneratedAssetStore
         finalAuthorization.descriptor,
       )
     ) {
-      return failure("access_denied");
+      return readFailure(
+        "final_authorization",
+        "access_denied",
+        reportDiagnostic,
+      );
     }
 
     return {

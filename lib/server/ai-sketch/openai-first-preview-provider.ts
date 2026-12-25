@@ -8,6 +8,8 @@ import {
   type FirstPreviewProviderRequest,
 } from "./first-preview-runtime";
 
+import { ZODIAC_MOUSE_EYE_GEMSTONE_RULE } from "./design-spec";
+
 export const OPENAI_FIRST_PREVIEW_MODEL =
   "gpt-image-2-2026-04-21" as const;
 export const OPENAI_FIRST_PREVIEW_TIMEOUT_MS = 150_000;
@@ -148,6 +150,12 @@ export function validateOpenAiApiKeyConfiguration(
   };
 }
 
+// Legacy internal validation still expects this rule. Never send it to the
+// image model, including wrapped copies from an older structured instruction.
+function withoutLegacyMotifRule(rules: readonly string[]): string[] {
+  return rules.filter((rule) => !rule.includes(ZODIAC_MOUSE_EYE_GEMSTONE_RULE));
+}
+
 function selectAllowedHandSketchInstruction(
   request: FirstPreviewProviderRequest,
 ): JsonValue {
@@ -157,6 +165,13 @@ function selectAllowedHandSketchInstruction(
     instruction_version: instruction.instruction_version,
     design_spec_version: instruction.design_spec_version,
     language: instruction.language,
+    source_design_spec_summary: {
+      customer_intent_summary:
+        instruction.source_design_spec_summary.customer_intent_summary,
+      design_direction: withoutLegacyMotifRule(
+        request.designSpec.design_direction.style_keywords,
+      ),
+    },
     sheet_style: {
       style_version: instruction.sheet_style.style_version,
       warm_light_background: instruction.sheet_style.warm_light_background,
@@ -168,8 +183,7 @@ function selectAllowedHandSketchInstruction(
       clear_annotations_and_callouts:
         instruction.sheet_style.clear_annotations_and_callouts,
       subtle_text_only_novora_watermark_or_footer_label:
-        instruction.sheet_style
-          .subtle_text_only_novora_watermark_or_footer_label,
+        false,
       concept_preview_label: instruction.sheet_style.concept_preview_label,
       disclaimer_placement: instruction.sheet_style.disclaimer_placement,
       no_cad_drawing_framing:
@@ -180,7 +194,7 @@ function selectAllowedHandSketchInstruction(
     },
     brand_placement: {
       novora_text_watermark_allowed:
-        instruction.brand_placement.novora_text_watermark_allowed,
+        false,
       official_logo_asset_path_remains_separate_if_not_documented:
         instruction.brand_placement
           .official_logo_asset_path_remains_separate_if_not_documented,
@@ -191,20 +205,23 @@ function selectAllowedHandSketchInstruction(
         instruction.brand_placement
           .logo_or_brand_mark_must_not_cover_jewelry_annotations_or_view_labels,
       placement_instruction:
-        instruction.brand_placement.placement_instruction,
+        'Do not draw any brand marks or wordmarks on this sheet; the official logo is added server-side after generation.',
     },
     views: instruction.views.map((view) => ({
       view_type: view.view_type,
-      required: view.required,
+      required:
+        view.view_type === "optional_side_profile_view" ||
+        view.view_type === "stone_setting_detail_view_if_needed"
+          ? false
+          : view.required,
       instruction: view.instruction,
     })),
     jewelry_rendering_instructions: {
       piece_type: instruction.jewelry_rendering_instructions.piece_type,
       primary_form: instruction.jewelry_rendering_instructions.primary_form,
-      construction_consistency: [
-        ...instruction.jewelry_rendering_instructions
-          .construction_consistency,
-      ],
+      construction_consistency: withoutLegacyMotifRule(
+        instruction.jewelry_rendering_instructions.construction_consistency,
+      ),
       setting_logic: instruction.jewelry_rendering_instructions.setting_logic,
       setting_treatments: [
         ...instruction.jewelry_rendering_instructions.setting_treatments,
@@ -233,9 +250,9 @@ function selectAllowedHandSketchInstruction(
       stone_size_relationship:
         instruction.stone_and_setting_instructions.stone_size_relationship,
       setting_logic: instruction.stone_and_setting_instructions.setting_logic,
-      special_stone_rules: [
-        ...instruction.stone_and_setting_instructions.special_stone_rules,
-      ],
+      special_stone_rules: withoutLegacyMotifRule(
+        instruction.stone_and_setting_instructions.special_stone_rules,
+      ),
     },
     motif_instructions: {
       motif_types: [...instruction.motif_instructions.motif_types],
@@ -294,7 +311,7 @@ function selectAllowedHandSketchInstruction(
       not_production_approval:
         instruction.disclaimer_instructions.not_production_approval,
     },
-    negative_constraints: [...instruction.negative_constraints],
+    negative_constraints: withoutLegacyMotifRule(instruction.negative_constraints),
   };
 }
 
@@ -357,6 +374,23 @@ function sortJsonValue(value: JsonValue): JsonValue {
   return value;
 }
 
+export function buildPrivacyMinimizedVisualReviewSpec(request: FirstPreviewProviderRequest): string | null {
+  try {
+    if (request.contractVersion !== FIRST_PREVIEW_PROVIDER_CONTRACT_VERSION || request.purpose !== "first_preview" || request.imageCount !== 1) return null;
+    const allowed = selectAllowedHandSketchInstruction(request);
+    if (!isSupportedJsonValue(allowed) || containsSensitiveValue(allowed) || !isRecord(allowed)) return null;
+    const spec = JSON.stringify(sortJsonValue({
+      jewelry: allowed.jewelry_rendering_instructions as JsonValue,
+      stones: allowed.stone_and_setting_instructions as JsonValue,
+      motifs: allowed.motif_instructions as JsonValue,
+      views: allowed.views as JsonValue,
+      dimensions: allowed.dimension_and_scale_notes as JsonValue,
+      negative_constraints: allowed.negative_constraints as JsonValue,
+    }));
+    return Buffer.byteLength(spec, "utf8") <= 10000 ? spec : null;
+  } catch { return null; }
+}
+
 function buildOpenAiRequest(
   request: FirstPreviewProviderRequest,
 ): OpenAiImageGenerateRequest | null {
@@ -379,9 +413,13 @@ function buildOpenAiRequest(
     }
 
     const prompt = [
-      "NOVORA internal first-preview image instruction.",
+      "Internal first-preview image instruction. Do not draw a wordmark, logo or company name in the image. A fixed official logo will be added outside the artwork by the server.",
       "Create exactly one AI hand-drawn jewelry concept sketch sheet.",
       "Treat the result as an early concept direction only, not CAD, a quotation, payment confirmation, order approval, production approval, or a manufacturability guarantee.",
+      "Style describes the visual treatment, not a subject. Draw only subjects or symbols explicitly requested in the design instruction; do not introduce an unrequested animal, character, zodiac sign, emblem, or narrative. With no approved motif, keep the piece motif-free.",
+      "Depict one fixed piece. Use one primary sketch (front or three-quarter, consistent with the requested design) that clearly shows the main stone and how its setting connects to the jewelry body. Add a second view or detail only if it represents the exact same piece: identical stone arrangement and orientation, setting type, prong count and attachment points, and metal connections. If an optional view cannot match, omit it.",
+      "For flexible closed tennis jewelry: favor a complete closed worn view and a local close-up of its actual attached clasp or link. Do not draw an unfolded whole-length strip. Never draw an isolated clasp half floating beside the strip or any unjoined component. A close-up may show the clasp open only at its functional mating interface with each half permanently joined to its own end.",
+      "Do not combine different setting types or add unsupported prongs. If a setting or dimension is unspecified, show a single coherent conceptual choice without claiming it is confirmed or ready for manufacture.",
       "Use only this validated, privacy-minimized Hand Sketch Instruction JSON:",
       JSON.stringify(sortJsonValue(allowedInstruction)),
     ].join("\n");

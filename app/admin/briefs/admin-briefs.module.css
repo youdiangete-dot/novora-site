@@ -241,6 +241,24 @@
   padding: 1rem;
 }
 
+.firstPreviewFigure {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.firstPreviewImage {
+  aspect-ratio: 1;
+  background: #f4efe6;
+  border: 1px solid rgba(199, 181, 145, 0.68);
+  border-radius: 8px;
+  display: block;
+  height: auto;
+  max-width: 680px;
+  object-fit: contain;
+  width: 100%;
+}
+
 .detailList {
   display: grid;
   gap: 0;
@@ -350,5 +368,61 @@
 
   .panelHeader {
     display: grid;
+  }
+}
+/* Exact-pair customer feedback shown only in the protected detail view. */
+.customerFeedbackPanel {
+  background: rgba(244, 238, 226, 0.72);
+  border: 1px solid rgba(218, 207, 189, 0.78);
+  border-radius: 10px;
+  margin-top: 1rem;
+  padding: 1rem;
+}
+
+.customerFeedbackPanel h3 {
+  margin: 0 0 0.6rem;
+}
+
+.customerFeedbackPanel p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.quotationForm,
+.quotationSummary {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.quotationLineItems {
+  border: 1px solid rgba(218, 207, 189, 0.78);
+  border-radius: 8px;
+  display: grid;
+  gap: 0.8rem;
+  margin: 0;
+  padding: 0.85rem;
+}
+
+.quotationLineItems legend {
+  color: #334b38;
+  font-weight: 750;
+  padding: 0 0.35rem;
+}
+
+.quotationLineItem {
+  align-items: end;
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: minmax(0, 1fr) minmax(130px, 0.35fr) auto;
+}
+
+.quotationForm .textarea {
+  min-height: 110px;
+}
+
+@media (max-width: 720px) {
+  .quotationLineItem {
+    align-items: stretch;
+    grid-template-columns: 1fr;
   }
 }

@@ -1,5 +1,6 @@
 import {
   createMockNovoraDesignSpec,
+  isContradictoryZodiacMouseEyeRule,
   MOCK_NOVORA_DESIGN_SPEC,
   NOVORA_DESIGN_SPEC_VERSION,
   type NovoraDesignSpec,
@@ -176,7 +177,8 @@ export type NovoraHandSketchInstructionValidationIssueCode =
   | "missing_concept_preview_boundary"
   | "missing_status_separation"
   | "missing_human_review_boundary"
-  | "missing_zodiac_mouse_rule";
+  | "missing_zodiac_mouse_rule"
+  | "contradictory_zodiac_mouse_eye_rule";
 
 export type NovoraHandSketchInstructionValidationIssue = {
   code: NovoraHandSketchInstructionValidationIssueCode;
@@ -230,7 +232,6 @@ const HUMAN_REVIEW_CHECKLIST = [
   "unsafe claims",
   "brand placement",
   "disclaimer visibility",
-  ZODIAC_MOUSE_EYE_GEMSTONE_RULE,
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -372,7 +373,7 @@ export function createNovoraHandSketchInstructionFromDesignSpec(
       stone_size_relationship: designSpec.stones.stone_size_relationship,
       setting_logic: designSpec.jewelry_structure.setting_logic,
       special_stone_rules: Array.from(
-        new Set([...designSpec.stones.special_stone_rules, ZODIAC_MOUSE_EYE_GEMSTONE_RULE]),
+        new Set(designSpec.stones.special_stone_rules),
       ),
     },
     motif_instructions: {
@@ -607,15 +608,22 @@ export function validateNovoraHandSketchInstruction(
   const specialStoneRules = readStringArray(stoneInstructions.special_stone_rules);
   const humanReviewChecklist = readStringArray(value.human_review_checklist);
 
-  if (
-    !specialStoneRules.includes(ZODIAC_MOUSE_EYE_GEMSTONE_RULE) ||
-    !humanReviewChecklist.includes(ZODIAC_MOUSE_EYE_GEMSTONE_RULE)
-  ) {
+
+  if (specialStoneRules.some(isContradictoryZodiacMouseEyeRule)) {
     pushIssue(
       issues,
-      "missing_zodiac_mouse_rule",
+      "contradictory_zodiac_mouse_eye_rule",
       "$.stone_and_setting_instructions.special_stone_rules",
-      "NOVORA Hand Sketch Instruction must include the locked zodiac mouse eye gemstone rule.",
+      "NOVORA Hand Sketch Instruction permits only the exact canonical zodiac mouse eye rule in special stone rules.",
+    );
+  }
+
+  if (humanReviewChecklist.some(isContradictoryZodiacMouseEyeRule)) {
+    pushIssue(
+      issues,
+      "contradictory_zodiac_mouse_eye_rule",
+      "$.human_review_checklist",
+      "NOVORA Hand Sketch Instruction permits only the exact canonical zodiac mouse eye rule in the human review checklist.",
     );
   }
 

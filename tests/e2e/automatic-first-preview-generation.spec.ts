@@ -1,0 +1,2255 @@
+import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
+import Module, { createRequire } from "node:module";
+import path from "node:path";
+
+import type {
+  AutomaticFirstPreviewWorkerDependencies,
+  FirstPreviewGenerationWork,
+  FirstPreviewTrustedOutputEvaluator,
+} from "../../lib/server/ai-sketch/first-preview-generation-lifecycle";
+import type { FirstPreviewGeneratedAssetStore } from "../../lib/server/ai-sketch/first-preview-generated-assets-contract";
+import type { OpenAiFirstPreviewProviderBinding } from "../../lib/server/ai-sketch/openai-first-preview-client";
+import type { OpenAiFirstPreviewAdapterResult } from "../../lib/server/ai-sketch/openai-first-preview-provider";
+import type { FirstPreviewProviderRequest } from "../../lib/server/ai-sketch/first-preview-runtime";
+import { createSyntheticFirstPreviewPng } from "../fixtures/ai-sketch/fake-first-preview-storage-client";
+
+const moduleInternals = Module as unknown as {
+  _resolveFilename(
+    request: string,
+    parent: unknown,
+    isMain: boolean,
+    options?: unknown,
+  ): string;
+};
+const serverOnlyTestShim = path.join(
+  process.cwd(),
+  "node_modules",
+  "next",
+  "dist",
+  "compiled",
+  "server-only",
+  "empty.js",
+);
+
+function loadWithServerOnlyTestShim<T>(load: () => T): T {
+  const originalResolveFilename = moduleInternals._resolveFilename;
+  moduleInternals._resolveFilename = function resolveTestModule(
+    request,
+    parent,
+    isMain,
+    options,
+  ) {
+    return request === "server-only"
+      ? serverOnlyTestShim
+      : originalResolveFilename.call(this, request, parent, isMain, options);
+  };
+  try {
+    return load();
+  } finally {
+    moduleInternals._resolveFilename = originalResolveFilename;
+  }
+}
+
+const testRequire = createRequire(
+  path.join(
+    process.cwd(),
+    "tests",
+    "e2e",
+    "automatic-first-preview-generation.spec.ts",
+  ),
+);
+const modules = loadWithServerOnlyTestShim(() => ({
+  cost: testRequire(
+    "../../lib/server/ai-sketch/first-preview-cost-contract",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-cost-contract"),
+  client: testRequire(
+    "../../lib/server/ai-sketch/openai-first-preview-client",
+  ) as typeof import("../../lib/server/ai-sketch/openai-first-preview-client"),
+  structured: testRequire(
+    "../../lib/server/ai-sketch/first-preview-structured-input",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-structured-input"),
+  jewelry: testRequire(
+    "../../lib/server/ai-sketch/jewelry-design-skills",
+  ) as typeof import("../../lib/server/ai-sketch/jewelry-design-skills"),
+  lifecycle: testRequire(
+    "../../lib/server/ai-sketch/first-preview-generation-lifecycle",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-generation-lifecycle"),
+  route: testRequire(
+    "../../app/api/concept-briefs/route",
+  ) as typeof import("../../app/api/concept-briefs/route"),
+  trigger: testRequire(
+    "../../lib/server/ai-sketch/first-preview-automatic-trigger",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-automatic-trigger"),
+  persistence: testRequire(
+    "../../lib/server/ai-sketch/first-preview-persistence-contract",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-persistence-contract"),
+  memory: testRequire(
+    "../../lib/server/ai-sketch/in-memory-first-preview-repository",
+  ) as typeof import("../../lib/server/ai-sketch/in-memory-first-preview-repository"),
+  queue: testRequire(
+    "../../lib/server/ai-sketch/first-preview-queue",
+  ) as typeof import("../../lib/server/ai-sketch/first-preview-queue"),
+}));
+
+const PUBLIC_REFERENCE = "NOVORA-CB-20260803-G2A1";
+const BRIEF_ID = "123e4567-e89b-42d3-a456-426614174000";
+const JOB_1_ID = "223e4567-e89b-42d3-a456-426614174000";
+const JOB_2_ID = "323e4567-e89b-42d3-a456-426614174000";
+const OUTPUT_ID = "423e4567-e89b-42d3-a456-426614174000";
+const VALID_PNG = createSyntheticFirstPreviewPng();
+const SIGNING_SECRET =
+  "goal2-trusted-evidence-test-signing-secret-000000000000000";
+
+function validBrief(overrides: Record<string, unknown> = {}) {
+  return {
+    pieceType: "ring",
+    designIntent: "A balanced heirloom ring with a pear center stone.",
+    designDescription: "A refined silhouette suitable for daily wear.",
+    styleDirection: ["warm heirloom", "clean sculptural"],
+    materialDirection: ["warm yellow gold"],
+    stones: [
+      {
+        role: "center",
+        type: "lab-grown diamond",
+        shape: "pear",
+        orientation: "point toward fingertip",
+        setting: "five prongs",
+      },
+    ],
+    centerStoneDirection: "Pear point aligned toward the fingertip.",
+    stoneArrangement: "Center stone with two smaller shoulder accents.",
+    dimensions: ["ring size to confirm"],
+    composition: "Low balanced center with tapered shoulders.",
+    wearabilityRequirements: ["daily wear"],
+    manufacturingConstraints: ["structurally explainable prongs"],
+    unknowns: ["exact ring size"],
+    avoid: ["hidden halo"],
+    requestedViews: ["front view", "side profile", "setting detail"],
+    ...overrides,
+  };
+}
+
+function repository() {
+  let tick = 0;
+  return new modules.memory.InMemoryFirstPreviewRepository(
+    () => `2026-08-03T00:00:${String(tick++).padStart(2, "0")}.000Z`,
+  );
+}
+
+function successfulBinding(options: {
+  usage?: { textInputTokens: number; imageOutputTokens: number } | null;
+  callCounter?: { value: number };
+  providerProofFields?: boolean;
+} = {}): OpenAiFirstPreviewProviderBinding {
+  return {
+    adapter: {
+      async generateFirstPreviewImage() {
+        if (options.callCounter) options.callCounter.value += 1;
+        return {
+          ok: true,
+          imageBase64: Buffer.from(VALID_PNG).toString("base64"),
+          mimeType: "image/png",
+          width: 1024,
+          height: 1024,
+          byteSize: VALID_PNG.byteLength,
+          model: "gpt-image-2-2026-04-21",
+          providerRequestId: "req_goal2_synthetic_001",
+          ...(options.providerProofFields
+            ? {
+                contentSafetyPassed: true,
+                privacyPassed: true,
+                outputValidityPassed: true,
+              }
+            : {}),
+        } as OpenAiFirstPreviewAdapterResult;
+      },
+    },
+    readValidatedUsage: () =>
+      options.usage === undefined
+        ? { textInputTokens: 100, imageOutputTokens: 100 }
+        : options.usage,
+    readProviderRequestId: () => "req_goal2_synthetic_001",
+  };
+}
+
+type AttemptSignalObservation = {
+  signal: AbortSignal | null;
+  listenerAdds: number;
+  listenerRemoves: number;
+};
+
+function instrumentAttemptSignal(
+  binding: OpenAiFirstPreviewProviderBinding,
+  observation: AttemptSignalObservation,
+): OpenAiFirstPreviewProviderBinding {
+  const originalGenerate =
+    binding.adapter.generateFirstPreviewImage.bind(binding.adapter);
+  binding.adapter.generateFirstPreviewImage = async (request, context) => {
+    const signal = context.signal;
+    observation.signal = signal;
+    const originalAdd = signal.addEventListener.bind(signal);
+    const originalRemove = signal.removeEventListener.bind(signal);
+    Object.defineProperties(signal, {
+      addEventListener: {
+        configurable: true,
+        value: (...args: Parameters<AbortSignal["addEventListener"]>) => {
+          if (args[0] === "abort") observation.listenerAdds += 1;
+          return originalAdd(...args);
+        },
+      },
+      removeEventListener: {
+        configurable: true,
+        value: (...args: Parameters<AbortSignal["removeEventListener"]>) => {
+          if (args[0] === "abort") observation.listenerRemoves += 1;
+          return originalRemove(...args);
+        },
+      },
+    });
+    return originalGenerate(request, context);
+  };
+  return binding;
+}
+
+function failedBinding(
+  result: Extract<OpenAiFirstPreviewAdapterResult, { ok: false }>,
+): OpenAiFirstPreviewProviderBinding {
+  return {
+    adapter: { async generateFirstPreviewImage() { return result; } },
+    readValidatedUsage: () => ({
+      textInputTokens: 100,
+      imageOutputTokens: 100,
+    }),
+    readProviderRequestId: () => "req_goal2_synthetic_failure",
+  };
+}
+
+function assetStore(counter?: { value: number }): FirstPreviewGeneratedAssetStore {
+  return {
+    kind: "supabase",
+    async persistValidatedPng(input) {
+      if (counter) counter.value += 1;
+      const createdAt = "2026-08-03T00:01:00.000Z";
+      return {
+        ok: true,
+        value: {
+          disposition: "created",
+          asset: {
+            assetId: [
+              "first-preview",
+              input.conceptBriefId,
+              input.jobId,
+              `${input.outputId}.png`,
+            ].join("/"),
+            assetPersisted: true,
+            bucketName: "novora-ai-sketches",
+            mimeType: "image/png",
+            byteSize: input.imageBytes.byteLength,
+            widthPx: 1024,
+            heightPx: 1024,
+            contentSha256: createHash("sha256")
+              .update(input.imageBytes)
+              .digest("hex"),
+            assetCreatedAt: createdAt,
+            assetValidatedAt: createdAt,
+          },
+        },
+      };
+    },
+    async readAuthorizedPng() {
+      return { ok: false, code: "access_denied" };
+    },
+  };
+}
+
+function passingTrustedOutputEvaluator(
+  resultOverrides: Partial<{
+    contentSafetyPassed: boolean;
+    privacyPassed: boolean;
+    outputValidityPassed: boolean;
+  }> = {},
+  observation?: { signal: AbortSignal | null },
+): FirstPreviewTrustedOutputEvaluator {
+  return async (input, context) => {
+    if (observation) observation.signal = context.signal;
+    return {
+      evidenceVersion:
+        modules.lifecycle.FIRST_PREVIEW_TRUSTED_OUTPUT_EVIDENCE_VERSION,
+      subject: { ...input.subject },
+      results: {
+        contentSafetyPassed: true,
+        privacyPassed: true,
+        outputValidityPassed: true,
+        ...resultOverrides,
+      },
+    };
+  };
+}
+
+async function preparedWork(options: {
+  repository?: InstanceType<typeof modules.memory.InMemoryFirstPreviewRepository>;
+  jobId?: string;
+  attemptNumber?: unknown;
+  parentJobId?: string | null;
+  payload?: unknown;
+} = {}) {
+  const targetRepository = options.repository ?? repository();
+  const result = await modules.lifecycle.reserveAutomaticFirstPreviewAttempt({
+    payload: options.payload ?? validBrief(),
+    persistenceConfirmed: true,
+    customerAccessEligible: true,
+    conceptBriefId: BRIEF_ID,
+    publicReference: PUBLIC_REFERENCE,
+    attemptNumber: options.attemptNumber ?? 1,
+    parentJobId: options.parentJobId ?? null,
+    repository: targetRepository,
+    jobIdSource: () => options.jobId ?? JOB_1_ID,
+  });
+  if (result.ok === false) {
+    throw new Error(`reservation failed: ${result.category}`);
+  }
+  return { repository: targetRepository, work: result.work };
+}
+
+function workerDependencies(
+  targetRepository: InstanceType<typeof modules.memory.InMemoryFirstPreviewRepository>,
+  binding: OpenAiFirstPreviewProviderBinding,
+  store: FirstPreviewGeneratedAssetStore = assetStore(),
+  evaluator: FirstPreviewTrustedOutputEvaluator | null =
+    passingTrustedOutputEvaluator(),
+): AutomaticFirstPreviewWorkerDependencies {
+  return {
+    repository: targetRepository,
+    createProvider: () => binding,
+    createAssetStore: () => store,
+    ...(evaluator ? { evaluateTrustedOutput: evaluator } : {}),
+    outputIdSource: () => OUTPUT_ID,
+  };
+}
+
+function validSubmissionPayload() {
+  return {
+    customerName: "Synthetic Customer",
+    customerEmail: "synthetic@example.invalid",
+    brief: validBrief(),
+  };
+}
+
+function conceptBriefRequest() {
+  return new Request("http://localhost/api/concept-briefs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(validSubmissionPayload()),
+  });
+}
+
+test.describe("Goal 2 executable cost contract", () => {
+  test("locks the approved reservation, lifetime budget, and actual-cost rules", () => {
+    expect(modules.cost.FIRST_PREVIEW_PRICING_ASSUMPTION_VERSION).toBe(
+      "openai-gpt-image-2-2026-04-21-standard-1024x1024-medium-2026-08-03-v1",
+    );
+    expect(modules.cost.FIRST_PREVIEW_COST_CONTRACT).toMatchObject({
+      estimatedCostMicros: 100_000,
+      perAttemptReservationLimitMicros: 100_000,
+      lifetimeBudgetPerConceptBriefMicros: 200_000,
+      maximumAttempts: 2,
+      currency: "USD",
+    });
+    expect(
+      modules.cost.calculateFirstPreviewActualCostMicros({
+        textInputTokens: 100,
+        imageOutputTokens: 100,
+      }),
+    ).toBe(3_500);
+    expect(
+      modules.cost.reconcileFirstPreviewActualCost({
+        dispatched: true,
+        usage: null,
+      }),
+    ).toEqual({ actualCostMicros: 100_000, usageTrusted: false });
+    expect(
+      modules.cost.reconcileFirstPreviewActualCost({
+        dispatched: false,
+        usage: { textInputTokens: 99_999, imageOutputTokens: 99_999 },
+      }),
+    ).toEqual({ actualCostMicros: 0, usageTrusted: false });
+    expect(
+      modules.cost.evaluateFirstPreviewAttemptBudget({
+        attemptNumber: 2,
+        parentActualCostMicros: 100_001,
+      }).allowed,
+    ).toBe(false);
+    expect(
+      modules.cost.evaluateFirstPreviewAttemptBudget({
+        attemptNumber: 3,
+        parentActualCostMicros: 0,
+      }).allowed,
+    ).toBe(false);
+  });
+
+  test("strictly validates usage and never accepts image input accounting", () => {
+    expect(
+      modules.client.readValidatedOpenAiFirstPreviewUsage({
+        usage: {
+          input_tokens: 25,
+          output_tokens: 75,
+          total_tokens: 100,
+          input_tokens_details: { text_tokens: 25, image_tokens: 0 },
+        },
+      }),
+    ).toEqual({ textInputTokens: 25, imageOutputTokens: 75 });
+    for (const usage of [
+      null,
+      {},
+      {
+        input_tokens: 25,
+        output_tokens: 75,
+        total_tokens: 100,
+        input_tokens_details: { text_tokens: 25, image_tokens: 1 },
+      },
+      {
+        input_tokens: 25,
+        output_tokens: 75,
+        total_tokens: 99,
+        input_tokens_details: { text_tokens: 25, image_tokens: 0 },
+      },
+    ]) {
+      expect(
+        modules.client.readValidatedOpenAiFirstPreviewUsage({ usage }),
+      ).toBeNull();
+    }
+  });
+});
+
+test.describe("Goal 2 structured input and native Provider client", () => {
+  test("builds consistent reference-bound structures and strips non-allowlisted PII", () => {
+    const result = modules.structured.buildFirstPreviewStructuredGenerationInput({
+      payload: {
+        brief: validBrief(),
+        customerEmail: "private@example.invalid",
+        contact: { customerName: "Private Customer", phone: "+1 555 0100" },
+        adminNote: "never forward",
+      },
+      publicReference: PUBLIC_REFERENCE,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.designSpec.public_reference).toBe(PUBLIC_REFERENCE);
+    expect(result.value.handSketchInstruction.public_reference).toBe(
+      PUBLIC_REFERENCE,
+    );
+    expect(result.value.handSketchInstruction.design_spec_version).toBe(
+      result.value.designSpec.spec_version,
+    );
+    const serialized = JSON.stringify(result.value);
+    expect(serialized).not.toContain("private@example.invalid");
+    expect(serialized).not.toContain("Private Customer");
+    expect(serialized).not.toContain("never forward");
+  });
+
+  test("fails closed for invalid, unsafe, oversized, and contradictory input", () => {
+    for (const payload of [
+      validBrief({ pieceType: "watch" }),
+      validBrief({ designIntent: "Contact private@example.invalid" }),
+      validBrief({ designIntent: "x".repeat(20_001) }),
+      validBrief({ pieceType: "ring and necklace" }),
+    ]) {
+      expect(
+        modules.structured.buildFirstPreviewStructuredGenerationInput({
+          payload,
+          publicReference: PUBLIC_REFERENCE,
+        }).ok,
+      ).toBe(false);
+    }
+  });
+
+  test("maps each bounded structured-input reject stage at its first known boundary", () => {
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: {},
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "invalid_structured_input",
+      structuredInputRejectStage: "core_input",
+    });
+
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: validBrief({ pieceType: "watch" }),
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "invalid_structured_input",
+      structuredInputRejectStage: "core_structure",
+    });
+
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: validBrief({
+          stones: [
+            {
+              role: "center",
+              type: "lab-grown diamond",
+              shape: "pear",
+              orientation: "point toward fingertip",
+              setting: "five prongs",
+            },
+            {
+              role: "center",
+              type: "sapphire",
+              shape: "oval",
+              orientation: "long axis vertical",
+              setting: "four prongs",
+            },
+          ],
+        }),
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "contradictory_input",
+      structuredInputRejectStage: "jewelry_skills",
+    });
+
+    const privateMarker = "OUTER_EXCEPTION_PRIVATE_MARKER";
+    const outerException = modules.structured.buildFirstPreviewStructuredGenerationInput({
+      payload: new Proxy(
+        {},
+        {
+          getPrototypeOf() {
+            throw new Error(privateMarker);
+          },
+        },
+      ),
+      publicReference: PUBLIC_REFERENCE,
+    });
+    expect(outerException).toEqual({
+      ok: false,
+      category: "invalid_structured_input",
+      structuredInputRejectStage: "outer_exception",
+    });
+    expect(JSON.stringify(outerException)).not.toContain(privateMarker);
+  });
+
+  test("maps a final output-contract failure without serializing internal details", () => {
+    const mutableJewelryDesignSkills = modules.jewelry as {
+      executeNovoraJewelryDesignSkills: typeof modules.jewelry.executeNovoraJewelryDesignSkills;
+    };
+    const originalExecute =
+      mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills;
+
+    try {
+      mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills = ((input) => {
+        const result = originalExecute(input);
+        if (!result.ok) return result;
+        return {
+          ok: true,
+          value: {
+            ...result.value,
+            designSpec: {
+              ...result.value.designSpec,
+              piece_type: "pendant_necklace",
+            },
+          },
+        };
+      }) as typeof originalExecute;
+
+      expect(
+        modules.structured.buildFirstPreviewStructuredGenerationInput({
+          payload: validBrief(),
+          publicReference: PUBLIC_REFERENCE,
+        }),
+      ).toEqual({
+        ok: false,
+        category: "invalid_structured_input",
+        structuredInputRejectStage: "output_contract",
+      });
+    } finally {
+      mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills = originalExecute;
+    }
+  });
+
+  test("rejects a recognized generation array above the structural limit", () => {
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: validBrief({
+          styleDirection: Array.from(
+            { length: 13 },
+            (_, index) => `style direction ${index + 1}`,
+          ),
+        }),
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "oversized_input",
+      structuredInputRejectStage: "core_input",
+    });
+  });
+
+  test("rejects unrelated nested structural oversize", () => {
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: validBrief({
+          supportMetadata: {
+            selections: Array.from(
+              { length: 13 },
+              (_, index) => `selection ${index + 1}`,
+            ),
+          },
+        }),
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "oversized_input",
+      structuredInputRejectStage: "core_input",
+    });
+  });
+
+  test("uses one exact native Image API request and exposes only validated usage", async () => {
+    const structured = modules.structured.buildFirstPreviewStructuredGenerationInput({
+      payload: validBrief(),
+      publicReference: PUBLIC_REFERENCE,
+    });
+    expect(structured.ok).toBe(true);
+    if (!structured.ok) return;
+
+    let calls = 0;
+    let capturedBody: Record<string, unknown> | null = null;
+    let capturedAuthorization: string | null = null;
+    const binding = modules.client.createOpenAiFirstPreviewProviderBinding({
+      environment: { OPENAI_API_KEY: `sk-${"a".repeat(32)}` },
+      fetchImplementation: async (_url, init) => {
+        calls += 1;
+        capturedBody = JSON.parse(String(init?.body));
+        capturedAuthorization = new Headers(init?.headers).get("authorization");
+        return new Response(
+          JSON.stringify({
+            data: [{ b64_json: Buffer.from(VALID_PNG).toString("base64") }],
+            usage: {
+              input_tokens: 20,
+              output_tokens: 80,
+              total_tokens: 100,
+              input_tokens_details: { text_tokens: 20, image_tokens: 0 },
+            },
+          }),
+          {
+            status: 200,
+            headers: { "x-request-id": "req_native_goal2_001" },
+          },
+        );
+      },
+    });
+    expect(binding).not.toBeNull();
+    const request: FirstPreviewProviderRequest = {
+      contractVersion: "novora_first_preview_provider_v1",
+      purpose: "first_preview",
+      imageCount: 1,
+      designSpec: structured.value.designSpec,
+      handSketchInstruction: structured.value.handSketchInstruction,
+    };
+    const result = await binding!.adapter.generateFirstPreviewImage(request, {
+      signal: new AbortController().signal,
+    });
+    expect(result.ok).toBe(true);
+    expect(calls).toBe(1);
+    expect(capturedBody).toMatchObject({
+      model: "gpt-image-2-2026-04-21",
+      n: 1,
+      size: "1024x1024",
+      quality: "medium",
+      output_format: "png",
+      moderation: "auto",
+    });
+    expect(Object.keys(capturedBody!).sort()).toEqual([
+      "model",
+      "moderation",
+      "n",
+      "output_format",
+      "prompt",
+      "quality",
+      "size",
+    ]);
+    expect(capturedBody!.prompt).not.toBe(validBrief().designIntent);
+    expect(typeof capturedBody!.prompt).toBe("string");
+    expect(String(capturedBody!.prompt)).toContain(
+      "validated, privacy-minimized Hand Sketch Instruction JSON",
+    );
+    expect(capturedAuthorization).toBe(`Bearer sk-${"a".repeat(32)}`);
+    expect(binding!.readValidatedUsage()).toEqual({
+      textInputTokens: 20,
+      imageOutputTokens: 80,
+    });
+    expect(binding!.readProviderRequestId()).toBe("req_native_goal2_001");
+    expect(JSON.stringify(result)).not.toContain("sk-");
+    expect(JSON.stringify(result)).not.toContain("prompt");
+    expect(
+      modules.client.createOpenAiFirstPreviewProviderBinding({
+        environment: { OPENAI_API_KEY: " malformed " },
+      }),
+    ).toBeNull();
+  });
+});
+
+test.describe("Goal 2 structured input compatibility regressions", () => {
+  function buildStructuredInputFromBrief(brief: Record<string, unknown>) {
+    const result =
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: brief,
+        publicReference: PUBLIC_REFERENCE,
+      });
+
+    expect(result.ok).toBe(true);
+    if (result.ok === false) {
+      throw new Error(`Expected structured input success, got ${result.category}`);
+    }
+    return result.value;
+  }
+
+  function buildStructuredInput(overrides: Record<string, unknown>) {
+    return buildStructuredInputFromBrief(validBrief(overrides));
+  }
+
+  const metalOnlyBand = {
+    pieceType: "ring",
+    structure: "ring_simple_band",
+    stoneLogic: "none",
+    designIntent: "A polished metal-only band with a balanced profile.",
+    designDescription: "A simple band without stones.",
+    metalDirection: "yellow gold",
+    dimensions: ["ring size to confirm"],
+    requestedViews: ["front view", "side profile"],
+  };
+
+  test("does not create a stone from the hidden station-setting sentinel", () => {
+    const value = buildStructuredInputFromBrief({
+      ...metalOnlyBand,
+      stationSetting: "not_sure",
+    });
+
+    expect(value.structuredBrief.stones.items).toEqual([]);
+  });
+
+  test("does not create a stone from other hidden stone sentinels", () => {
+    const value = buildStructuredInputFromBrief({
+      ...metalOnlyBand,
+      focalStoneType: "not_sure",
+      focalStoneColor: "not_sure",
+      focalStoneShape: "not_sure",
+      focalStoneSize: "not_sure",
+      repeatedSettingStyle: "not_sure",
+      stoneDirection: "not_sure",
+      multiStoneSizeRelationship: "not_sure",
+    });
+
+    expect(value.structuredBrief.stones.items).toEqual([]);
+  });
+
+  test("preserves a real stone and its supported setting", () => {
+    const value = buildStructuredInputFromBrief({
+      ...metalOnlyBand,
+      structure: "ring_center_stone",
+      stoneLogic: "center_stone",
+      designIntent: "A balanced ring with a round center stone.",
+      designDescription: "A refined center-stone ring.",
+      focalStoneType: "lab-grown diamond",
+      focalStoneShape: "round",
+      focalStoneSize: "1 ct direction",
+      stationSetting: "bezel setting",
+    });
+
+    expect(value.structuredBrief.stones.items).toHaveLength(1);
+    expect(value.structuredBrief.stones.items[0]).toMatchObject({
+      type: "lab-grown diamond",
+      shape: "round",
+      setting: "bezel setting",
+    });
+  });
+
+  test("still rejects a genuine unsupported stone setting", () => {
+    expect(
+      modules.structured.buildFirstPreviewStructuredGenerationInput({
+        payload: {
+          ...metalOnlyBand,
+          structure: "ring_center_stone",
+          stoneLogic: "center_stone",
+          designIntent: "A balanced ring with a round center stone.",
+          designDescription: "A refined center-stone ring.",
+          focalStoneType: "lab-grown diamond",
+          focalStoneShape: "round",
+          stationSetting: "quantum floating matrix",
+        },
+        publicReference: PUBLIC_REFERENCE,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "invalid_structured_input",
+      structuredInputRejectStage: "jewelry_skills",
+      jewelrySkillsErrorCategory: "unsupported_input",
+    });
+  });
+
+  test("keeps the brooch type controlled by structure instead of customUse", () => {
+    const formalOccasions = buildStructuredInput({
+      pieceType: "other_custom",
+      structure: "custom_brooch_pin",
+      customUse: "formal occasions",
+      designIntent: "A refined custom brooch with a balanced focal motif.",
+      dimensions: ["wearable lapel scale"],
+    });
+    const dailyCommemorativeWear = buildStructuredInput({
+      pieceType: "other_custom",
+      structure: "custom_brooch_pin",
+      customUse: "daily commemorative wear",
+      designIntent: "A refined custom brooch with a balanced focal motif.",
+      dimensions: ["wearable lapel scale"],
+    });
+
+    expect(formalOccasions.structuredBrief.piece).toEqual(
+      dailyCommemorativeWear.structuredBrief.piece,
+    );
+    expect(formalOccasions.structuredBrief.piece).toMatchObject({
+      canonicalType: "other_custom",
+      category: "other_jewelry",
+      boundedOtherJewelryType: "brooch",
+    });
+    expect(formalOccasions.designSpec.piece_type).toBe("other_custom");
+    expect(JSON.stringify(formalOccasions.structuredBrief.piece)).not.toContain(
+      "formal occasions",
+    );
+    expect(
+      JSON.stringify(dailyCommemorativeWear.structuredBrief.piece),
+    ).not.toContain(
+      "daily commemorative wear",
+    );
+
+    for (const [value, intendedUse] of [
+      [formalOccasions, "formal occasions"],
+      [dailyCommemorativeWear, "daily commemorative wear"],
+    ] as const) {
+      expect(value.structuredBrief.customerIntent.designDescription).toContain(
+        intendedUse,
+      );
+      expect(value.designSpec.customer_intent_summary).toContain(intendedUse);
+      expect(
+        value.handSketchInstruction.source_design_spec_summary
+          .customer_intent_summary,
+      ).toContain(intendedUse);
+      expect(value.structuredBrief.wearability.requirements).not.toContain(
+        intendedUse,
+      );
+      expect(
+        value.designSpec.jewelry_structure.structure_risk_flags,
+      ).not.toContain(intendedUse);
+      expect(
+        value.handSketchInstruction.jewelry_rendering_instructions
+          .structure_risk_flags,
+      ).not.toContain(intendedUse);
+    }
+  });
+
+  test("preserves intended-use context through narrowed provider serialization", async () => {
+    const intendedUse = "formal occasions";
+    const rawBriefSentinel = "RAW_BRIEF_SENTINEL_P2";
+    const internalNoteSentinel = "INTERNAL_NOTE_SENTINEL_P2";
+    const prepared = await preparedWork({
+      payload: {
+        brief: validBrief({
+          pieceType: "other_custom",
+          structure: "custom_brooch_pin",
+          customUse: intendedUse,
+          designIntent: "A refined custom brooch with a balanced focal motif.",
+          dimensions: ["wearable lapel scale"],
+        }),
+        rawCustomerBrief: rawBriefSentinel,
+        customerEmail: "private@example.invalid",
+        contact: { customerName: "Private Customer", phone: "+1 555 0100" },
+        adminNote: internalNoteSentinel,
+      },
+    });
+    let calls = 0;
+    let capturedBody: Record<string, unknown> | null = null;
+    const binding = modules.client.createOpenAiFirstPreviewProviderBinding({
+      environment: { OPENAI_API_KEY: `sk-${"a".repeat(32)}` },
+      fetchImplementation: async (_url, init) => {
+        calls += 1;
+        capturedBody = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({
+            data: [{ b64_json: Buffer.from(VALID_PNG).toString("base64") }],
+            usage: {
+              input_tokens: 20,
+              output_tokens: 80,
+              total_tokens: 100,
+              input_tokens_details: { text_tokens: 20, image_tokens: 0 },
+            },
+          }),
+          {
+            status: 200,
+            headers: { "x-request-id": "req_intended_use_p2_001" },
+          },
+        );
+      },
+    });
+    expect(binding).not.toBeNull();
+    if (!binding) throw new Error("Expected synthetic Provider binding.");
+
+    const runtimeRequests: FirstPreviewProviderRequest[] = [];
+    const originalGenerate =
+      binding.adapter.generateFirstPreviewImage.bind(binding.adapter);
+    binding.adapter.generateFirstPreviewImage = async (request, context) => {
+      runtimeRequests.push(structuredClone(request));
+      return originalGenerate(request, context);
+    };
+
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        prepared.work,
+        workerDependencies(prepared.repository, binding),
+      ),
+    ).toMatchObject({ status: "ready" });
+    expect(calls).toBe(1);
+    expect(runtimeRequests).toHaveLength(1);
+
+    const runtimeSummary =
+      runtimeRequests[0].handSketchInstruction.source_design_spec_summary;
+    expect(Object.keys(runtimeSummary)).toEqual(["customer_intent_summary"]);
+    expect(runtimeSummary.customer_intent_summary).toContain(intendedUse);
+
+    const prompt = String(capturedBody?.prompt);
+    const providerInstruction = JSON.parse(
+      prompt.split("\n").at(-1) ?? "",
+    ) as Record<string, unknown>;
+    const providerSummary =
+      providerInstruction.source_design_spec_summary as Record<string, unknown>;
+    expect(Object.keys(providerSummary)).toEqual(["customer_intent_summary", "design_direction"]);
+    expect(providerSummary.customer_intent_summary).toContain(intendedUse);
+    expect(prompt).not.toContain(rawBriefSentinel);
+    expect(prompt).not.toContain("private@example.invalid");
+    expect(prompt).not.toContain("Private Customer");
+    expect(prompt).not.toContain(internalNoteSentinel);
+
+    const secondIntendedUse = "daily commemorative wear";
+    const secondPrepared = await preparedWork({
+      payload: validBrief({
+        pieceType: "other_custom",
+        structure: "custom_brooch_pin",
+        customUse: secondIntendedUse,
+        designIntent: "A refined custom brooch with a balanced focal motif.",
+        dimensions: ["wearable lapel scale"],
+      }),
+    });
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        secondPrepared.work,
+        workerDependencies(secondPrepared.repository, binding),
+      ),
+    ).toMatchObject({ status: "ready" });
+    expect(calls).toBe(2);
+    expect(runtimeRequests).toHaveLength(2);
+
+    const secondRuntimeSummary =
+      runtimeRequests[1].handSketchInstruction.source_design_spec_summary;
+    expect(Object.keys(secondRuntimeSummary)).toEqual([
+      "customer_intent_summary",
+    ]);
+    expect(secondRuntimeSummary.customer_intent_summary).toContain(
+      secondIntendedUse,
+    );
+
+    const secondPrompt = String(capturedBody?.prompt);
+    const secondProviderInstruction = JSON.parse(
+      secondPrompt.split("\n").at(-1) ?? "",
+    ) as Record<string, unknown>;
+    const secondProviderSummary =
+      secondProviderInstruction.source_design_spec_summary as Record<
+        string,
+        unknown
+      >;
+    expect(Object.keys(secondProviderSummary)).toEqual([
+      "customer_intent_summary",
+      "design_direction",
+    ]);
+    expect(secondProviderSummary.customer_intent_summary).toContain(
+      secondIntendedUse,
+    );
+
+    const unsafeRequest = structuredClone(runtimeRequests[0]);
+    unsafeRequest.handSketchInstruction.source_design_spec_summary = {
+      customer_intent_summary: "Contact private@example.invalid",
+    };
+    expect(
+      await binding.adapter.generateFirstPreviewImage(unsafeRequest, {
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({
+      ok: false,
+      category: "invalid_request",
+      retryEligible: false,
+    });
+    expect(calls).toBe(2);
+  });
+
+  const customStructureCases = [
+    ["custom_brooch_pin", "brooch"],
+    ["custom_cufflinks", "cufflink"],
+    ["custom_hair_jewelry", "hair jewelry"],
+    ["custom_pet_tag_keepsake", "pet tag / keepsake"],
+    ["custom_keychain_object", "keychain / small object"],
+    ["custom_symbolic_piece", "symbolic piece"],
+    ["not_sure", "custom jewelry type to confirm"],
+  ] as const;
+
+  for (const [structure, expectedOtherJewelryType] of customStructureCases) {
+    test(`maps frontend other_custom structure ${structure}`, () => {
+      const value = buildStructuredInput({
+        pieceType: "other_custom",
+        structure,
+        customUse: "formal occasions",
+        designIntent: "A refined custom jewelry concept for personal wear.",
+        dimensions: ["wearable scale to confirm"],
+      });
+
+      expect(value.structuredBrief.piece).toMatchObject({
+        canonicalType: "other_custom",
+        category: "other_jewelry",
+        boundedOtherJewelryType: expectedOtherJewelryType,
+      });
+      expect(value.designSpec.piece_type).toBe("other_custom");
+      expect(value.structuredBrief.piece.boundedOtherJewelryType).not.toBe(
+        "formal occasions",
+      );
+    });
+  }
+
+  const normalPieceCases = [
+    ["ring", "ring_center_stone", ["ring size to confirm"]],
+    [
+      "pendant_necklace",
+      "pendant_center_stone",
+      ["pendant scale to confirm"],
+    ],
+    ["bracelet_bangle", "bracelet_bangle", ["wrist fit to confirm"]],
+    ["earrings", "earrings_drop", ["drop length to confirm"]],
+  ] as const;
+
+  for (const [pieceType, structure, dimensions] of normalPieceCases) {
+    test(`preserves the normal ${pieceType} structured-input path`, () => {
+      const value = buildStructuredInput({ pieceType, structure, dimensions });
+
+      expect(value.structuredBrief.piece).toMatchObject({
+        canonicalType: pieceType,
+        category: pieceType,
+        boundedOtherJewelryType: null,
+      });
+      expect(value.designSpec.piece_type).toBe(pieceType);
+    });
+  }
+
+  test("accepts a normal Brief with 24 top-level summaryItems", () => {
+    const value = buildStructuredInput({
+      summaryItems: Array.from({ length: 24 }, (_, index) => ({
+        label: `Summary label ${index + 1}`,
+        value: `Summary value ${index + 1}`,
+      })),
+    });
+
+    expect(value.structuredBrief.piece.canonicalType).toBe("ring");
+    expect(value.designSpec.piece_type).toBe("ring");
+  });
+});
+
+test.describe("Goal 2 idempotent trigger and lifecycle", () => {
+  test("enqueues a normal Brief with 24 summaryItems metadata", async () => {
+    const published: Array<
+      import("../../lib/server/ai-sketch/first-preview-queue").FirstPreviewQueuePublishRequest
+    > = [];
+    const result = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+      {
+        payload: validBrief({
+          summaryItems: Array.from({ length: 24 }, (_, index) => ({
+            label: `Summary label ${index + 1}`,
+            value: `Summary value ${index + 1}`,
+          })),
+        }),
+        persistenceConfirmed: true,
+        customerAccessProofEstablished: true,
+        conceptBriefId: BRIEF_ID,
+        publicReference: PUBLIC_REFERENCE,
+      },
+      {
+        featureFlagValue: "true",
+        queueExecutionCapabilityValue: "true",
+        publisher: {
+          async publish(request) {
+            published.push(request);
+          },
+        },
+      },
+    );
+
+    expect(result).toEqual({ status: "enqueued", reason: "enqueued" });
+    expect(result).not.toHaveProperty("structuredInputRejectStage");
+    expect(result).not.toHaveProperty("jewelrySkillsErrorCategory");
+    expect(published).toHaveLength(1);
+  });
+
+  test("only exact feature and Queue gates publish one safe message", async () => {
+    for (const featureFlagValue of [
+      undefined,
+      "",
+      "TRUE",
+      " true",
+      "true ",
+      1,
+      true,
+    ]) {
+      let publishCalls = 0;
+      const result = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+        {
+          payload: validBrief(),
+          persistenceConfirmed: true,
+          customerAccessProofEstablished: true,
+          conceptBriefId: BRIEF_ID,
+          publicReference: PUBLIC_REFERENCE,
+        },
+        {
+          featureFlagValue,
+          queueExecutionCapabilityValue: "true",
+          publisher: {
+            async publish() {
+              publishCalls += 1;
+            },
+          },
+        },
+      );
+      expect(result).toEqual({
+        status: "disabled",
+        reason: "feature_disabled",
+      });
+      expect(publishCalls).toBe(0);
+    }
+
+    const published: Array<
+      import("../../lib/server/ai-sketch/first-preview-queue").FirstPreviewQueuePublishRequest
+    > = [];
+    const result = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+      {
+        payload: validBrief(),
+        persistenceConfirmed: true,
+        customerAccessProofEstablished: true,
+        conceptBriefId: BRIEF_ID,
+        publicReference: PUBLIC_REFERENCE,
+      },
+      {
+        featureFlagValue: "true",
+        queueExecutionCapabilityValue: "true",
+        publisher: {
+          async publish(request) {
+            published.push(request);
+          },
+        },
+      },
+    );
+    expect(result).toEqual({ status: "enqueued", reason: "enqueued" });
+    expect(published).toHaveLength(1);
+    expect(published[0].topic).toBe(modules.queue.FIRST_PREVIEW_QUEUE_TOPIC);
+    expect(published[0].message.conceptBriefId).toBe(BRIEF_ID);
+  });
+
+  test("requires the exact independent Queue execution capability", async () => {
+    expect(
+      modules.queue.FIRST_PREVIEW_QUEUE_EXECUTION_CONFIRMED_ENV,
+    ).toBe("NOVORA_FIRST_PREVIEW_QUEUE_EXECUTION_CONFIRMED");
+    for (const queueExecutionCapabilityValue of [
+      undefined,
+      "",
+      "TRUE",
+      " true",
+      "true ",
+      1,
+      true,
+      {},
+    ]) {
+      let publishCalls = 0;
+      const result = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+        {
+          payload: validBrief(),
+          persistenceConfirmed: true,
+          customerAccessProofEstablished: true,
+          conceptBriefId: BRIEF_ID,
+          publicReference: PUBLIC_REFERENCE,
+        },
+        {
+          featureFlagValue: "true",
+          queueExecutionCapabilityValue,
+          publisher: {
+            async publish() {
+              publishCalls += 1;
+            },
+          },
+        },
+      );
+      expect(result).toEqual({
+        status: "disabled",
+        reason: "queue_execution_disabled",
+      });
+      expect(publishCalls).toBe(0);
+    }
+    expect(
+      modules.queue.isFirstPreviewQueueExecutionConfirmed("true"),
+    ).toBe(true);
+  });
+
+  test("proof, identity, and Queue failure remain fail closed", async () => {
+    let publishCalls = 0;
+    for (const preconditions of [
+      {
+        persistenceConfirmed: false,
+        customerAccessProofEstablished: true,
+      },
+      {
+        persistenceConfirmed: true,
+        customerAccessProofEstablished: false,
+      },
+    ]) {
+      const denied = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+        {
+          payload: validBrief(),
+          ...preconditions,
+          conceptBriefId: BRIEF_ID,
+          publicReference: PUBLIC_REFERENCE,
+        },
+        {
+          featureFlagValue: "true",
+          queueExecutionCapabilityValue: "true",
+          publisher: {
+            async publish() {
+              publishCalls += 1;
+            },
+          },
+        },
+      );
+      expect(denied).toEqual({
+        status: "not_enqueued",
+        reason: "eligibility_rejected",
+      });
+    }
+    expect(publishCalls).toBe(0);
+
+    const structuredRejected =
+      await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+        {
+          payload: {},
+          persistenceConfirmed: true,
+          customerAccessProofEstablished: true,
+          conceptBriefId: BRIEF_ID,
+          publicReference: PUBLIC_REFERENCE,
+        },
+        {
+          featureFlagValue: "true",
+          queueExecutionCapabilityValue: "true",
+          publisher: {
+            async publish() {
+              publishCalls += 1;
+            },
+          },
+        },
+      );
+    expect(structuredRejected).toEqual({
+      status: "not_enqueued",
+      reason: "structured_input_rejected",
+      structuredInputCategory: "invalid_structured_input",
+      structuredInputRejectStage: "core_input",
+    });
+    expect(structuredRejected).not.toHaveProperty(
+      "jewelrySkillsErrorCategory",
+    );
+
+    const queueMessageRejected =
+      await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+        {
+          payload: validBrief(),
+          persistenceConfirmed: true,
+          customerAccessProofEstablished: true,
+          conceptBriefId: BRIEF_ID,
+          publicReference: PUBLIC_REFERENCE,
+        },
+        {
+          featureFlagValue: "true",
+          queueExecutionCapabilityValue: "true",
+          createQueueMessage: () => ({ ok: false }),
+          publisher: {
+            async publish() {
+              publishCalls += 1;
+            },
+          },
+        },
+      );
+    expect(queueMessageRejected).toEqual({
+      status: "not_enqueued",
+      reason: "queue_message_rejected",
+    });
+    expect(publishCalls).toBe(0);
+
+    const failed = await modules.trigger.triggerAutomaticFirstPreviewAfterPersistence(
+      {
+        payload: validBrief(),
+        persistenceConfirmed: true,
+        customerAccessProofEstablished: true,
+        conceptBriefId: BRIEF_ID,
+        publicReference: PUBLIC_REFERENCE,
+      },
+      {
+        featureFlagValue: "true",
+        queueExecutionCapabilityValue: "true",
+        publisher: {
+          async publish() {
+            throw new Error("synthetic Queue failure");
+          },
+        },
+      },
+    );
+    expect(failed).toEqual({
+      status: "not_enqueued",
+      reason: "queue_publish_failed",
+    });
+  });
+
+  test("claims Provider dispatch once with the conservative reservation", async () => {
+    const prepared = await preparedWork();
+    expect(await prepared.repository.startJob(JOB_1_ID)).toMatchObject({
+      ok: true,
+      value: { status: "processing", actualCostMicros: null },
+    });
+    const claims = await Promise.all([
+      prepared.repository.recordProviderDispatch(JOB_1_ID),
+      prepared.repository.recordProviderDispatch(JOB_1_ID),
+    ]);
+    expect(claims.filter((claim) => claim.ok)).toHaveLength(1);
+    expect(claims).toContainEqual({ ok: false, code: "idempotency_conflict" });
+    expect(await prepared.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "processing",
+      actualCostMicros: 100_000,
+    });
+  });
+
+  test("durably claims dispatch before invoking the Provider adapter", async () => {
+    const prepared = await preparedWork();
+    const events: string[] = [];
+    const originalClaim =
+      prepared.repository.recordProviderDispatch.bind(prepared.repository);
+    prepared.repository.recordProviderDispatch = async (jobId) => {
+      events.push("dispatch_claim");
+      return originalClaim(jobId);
+    };
+    const binding = successfulBinding();
+    const originalGenerate = binding.adapter.generateFirstPreviewImage.bind(
+      binding.adapter,
+    );
+    binding.adapter.generateFirstPreviewImage = async (...args) => {
+      events.push("provider_invocation");
+      return originalGenerate(...args);
+    };
+
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        prepared.work,
+        workerDependencies(prepared.repository, binding),
+      ),
+    ).toMatchObject({ status: "ready" });
+    expect(events).toEqual(["dispatch_claim", "provider_invocation"]);
+  });
+
+  test("duplicate workers dispatch once and only the complete lifecycle becomes ready", async () => {
+    const prepared = await preparedWork();
+    const calls = { value: 0 };
+    const stores = { value: 0 };
+    const dependencies = workerDependencies(
+      prepared.repository,
+      successfulBinding({ callCounter: calls }),
+      assetStore(stores),
+    );
+    const results = await Promise.all([
+      modules.lifecycle.runAutomaticFirstPreviewWorker(prepared.work, dependencies),
+      modules.lifecycle.runAutomaticFirstPreviewWorker(prepared.work, dependencies),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "duplicate",
+      "ready",
+    ]);
+    expect(calls.value).toBe(1);
+    expect(stores.value).toBe(1);
+    expect(JSON.stringify(results)).not.toMatch(
+      /423e4567|first-preview\/|req_goal2|prompt|provider/i,
+    );
+    expect(await prepared.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "succeeded",
+      actualCostMicros: 3_500,
+      pricingAssumptionVersion:
+        "openai-gpt-image-2-2026-04-21-standard-1024x1024-medium-2026-08-03-v1",
+    });
+    expect(
+      await prepared.repository.findCustomerReadyOutput(BRIEF_ID),
+    ).toMatchObject({
+      readinessStatus: "first_preview_ready",
+      isCurrentCustomerPreview: true,
+    });
+  });
+
+  test("structurally valid Provider PNG and Provider booleans cannot replace trusted evidence", async () => {
+    const prepared = await preparedWork();
+    const stores = { value: 0 };
+    const result = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+      prepared.work,
+      workerDependencies(
+        prepared.repository,
+        successfulBinding({ providerProofFields: true }),
+        assetStore(stores),
+        null,
+      ),
+    );
+
+    expect(result).toEqual({
+      status: "failed",
+      failureCategory: "lifecycle_conflict",
+    });
+    expect(stores.value).toBe(0);
+    expect(await prepared.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      failureCategory: "lifecycle_conflict",
+      retryEligible: false,
+    });
+    expect(await prepared.repository.findCustomerReadyOutput(BRIEF_ID)).toBeNull();
+  });
+
+  test("requires every trusted result to be explicitly true before readiness", async () => {
+    const failures = [
+      {
+        overrides: { contentSafetyPassed: false },
+        category: "unsafe_output",
+      },
+      {
+        overrides: { privacyPassed: false },
+        category: "privacy_failure",
+      },
+      {
+        overrides: { outputValidityPassed: false },
+        category: "unsafe_output",
+      },
+    ] as const;
+
+    for (const failure of failures) {
+      const prepared = await preparedWork();
+      const result = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        prepared.work,
+        workerDependencies(
+          prepared.repository,
+          successfulBinding(),
+          assetStore(),
+          passingTrustedOutputEvaluator(failure.overrides),
+        ),
+      );
+      expect(result).toEqual({
+        status: "failed",
+        failureCategory: failure.category,
+      });
+      expect(
+        await prepared.repository.findCustomerReadyOutput(BRIEF_ID),
+      ).toBeNull();
+    }
+
+    const passing = await preparedWork();
+    const successfulEvaluation = { signal: null as AbortSignal | null };
+    const passingDependencies = workerDependencies(
+      passing.repository,
+      successfulBinding(),
+      assetStore(),
+      passingTrustedOutputEvaluator({}, successfulEvaluation),
+    );
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        passing.work,
+        {
+          ...passingDependencies,
+          trustedOutputEvidenceTimeoutMs: 5,
+        },
+      ),
+    ).toEqual({ status: "ready" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(successfulEvaluation.signal?.aborted).toBe(false);
+    expect(
+      await passing.repository.findCustomerReadyOutput(BRIEF_ID),
+    ).toMatchObject({
+      id: OUTPUT_ID,
+      jobId: JOB_1_ID,
+      readinessStatus: "first_preview_ready",
+      isCurrentCustomerPreview: true,
+    });
+  });
+
+  test("rejects trusted evidence bound to another job, output, or validated digest", async () => {
+    const mismatches = [
+      { jobId: JOB_2_ID },
+      { outputId: "523e4567-e89b-42d3-a456-426614174000" },
+      { contentSha256: "0".repeat(64) },
+    ];
+
+    for (const mismatch of mismatches) {
+      const prepared = await preparedWork();
+      const evaluator: FirstPreviewTrustedOutputEvaluator = async (input) => ({
+        evidenceVersion:
+          modules.lifecycle.FIRST_PREVIEW_TRUSTED_OUTPUT_EVIDENCE_VERSION,
+        subject: { ...input.subject, ...mismatch },
+        results: {
+          contentSafetyPassed: true,
+          privacyPassed: true,
+          outputValidityPassed: true,
+        },
+      });
+      expect(
+        await modules.lifecycle.runAutomaticFirstPreviewWorker(
+          prepared.work,
+          workerDependencies(
+            prepared.repository,
+            successfulBinding(),
+            assetStore(),
+            evaluator,
+          ),
+        ),
+      ).toEqual({
+        status: "failed",
+        failureCategory: "lifecycle_conflict",
+      });
+      expect(
+        await prepared.repository.findCustomerReadyOutput(BRIEF_ID),
+      ).toBeNull();
+    }
+  });
+
+  test("rejects missing and malformed trusted evidence", async () => {
+    const malformedEvidence: unknown[] = [
+      null,
+      {},
+      {
+        evidenceVersion:
+          modules.lifecycle.FIRST_PREVIEW_TRUSTED_OUTPUT_EVIDENCE_VERSION,
+        subject: {
+          conceptBriefId: BRIEF_ID,
+          jobId: JOB_1_ID,
+          outputId: OUTPUT_ID,
+          contentSha256: "0".repeat(64),
+        },
+        results: {
+          contentSafetyPassed: true,
+          privacyPassed: true,
+        },
+      },
+      {
+        evidenceVersion:
+          modules.lifecycle.FIRST_PREVIEW_TRUSTED_OUTPUT_EVIDENCE_VERSION,
+        subject: {
+          conceptBriefId: BRIEF_ID,
+          jobId: JOB_1_ID,
+          outputId: OUTPUT_ID,
+          contentSha256: "0".repeat(64),
+        },
+        results: {
+          contentSafetyPassed: "true",
+          privacyPassed: true,
+          outputValidityPassed: true,
+        },
+      },
+    ];
+
+    for (const evidence of malformedEvidence) {
+      const prepared = await preparedWork();
+      expect(
+        await modules.lifecycle.runAutomaticFirstPreviewWorker(
+          prepared.work,
+          workerDependencies(
+            prepared.repository,
+            successfulBinding(),
+            assetStore(),
+            async () => evidence,
+          ),
+        ),
+      ).toEqual({
+        status: "failed",
+        failureCategory: "lifecycle_conflict",
+      });
+      expect(
+        await prepared.repository.findCustomerReadyOutput(BRIEF_ID),
+      ).toBeNull();
+    }
+  });
+
+  test("evaluator exception and local timeout fail closed with truthful terminal timing", async () => {
+    const thrown = await preparedWork();
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        thrown.work,
+        workerDependencies(
+          thrown.repository,
+          successfulBinding(),
+          assetStore(),
+          async () => {
+            throw new Error("synthetic evaluator detail must stay private");
+          },
+        ),
+      ),
+    ).toEqual({
+      status: "failed",
+      failureCategory: "lifecycle_conflict",
+    });
+    expect(await thrown.repository.findCustomerReadyOutput(BRIEF_ID)).toBeNull();
+
+    const timedOut = await preparedWork();
+    const stores = { value: 0 };
+    const attemptSignal: AttemptSignalObservation = {
+      signal: null,
+      listenerAdds: 0,
+      listenerRemoves: 0,
+    };
+    let evaluatorAbortCount = 0;
+    let evaluatorSettled = false;
+    let evaluatorSignal: AbortSignal | null = null;
+    const timeoutDependencies = workerDependencies(
+      timedOut.repository,
+      instrumentAttemptSignal(successfulBinding(), attemptSignal),
+      assetStore(stores),
+      async (_input, context) =>
+        new Promise<unknown>((_resolve, reject) => {
+          evaluatorSignal = context.signal;
+          context.signal.addEventListener(
+            "abort",
+            () => {
+              evaluatorAbortCount += 1;
+              evaluatorSettled = true;
+              reject(new Error("synthetic local evidence timeout"));
+            },
+            { once: true },
+          );
+        }),
+    );
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(timedOut.work, {
+        ...timeoutDependencies,
+        trustedOutputEvidenceTimeoutMs: 1,
+        attemptTimeoutMs: 20,
+      }),
+    ).toEqual({ status: "failed", failureCategory: "lifecycle_conflict" });
+    const timedOutJob = await timedOut.repository.findJobById(JOB_1_ID);
+    expect(timedOutJob).toMatchObject({
+      status: "failed",
+      failureCategory: "lifecycle_conflict",
+      retryEligible: false,
+      timedOutAt: null,
+    });
+    expect(evaluatorSignal?.aborted).toBe(true);
+    expect(evaluatorAbortCount).toBe(1);
+    expect(evaluatorSettled).toBe(true);
+    expect(attemptSignal.listenerAdds).toBe(1);
+    expect(attemptSignal.listenerRemoves).toBe(1);
+    expect(stores.value).toBe(0);
+    expect(timedOutJob?.failedAt).not.toBeNull();
+    expect(timedOutJob?.deadlineAt).not.toBeNull();
+    expect(
+      Date.parse(timedOutJob?.deadlineAt ?? "") -
+        Date.parse(timedOutJob?.startedAt ?? ""),
+    ).toBe(150_000);
+    expect(Date.parse(timedOutJob?.failedAt ?? "")).toBeLessThan(
+      Date.parse(timedOutJob?.deadlineAt ?? ""),
+    );
+    expect(
+      await timedOut.repository.findCustomerReadyOutput(BRIEF_ID),
+    ).toBeNull();
+  });
+
+  test("outer attempt timeout aborts trusted evaluation once and leaves no ready output", async () => {
+    let clockNow = "2026-08-03T00:00:00.000Z";
+    const targetRepository = new modules.memory.InMemoryFirstPreviewRepository(
+      () => clockNow,
+    );
+    const prepared = await preparedWork({ repository: targetRepository });
+    const calls = { value: 0 };
+    const stores = { value: 0 };
+    const attemptSignal: AttemptSignalObservation = {
+      signal: null,
+      listenerAdds: 0,
+      listenerRemoves: 0,
+    };
+    let evaluatorCallCount = 0;
+    let evaluatorAbortCount = 0;
+    let evaluatorSettled = false;
+    let evaluatorSignal: AbortSignal | null = null;
+    const evaluator: FirstPreviewTrustedOutputEvaluator = async (
+      _input,
+      context,
+    ) => {
+      evaluatorCallCount += 1;
+      evaluatorSignal = context.signal;
+      return new Promise<unknown>((_resolve, reject) => {
+        context.signal.addEventListener(
+          "abort",
+          () => {
+            evaluatorAbortCount += 1;
+            evaluatorSettled = true;
+            clockNow = "2026-08-03T00:02:30.000Z";
+            reject(new Error("synthetic outer attempt timeout"));
+          },
+          { once: true },
+        );
+      });
+    };
+    const dependencies = workerDependencies(
+      targetRepository,
+      instrumentAttemptSignal(
+        successfulBinding({ callCounter: calls }),
+        attemptSignal,
+      ),
+      assetStore(stores),
+      evaluator,
+    );
+
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(prepared.work, {
+        ...dependencies,
+        attemptTimeoutMs: 5,
+        trustedOutputEvidenceTimeoutMs: 50,
+      }),
+    ).toEqual({ status: "failed", failureCategory: "timeout" });
+    expect(evaluatorCallCount).toBe(1);
+    expect(evaluatorAbortCount).toBe(1);
+    expect(evaluatorSettled).toBe(true);
+    expect(evaluatorSignal?.aborted).toBe(true);
+    expect(attemptSignal.signal?.aborted).toBe(true);
+    expect(attemptSignal.listenerAdds).toBe(1);
+    expect(attemptSignal.listenerRemoves).toBe(1);
+    expect(calls.value).toBe(1);
+    expect(stores.value).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(evaluatorAbortCount).toBe(1);
+    expect(await targetRepository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "timed_out",
+      failureCategory: "timeout",
+      retryEligible: false,
+      timedOutAt: "2026-08-03T00:02:30.000Z",
+      deadlineAt: "2026-08-03T00:02:30.000Z",
+    });
+    expect(await targetRepository.findCustomerReadyOutput(BRIEF_ID)).toBeNull();
+  });
+
+  test("preserves the confirmed Concept Brief response when Queue publication fails closed", async () => {
+    let publishCalls = 0;
+    const diagnostics: unknown[] = [];
+    const post = modules.route.createConceptBriefPostHandler({
+      checkRateLimit: () =>
+        Promise.resolve({
+          allowed: true,
+          mode: "disabled" as const,
+          reason: "synthetic_test",
+        }),
+      persistSubmission: () =>
+        Promise.resolve({
+          persisted: true as const,
+          publicReference: PUBLIC_REFERENCE,
+          conceptBriefId: BRIEF_ID,
+        }),
+      sessionDependencies: {
+        featureFlagValue: "true",
+        signingSecret: SIGNING_SECRET,
+        clock: () => 1_785_715_200,
+        nonceSource: () => "trusted_evidence_route_nonce_abcdefghijkl",
+      },
+      triggerDependencies: {
+        featureFlagValue: "true",
+        queueExecutionCapabilityValue: "true",
+        publisher: {
+          async publish() {
+            publishCalls += 1;
+            throw new Error("synthetic Queue failure");
+          },
+        },
+      },
+      logAutomaticPreviewDiagnostic(diagnostic) {
+        diagnostics.push(diagnostic);
+      },
+    });
+
+    const response = await post(conceptBriefRequest());
+    const confirmedBody = await response.json();
+    expect(response.status).toBe(201);
+    expect(confirmedBody).toEqual({
+      ok: true,
+      mode: "supabase",
+      persisted: true,
+      message:
+        "Concept Brief submitted for NOVORA review. This is not CAD approval, pricing approval, sourcing confirmation, or production confirmation.",
+      publicReference: PUBLIC_REFERENCE,
+      conceptBriefId: BRIEF_ID,
+    });
+    expect(publishCalls).toBe(1);
+    expect(JSON.stringify(confirmedBody)).not.toContain("Queue");
+    expect(diagnostics).toEqual([
+      {
+        publicReference: PUBLIC_REFERENCE,
+        status: "not_enqueued",
+        reason: "queue_publish_failed",
+      },
+    ]);
+
+    const serializedDiagnostic = JSON.stringify(diagnostics[0]);
+    expect(
+      Object.keys(diagnostics[0] as Record<string, unknown>).sort(),
+    ).toEqual(["publicReference", "reason", "status"]);
+    expect(serializedDiagnostic).not.toContain("Synthetic Customer");
+    expect(serializedDiagnostic).not.toContain("synthetic@example.invalid");
+    expect(serializedDiagnostic).not.toContain(
+      "A balanced heirloom ring with a pear center stone.",
+    );
+    expect(serializedDiagnostic).not.toContain(BRIEF_ID);
+    expect(serializedDiagnostic).not.toContain("brief");
+  });
+
+  test("logs only the bounded structured-rejection diagnostic contract", async () => {
+    let publishCalls = 0;
+    const diagnostics: unknown[] = [];
+    const post = modules.route.createConceptBriefPostHandler({
+      checkRateLimit: () =>
+        Promise.resolve({
+          allowed: true,
+          mode: "disabled" as const,
+          reason: "synthetic_test",
+        }),
+      persistSubmission: () =>
+        Promise.resolve({
+          persisted: true as const,
+          publicReference: PUBLIC_REFERENCE,
+          conceptBriefId: BRIEF_ID,
+        }),
+      sessionDependencies: {
+        featureFlagValue: "true",
+        signingSecret: SIGNING_SECRET,
+        clock: () => 1_785_715_200,
+        nonceSource: () => "structured_rejection_route_nonce_abcdefghijkl",
+      },
+      triggerDependencies: {
+        featureFlagValue: "true",
+        queueExecutionCapabilityValue: "true",
+        publisher: {
+          async publish() {
+            publishCalls += 1;
+          },
+        },
+      },
+      logAutomaticPreviewDiagnostic(diagnostic) {
+        diagnostics.push(diagnostic);
+      },
+    });
+
+    const response = await post(
+      new Request("http://localhost/api/concept-briefs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...validSubmissionPayload(),
+          brief: validBrief({
+            designDescription: "PRIVATE_STAGE_EMAIL@example.invalid",
+          }),
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(publishCalls).toBe(0);
+    expect(diagnostics).toEqual([
+      {
+        publicReference: PUBLIC_REFERENCE,
+        status: "not_enqueued",
+        reason: "structured_input_rejected",
+        structuredInputCategory: "unsafe_input",
+        structuredInputRejectStage: "core_structure",
+      },
+    ]);
+
+    const diagnostic = diagnostics[0] as Record<string, unknown>;
+    const serializedDiagnostic = JSON.stringify(diagnostic);
+    expect(Object.keys(diagnostic).sort()).toEqual([
+      "publicReference",
+      "reason",
+      "status",
+      "structuredInputCategory",
+      "structuredInputRejectStage",
+    ]);
+    expect(serializedDiagnostic).not.toContain("PRIVATE_STAGE_EMAIL@example.invalid");
+    expect(serializedDiagnostic).not.toContain("Synthetic Customer");
+    expect(serializedDiagnostic).not.toContain("synthetic@example.invalid");
+    expect(serializedDiagnostic).not.toContain(BRIEF_ID);
+    expect(serializedDiagnostic).not.toContain("brief");
+    expect(diagnostic).not.toHaveProperty("jewelrySkillsErrorCategory");
+  });
+
+  test("propagates only allowlisted Jewelry Skills categories through the bounded diagnostic", async () => {
+    const mutableJewelryDesignSkills = modules.jewelry as {
+      executeNovoraJewelryDesignSkills: typeof modules.jewelry.executeNovoraJewelryDesignSkills;
+    };
+    const originalExecute =
+      mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills;
+    const categories = [
+      "invalid_input",
+      "unsupported_input",
+      "internal_failure",
+    ] as const;
+
+    try {
+      for (const category of categories) {
+        mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills = (() => ({
+          ok: false as const,
+          error: {
+            category,
+            message: "PRIVATE_EXCEPTION_MESSAGE",
+            stack: "PRIVATE_EXCEPTION_STACK",
+            arbitrary: "ARBITRARY_SKILLS_ERROR_STRING",
+            rawBrief: { marker: "PRIVATE_RAW_BRIEF" },
+            customerProse: "PRIVATE_CUSTOMER_PROSE",
+            customerEmail: "private-diagnostic@example.invalid",
+            prompt: "PRIVATE_PROMPT_TEXT",
+            designSpec: { marker: "PRIVATE_DESIGN_SPEC" },
+            handSketchInstruction: { marker: "PRIVATE_HSI" },
+          },
+        })) as typeof originalExecute;
+
+        let publishCalls = 0;
+        const diagnostics: unknown[] = [];
+        const post = modules.route.createConceptBriefPostHandler({
+          checkRateLimit: () =>
+            Promise.resolve({
+              allowed: true,
+              mode: "disabled" as const,
+              reason: "synthetic_test",
+            }),
+          persistSubmission: () =>
+            Promise.resolve({
+              persisted: true as const,
+              publicReference: PUBLIC_REFERENCE,
+              conceptBriefId: BRIEF_ID,
+            }),
+          sessionDependencies: {
+            featureFlagValue: "true",
+            signingSecret: SIGNING_SECRET,
+            clock: () => 1_785_715_200,
+            nonceSource: () =>
+              `jewelry_skills_${category}_nonce_abcdefghijkl`,
+          },
+          triggerDependencies: {
+            featureFlagValue: "true",
+            queueExecutionCapabilityValue: "true",
+            publisher: {
+              async publish() {
+                publishCalls += 1;
+              },
+            },
+          },
+          logAutomaticPreviewDiagnostic(diagnostic) {
+            diagnostics.push(diagnostic);
+          },
+        });
+
+        const response = await post(conceptBriefRequest());
+
+        expect(response.status).toBe(201);
+        expect(publishCalls).toBe(0);
+        expect(diagnostics).toEqual([
+          {
+            publicReference: PUBLIC_REFERENCE,
+            status: "not_enqueued",
+            reason: "structured_input_rejected",
+            structuredInputCategory: "invalid_structured_input",
+            structuredInputRejectStage: "jewelry_skills",
+            jewelrySkillsErrorCategory: category,
+          },
+        ]);
+
+        const diagnostic = diagnostics[0] as Record<string, unknown>;
+        const serializedDiagnostic = JSON.stringify(diagnostic);
+        expect(Object.keys(diagnostic).sort()).toEqual([
+          "jewelrySkillsErrorCategory",
+          "publicReference",
+          "reason",
+          "status",
+          "structuredInputCategory",
+          "structuredInputRejectStage",
+        ]);
+        for (const privateValue of [
+          "PRIVATE_EXCEPTION_MESSAGE",
+          "PRIVATE_EXCEPTION_STACK",
+          "ARBITRARY_SKILLS_ERROR_STRING",
+          "PRIVATE_RAW_BRIEF",
+          "PRIVATE_CUSTOMER_PROSE",
+          "private-diagnostic@example.invalid",
+          "PRIVATE_PROMPT_TEXT",
+          "PRIVATE_DESIGN_SPEC",
+          "PRIVATE_HSI",
+          "Synthetic Customer",
+          "synthetic@example.invalid",
+          "A balanced heirloom ring with a pear center stone.",
+          BRIEF_ID,
+        ]) {
+          expect(serializedDiagnostic).not.toContain(privateValue);
+        }
+      }
+    } finally {
+      mutableJewelryDesignSkills.executeNovoraJewelryDesignSkills =
+        originalExecute;
+    }
+  });
+
+  test("missing configuration and trustworthy cost overrun fail before Storage and readiness", async () => {
+    const missing = await preparedWork();
+    let missingStoreConstructions = 0;
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(missing.work, {
+        repository: missing.repository,
+        createProvider: () => null,
+        createAssetStore: () => {
+          missingStoreConstructions += 1;
+          return assetStore();
+        },
+      }),
+    ).toEqual({ status: "failed", failureCategory: "configuration_missing" });
+    expect(missingStoreConstructions).toBe(0);
+    expect(await missing.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      actualCostMicros: 0,
+      retryEligible: false,
+    });
+
+    const overrun = await preparedWork();
+    const stores = { value: 0 };
+    const result = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+      overrun.work,
+      workerDependencies(
+        overrun.repository,
+        successfulBinding({
+          usage: { textInputTokens: 20_001, imageOutputTokens: 0 },
+        }),
+        assetStore(stores),
+      ),
+    );
+    expect(result).toEqual({ status: "failed", failureCategory: "budget_blocked" });
+    expect(stores.value).toBe(0);
+    expect(await overrun.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      failureCategory: "budget_blocked",
+      actualCostMicros: 100_005,
+      retryEligible: false,
+    });
+    expect(await overrun.repository.findCustomerReadyOutput(BRIEF_ID)).toBeNull();
+  });
+
+  test("Provider success cannot bypass private Storage persistence", async () => {
+    const prepared = await preparedWork();
+    const result = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+      prepared.work,
+      workerDependencies(prepared.repository, successfulBinding(), {
+        kind: "unavailable",
+        async persistValidatedPng() {
+          return { ok: false, code: "storage_unavailable" };
+        },
+        async readAuthorizedPng() {
+          return { ok: false, code: "storage_unavailable" };
+        },
+      }),
+    );
+    expect(result).toEqual({
+      status: "failed",
+      failureCategory: "storage_failure",
+    });
+    expect(await prepared.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      failureCategory: "storage_failure",
+      retryEligible: false,
+    });
+    expect(await prepared.repository.findCustomerReadyOutput(BRIEF_ID)).toBeNull();
+
+    const thrown = await preparedWork();
+    const thrownResult = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+      thrown.work,
+      workerDependencies(thrown.repository, successfulBinding(), {
+        kind: "unavailable",
+        async persistValidatedPng() {
+          throw new Error("synthetic Storage detail must stay private");
+        },
+        async readAuthorizedPng() {
+          return { ok: false, code: "storage_unavailable" };
+        },
+      }),
+    );
+    expect(thrownResult).toEqual({
+      status: "failed",
+      failureCategory: "storage_failure",
+    });
+    expect(await thrown.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      failureCategory: "storage_failure",
+      actualCostMicros: 3_500,
+    });
+  });
+
+  test("allows one valid budgeted retry and rejects attempt 3", async () => {
+    const first = await preparedWork();
+    const firstResult = await modules.lifecycle.runAutomaticFirstPreviewWorker(
+      first.work,
+      workerDependencies(
+        first.repository,
+        failedBinding({
+          ok: false,
+          category: "rate_limited",
+          retryEligible: true,
+        }),
+      ),
+    );
+    expect(firstResult).toEqual({
+      status: "failed",
+      failureCategory: "rate_limited",
+    });
+    expect(await first.repository.findJobById(JOB_1_ID)).toMatchObject({
+      status: "failed",
+      retryEligible: true,
+      actualCostMicros: 3_500,
+    });
+
+    const second = await modules.lifecycle.reserveAutomaticFirstPreviewAttempt({
+      payload: validBrief(),
+      persistenceConfirmed: true,
+      customerAccessEligible: true,
+      conceptBriefId: BRIEF_ID,
+      publicReference: PUBLIC_REFERENCE,
+      attemptNumber: 2,
+      parentJobId: JOB_1_ID,
+      repository: first.repository,
+      jobIdSource: () => JOB_2_ID,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(
+      await modules.lifecycle.runAutomaticFirstPreviewWorker(
+        second.work,
+        workerDependencies(first.repository, successfulBinding()),
+      ),
+    ).toEqual({ status: "ready" });
+
+    expect(
+      await modules.lifecycle.reserveAutomaticFirstPreviewAttempt({
+        payload: validBrief(),
+        persistenceConfirmed: true,
+        customerAccessEligible: true,
+        conceptBriefId: BRIEF_ID,
+        publicReference: PUBLIC_REFERENCE,
+        attemptNumber: 3,
+        parentJobId: JOB_2_ID,
+        repository: first.repository,
+      }),
+    ).toEqual({ ok: false, category: "precondition_failed" });
+  });
+});
+
+
+test.describe("Member daily sketch submission", () => {
+  function makeHandler(initial: "allow" | "used" | "offline" = "allow", publish = true) {
+    const events: string[] = [];
+    let used = initial === "used";
+    const handler = modules.route.createConceptBriefPostHandler({
+      checkRateLimit: async () => ({ allowed: true, mode: "disabled", reason: "test" }),
+      membership: {
+        required: () => true,
+        verify: async (token) => token === "verified-test" ? { id: "member-test", email: "synthetic@example.invalid" } : null,
+        reserve: async () => {
+          if (initial === "offline") throw Error("ledger");
+          if (used) return null;
+          used = true;
+          return "823e4567-e89b-42d3-a456-426614174000";
+        },
+        bind: async (attempt, brief) => { events.push(`bound:${attempt}:${brief}`); },
+        settle: async (_, state) => { events.push(state); if (state === "returned") used = false; },
+      },
+      persistSubmission: async () => ({ persisted: true, publicReference: PUBLIC_REFERENCE, conceptBriefId: BRIEF_ID }),
+      triggerAutomaticPreview: async () => {
+        events.push("publish");
+        return publish ? { status: "enqueued", reason: "enqueued" } :
+          { status: "not_enqueued", reason: "eligibility_rejected" };
+      },
+      logAutomaticPreviewDiagnostic() {},
+    });
+    function request(token?: string, customerEmail = "synthetic@example.invalid", origin = "https://www.novora.design") {
+      return new Request("https://www.novora.design/api/concept-briefs", {
+        method: "POST",
+        body: JSON.stringify({ customerName: "Test customer", customerEmail, pieceType: "ring", summaryItems: [{ label: "Type", value: "Ring" }], brief: validBrief() }),
+        headers: { "Content-Type": "application/json", Origin: origin, ...(token ? { Cookie: `__Host-novora-member=${token}` } : {}) },
+      });
+    }
+    return { handler, request, events };
+  }
+  test("verified first request queues once, simultaneous second request gets the upgrade code", async () => {
+    const { handler, request, events } = makeHandler();
+    const answers = await Promise.all([handler(request("verified-test")), handler(request("verified-test"))]);
+    expect(answers.map(x => x.status).sort()).toEqual([201,409]);
+    expect((await answers.find(x => x.status === 409)!.json()).code).toBe("daily_design_limit");
+    expect(events).toEqual([`bound:823e4567-e89b-42d3-a456-426614174000:${BRIEF_ID}`, "publish"]);
+  });
+  test("guest, different email, wrong origin and missing ledger cannot dispatch", async () => {
+    const a = makeHandler();
+    const b = makeHandler("offline");
+    expect((await a.handler(a.request())).status).toBe(401);
+    expect((await a.handler(a.request("verified-test", "other@example.invalid"))).status).toBe(403);
+    expect((await a.handler(a.request("verified-test", "synthetic@example.invalid", "https://other.example.invalid"))).status).toBe(403);
+    expect((await b.handler(b.request("verified-test"))).status).toBe(503);
+    expect([...a.events, ...b.events]).toEqual([]);
+  });
+  test("owner-only production test never queues a paid image", async () => {
+    const prior = { mode: process.env.NOVORA_MEMBERSHIP_CONTROLLED, email: process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL };
+    try {
+      process.env.NOVORA_MEMBERSHIP_CONTROLLED = "true";
+      process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL = "synthetic@example.invalid";
+      const { handler, request, events } = makeHandler();
+      const response = await handler(request("verified-test"));
+      expect(response.status).toBe(201);
+      expect((await response.json()).message).toContain("no image job");
+      expect(events).not.toContain("publish");
+      expect(events).toContain("returned");
+    } finally {
+      if (prior.mode === undefined) delete process.env.NOVORA_MEMBERSHIP_CONTROLLED; else process.env.NOVORA_MEMBERSHIP_CONTROLLED = prior.mode;
+      if (prior.email === undefined) delete process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL; else process.env.NOVORA_MEMBERSHIP_CONTROLLED_EMAIL = prior.email;
+    }
+  });
+  test("certain pre-dispatch rejection returns the free use", async () => {
+    const { handler, request, events } = makeHandler("allow", false);
+    expect((await handler(request("verified-test"))).status).toBe(201);
+    expect((await handler(request("verified-test"))).status).toBe(201);
+    expect(events.filter(x => x === "returned")).toHaveLength(2);
+  });
+});
+
+test("membership Preview refuses an accidental production database binding", () => {
+  const binding = loadWithServerOnlyTestShim(() => testRequire("../../lib/server/membership-session")) as typeof import("../../lib/server/membership-session");
+  const previousEnv = process.env.VERCEL_ENV;
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  try {
+    process.env.VERCEL_ENV = "preview";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://pzjypjddmrngdnrjbhsw.supabase.co";
+    expect(binding.membershipEnvironmentBound()).toBe(false);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://dibpksbbzjczpjusujwk.supabase.co";
+    expect(binding.membershipEnvironmentBound()).toBe(true);
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    expect(binding.membershipEnvironmentBound()).toBe(false);
+  } finally {
+    if (previousEnv === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = previousEnv;
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+  }
+});

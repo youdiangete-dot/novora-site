@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="NOVORA — Sketch to CAD to 18K Gold">
+  <defs>
+    <linearGradient id="paperBg" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#faf9f7"/>
+      <stop offset="100%" stop-color="#faf9f7"/>
+    </linearGradient>
+    <linearGradient id="wordmarkMorph" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3b3a36"/>
+      <stop offset="24%" stop-color="#4e4c47"/>
+      <stop offset="36%" stop-color="#2f5fa8"/>
+      <stop offset="56%" stop-color="#3a72c4"/>
+      <stop offset="68%" stop-color="#c99c4a"/>
+      <stop offset="86%" stop-color="#b9862e"/>
+      <stop offset="100%" stop-color="#d8b263"/>
+    </linearGradient>
+    <linearGradient id="goldSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f0d592"/>
+      <stop offset="40%" stop-color="#c7953d"/>
+      <stop offset="72%" stop-color="#9b6e22"/>
+      <stop offset="100%" stop-color="#dfbc6f"/>
+    </linearGradient>
+    <pattern id="pencilHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-35)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#2f2e2a" stroke-width="1" stroke-opacity="0.48"/>
+      <line x1="4" y1="0" x2="4" y2="8" stroke="#57544d" stroke-width="0.6" stroke-opacity="0.32"/>
+    </pattern>
+    <pattern id="cadGrid" width="14" height="14" patternUnits="userSpaceOnUse">
+      <path d="M 14 0 L 0 0 0 14" fill="none" stroke="#2864b8" stroke-width="0.85" stroke-opacity="0.58"/>
+      <path d="M 0 0 L 14 14" fill="none" stroke="#518ee0" stroke-width="0.5" stroke-opacity="0.32"/>
+    </pattern>
+    <clipPath id="leftSketch"><rect x="0" y="0" width="420" height="320"/></clipPath>
+    <clipPath id="midCad"><rect x="370" y="0" width="420" height="320"/></clipPath>
+    <clipPath id="rightGold"><rect x="740" y="0" width="460" height="320"/></clipPath>
+    <linearGradient id="fadeCad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000" stop-opacity="0"/>
+      <stop offset="16%" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="84%" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fadeGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#fff" stop-opacity="1"/>
+    </linearGradient>
+    <mask id="maskCad"><rect x="370" y="0" width="420" height="320" fill="url(#fadeCad)"/></mask>
+    <mask id="maskGold"><rect x="740" y="0" width="460" height="320" fill="url(#fadeGold)"/></mask>
+    <filter id="goldShadow" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#5c4618" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <!-- Transparent background to blend seamlessly into #faf9f7 archival paper -->
+
+  <!-- Subtle architectural drafting guides (pencil side -> CAD side) -->
+  <g stroke="#6c685f" stroke-opacity="0.24" stroke-width="1">
+    <line x1="65" y1="76" x2="430" y2="76"/>
+    <line x1="65" y1="240" x2="430" y2="240"/>
+    <line x1="112" y1="52" x2="112" y2="266"/>
+    <line x1="256" y1="52" x2="256" y2="266"/>
+    <line x1="285" y1="252" x2="365" y2="66"/>
+  </g>
+  <g stroke="#2c67bd" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="4 4">
+    <line x1="410" y1="76" x2="770" y2="76"/>
+    <line x1="410" y1="240" x2="770" y2="240"/>
+    <ellipse cx="595" cy="158" rx="92" ry="86" fill="none"/>
+    <ellipse cx="595" cy="158" rx="52" ry="86" fill="none"/>
+    <line x1="595" y1="50" x2="595" y2="268"/>
+  </g>
+
+  <!-- Stage 1: Graphite Pencil Sketch -->
+  <g clip-path="url(#leftSketch)">
+    <text x="600" y="236" text-anchor="middle"
+      font-family="Georgia, 'Times New Roman', serif" font-size="224" letter-spacing="18"
+      fill="url(#pencilHatch)" stroke="#2e2d29" stroke-width="2.2">NOVORA</text>
+    <text x="600" y="236" text-anchor="middle"
+      font-family="Georgia, 'Times New Roman', serif" font-size="224" letter-spacing="18"
+      fill="none" stroke="#4f4d47" stroke-width="0.9" transform="translate(1.5,-1)">NOVORA</text>
+  </g>
+
+  <!-- Stage 2: Cobalt Blue 3D CAD Wireframe -->
+  <g mask="url(#maskCad)">
+    <text x="600" y="236" text-anchor="middle"
+      font-family="Georgia, 'Times New Roman', serif" font-size="224" letter-spacing="18"
+      fill="url(#cadGrid)" stroke="#1e56a8" stroke-width="2.3">NOVORA</text>
+    <text x="600" y="236" text-anchor="middle"
+      font-family="Georgia, 'Times New Roman', serif" font-size="224" letter-spacing="18"
+      fill="none" stroke="#4d89dc" stroke-width="1" transform="translate(5,-4)">NOVORA</text>
+  </g>
+
+  <!-- Stage 3: Polished 18K Yellow Gold -->
+  <g mask="url(#maskGold)" filter="url(#goldShadow)">
+    <text x="600" y="236" text-anchor="middle"
+      font-family="Georgia, 'Times New Roman', serif" font-size="224" letter-spacing="18"
+      fill="url(#goldSheen)" stroke="#8c621c" stroke-width="1.2">NOVORA</text>
+  </g>
+
+  <!-- Subtle drafting stage markers -->
+  <g font-family="system-ui, -apple-system, sans-serif" font-size="11" letter-spacing="2.8" fill="#7a746a">
+    <text x="200" y="286" text-anchor="middle">HAND SKETCH</text>
+    <text x="600" y="286" text-anchor="middle" fill="#2c67bd">3D CAD WIREFRAME</text>
+    <text x="990" y="286" text-anchor="middle" fill="#9a722a">18K GOLD</text>
+  </g>
+</svg>

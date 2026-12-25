@@ -1,6 +1,8 @@
 // Deterministic fake repository for tests and local orchestration only.
 // It has no Supabase, Storage, Provider, environment, or network dependency.
 
+import { FIRST_PREVIEW_COST_CONTRACT } from "./first-preview-cost-contract";
+
 import {
   deriveFirstPreviewIdempotencyKey,
   FIRST_PREVIEW_ASSET_BUCKET,
@@ -39,6 +41,14 @@ function failure(code: FirstPreviewRepositoryFailure["code"]): FirstPreviewRepos
 
 function isNonblank(value: string): boolean {
   return value.trim().length > 0;
+}
+
+function normalizeRevisionInstruction(
+  value: string | null,
+): string | null | undefined {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= 2000 ? trimmed : undefined;
 }
 
 function gatesPassed(gates: FirstPreviewAutomaticGateEvidence): boolean {
@@ -93,6 +103,7 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
         existing.conceptBriefId === input.conceptBriefId &&
         existing.attemptNumber === input.attemptNumber &&
         existing.parentJobId === input.parentJobId &&
+        existing.sourceOutputId === input.sourceOutputId &&
         existing.designSpecVersion === input.designSpecVersion &&
         existing.designSpecSha256 === input.designSpecSha256 &&
         existing.handSketchInstructionVersion ===
@@ -127,19 +138,60 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
       return failure("active_job_exists");
     }
 
-    if (input.attemptNumber === 2) {
+    if (input.attemptNumber >= 2) {
       const parent = input.parentJobId
         ? this.jobsById.get(input.parentJobId)
         : undefined;
       if (
         !parent ||
         parent.conceptBriefId !== input.conceptBriefId ||
-        parent.attemptNumber !== 1
+        parent.attemptNumber !== input.attemptNumber - 1
       ) {
         return failure("parent_job_invalid");
       }
-      if (parent.status !== "failed" || parent.retryEligible !== true) {
-        return failure("retry_not_eligible");
+      if (input.sourceOutputId === null) {
+        if (
+          parent.status !== "failed" ||
+          parent.retryEligible !== true ||
+          (parent.attemptNumber !== 1 && parent.sourceOutputId === null)
+        ) {
+          return failure("retry_not_eligible");
+        }
+      } else {
+        if (parent.status !== "succeeded") {
+          return failure("revision_not_eligible");
+        }
+        const output = this.outputsById.get(input.sourceOutputId);
+        if (!output) {
+          return failure("output_not_found");
+        }
+        if (
+          output.id !== input.sourceOutputId ||
+          output.jobId !== parent.id ||
+          output.conceptBriefId !== input.conceptBriefId
+        ) {
+          return failure("linkage_mismatch");
+        }
+        if (
+          output.readinessStatus !== "first_preview_ready" ||
+          output.isCurrentCustomerPreview !== true
+        ) {
+          return failure("revision_not_eligible");
+        }
+        const review = this.reviewsByConceptBriefId.get(input.conceptBriefId);
+        const revisionInstruction = normalizeRevisionInstruction(
+          review?.revisionInstruction ?? null,
+        );
+        if (
+          !review ||
+          review.outputId !== input.sourceOutputId ||
+          review.conceptBriefId !== input.conceptBriefId ||
+          review.reviewStatus !== "needs_revision" ||
+          revisionInstruction === null ||
+          revisionInstruction === undefined
+        ) {
+          return failure("revision_not_eligible");
+        }
       }
     }
 
@@ -152,7 +204,7 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
       idempotencyKey,
       lineageIdentity: FIRST_PREVIEW_LINEAGE_IDENTITY,
       parentJobId: input.parentJobId,
-      sourceOutputId: null,
+      sourceOutputId: input.sourceOutputId,
       designSpecVersion: input.designSpecVersion,
       designSpecSha256: input.designSpecSha256,
       handSketchInstructionVersion: input.handSketchInstructionVersion,
@@ -192,9 +244,24 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
       {
         status: "processing",
         startedAt: now,
-        deadlineAt: addSeconds(now, 30),
+        deadlineAt: addSeconds(now, 150),
       },
     );
+  }
+
+  async recordProviderDispatch(
+    jobId: string,
+  ): Promise<FirstPreviewRepositoryResult<FirstPreviewJobRecord>> {
+    const current = this.jobsById.get(jobId);
+    if (!current) return failure("job_not_found");
+    if (current.status !== "processing") return failure("job_not_active");
+    if (current.actualCostMicros !== null) {
+      return failure("idempotency_conflict");
+    }
+    return this.transitionJob(jobId, new Set(["processing"]), {
+      actualCostMicros:
+        FIRST_PREVIEW_COST_CONTRACT.estimatedCostMicros,
+    });
   }
 
   async recordProviderRequest(
@@ -416,6 +483,7 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
         outputId: input.outputId,
         conceptBriefId: input.conceptBriefId,
         reviewStatus: "draft_generated_internal_only",
+        revisionInstruction: null,
         createdAt: this.clock(),
       });
     }
@@ -474,6 +542,11 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
     return job ? copyJob(job) : null;
   }
 
+  async findJobById(jobId: string): Promise<FirstPreviewJobRecord | null> {
+    const job = this.jobsById.get(jobId);
+    return job ? copyJob(job) : null;
+  }
+
   async findCustomerReadyOutput(
     conceptBriefId: string,
   ): Promise<FirstPreviewOutputRecord | null> {
@@ -491,6 +564,24 @@ export class InMemoryFirstPreviewRepository implements FirstPreviewRepository {
   ): Promise<FirstPreviewReviewRecord | null> {
     const review = this.reviewsByConceptBriefId.get(conceptBriefId);
     return review ? copyReview(review) : null;
+  }
+
+  setReviewForTest(
+    review: Omit<FirstPreviewReviewRecord, "createdAt">,
+  ): boolean {
+    const revisionInstruction = normalizeRevisionInstruction(
+      review.revisionInstruction,
+    );
+    if (revisionInstruction === undefined) {
+      return false;
+    }
+    const existing = this.reviewsByConceptBriefId.get(review.conceptBriefId);
+    this.reviewsByConceptBriefId.set(review.conceptBriefId, {
+      ...review,
+      revisionInstruction,
+      createdAt: existing?.createdAt ?? this.clock(),
+    });
+    return true;
   }
 
   snapshot(): Readonly<{

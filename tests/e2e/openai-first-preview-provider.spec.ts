@@ -15,7 +15,8 @@ import {
   type FirstPreviewProviderRequest,
   type FirstPreviewRuntimeInput,
 } from "../../lib/server/ai-sketch/first-preview-runtime";
-import { createMockNovoraDesignSpec } from "../../lib/server/ai-sketch/design-spec";
+import { buildFirstPreviewStructuredGenerationInput } from "../../lib/server/ai-sketch/first-preview-structured-input";
+import { ZODIAC_MOUSE_EYE_GEMSTONE_RULE, createMockNovoraDesignSpec } from "../../lib/server/ai-sketch/design-spec";
 import { createNovoraHandSketchInstructionFromDesignSpec } from "../../lib/server/ai-sketch/hand-sketch-instruction";
 import { FakeFirstPreviewProvider } from "../fixtures/ai-sketch/fake-first-preview-provider";
 import {
@@ -140,6 +141,48 @@ test.describe("server-only OpenAI first-preview adapter foundation", () => {
     expect(client.lastRequest).not.toHaveProperty("reference_images");
     expect(OPENAI_FIRST_PREVIEW_MODEL).toBe("gpt-image-2-2026-04-21");
     expect(OPENAI_FIRST_PREVIEW_TIMEOUT_MS).toBe(150_000);
+  });
+
+  test("vintage center-stone incident stays theme-free and keeps one coherent object", async () => {
+    const structured = buildFirstPreviewStructuredGenerationInput({
+      publicReference: PUBLIC_REFERENCE,
+      payload: { brief: {
+        pieceType: "ring",
+        structure: "ring_center_stone",
+        stoneLogic: "center_stone",
+        styleDirection: "vintage",
+        focalStoneType: "not_sure",
+        focalStoneColor: "not_sure",
+        focalStoneShape: "not_sure",
+        referenceImageCount: 0,
+      } },
+    });
+    if (structured.ok === false) throw new Error(JSON.stringify(structured));
+    const request = structuredClone(validRequest);
+    request.designSpec = structured.value.designSpec;
+    request.handSketchInstruction = structured.value.handSketchInstruction;
+    request.handSketchInstruction.negative_constraints.push(
+      `do not violate: ${ZODIAC_MOUSE_EYE_GEMSTONE_RULE}`,
+    );
+
+    const { client, result } = await runScenario("valid_1024_png", request);
+    expect(result.ok).toBe(true);
+    const prompt = client.lastRequest!.prompt;
+    expect(prompt).toContain("vintage");
+    expect(prompt).toContain("one center stone, characteristics to confirm");
+    expect(prompt).not.toMatch(/\b(mouse|mice|rat)\b/i);
+    expect(prompt).toContain("identical stone arrangement and orientation");
+    expect(prompt).toContain("setting type, prong count and attachment points");
+    expect(prompt).toContain("If an optional view cannot match, omit it");
+  });
+
+  test("an explicit customer motif survives removal of the legacy rule", async () => {
+    const request = structuredClone(validRequest);
+    request.handSketchInstruction.motif_instructions.motif_planning = ["a customer's requested mouse silhouette"];
+    const { client, result } = await runScenario("valid_1024_png", request);
+    expect(result.ok).toBe(true);
+    expect(client.lastRequest!.prompt).toContain("requested mouse silhouette");
+    expect(client.lastRequest!.prompt).not.toContain(ZODIAC_MOUSE_EYE_GEMSTONE_RULE);
   });
 
   test("uses a deep field allowlist and excludes identity, contact, notes, paths, and secrets", async () => {

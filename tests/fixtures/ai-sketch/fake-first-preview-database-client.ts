@@ -13,6 +13,7 @@ type Operation =
   | "findActiveJob"
   | "findJobByProviderRequestId"
   | "updateJob"
+  | "claimProviderDispatch"
   | "claimProviderRequestIdentity"
   | "insertOutput"
   | "findOutputById"
@@ -125,6 +126,21 @@ export class FakeFirstPreviewDatabaseClient implements FirstPreviewDatabaseClien
     return { data: { ...updated }, error: null };
   }
 
+  async claimProviderDispatch(id: string, actualCostMicros: number, updatedAt: string) {
+    if (this.failed("claimProviderDispatch")) return { data: null, error: FAKE_ERROR };
+    const job = this.jobs.get(id);
+    if (!job || job.status !== "processing" || job.actual_cost_micros !== null) {
+      return { data: null, error: null };
+    }
+    const updated = {
+      ...job,
+      actual_cost_micros: actualCostMicros,
+      updated_at: updatedAt,
+    } as FirstPreviewJobRow;
+    this.jobs.set(id, updated);
+    return { data: { ...updated }, error: null };
+  }
+
   async claimProviderRequestIdentity(id: string, requestId: string, updatedAt: string) {
     if (this.failed("claimProviderRequestIdentity")) return { data: null, error: FAKE_ERROR };
     const job = this.jobs.get(id);
@@ -205,6 +221,10 @@ export class FakeFirstPreviewDatabaseClient implements FirstPreviewDatabaseClien
       ai_sketch_output_id: String(row.ai_sketch_output_id),
       concept_brief_id: conceptBriefId,
       review_status: String(row.review_status),
+      revision_instruction:
+        typeof row.revision_instruction === "string"
+          ? row.revision_instruction
+          : null,
       created_at: "2026-07-22T00:00:30.000Z",
     };
     this.reviews.set(conceptBriefId, review);

@@ -9,6 +9,7 @@ import {
   FIRST_PREVIEW_CUSTOMER_ACCESS_MAX_LIFETIME_SECONDS,
   FIRST_PREVIEW_CUSTOMER_ACCESS_SCOPE,
   createFirstPreviewCustomerAccessProof,
+  verifyFirstPreviewCustomerAccessProof,
 } from "../../lib/server/ai-sketch/first-preview-customer-access-contract";
 import {
   createFirstPreviewCustomerAccessAuthorizerBinding,
@@ -251,7 +252,7 @@ test.describe("First Preview customer-access capability and authorizer", () => {
     expect(payload).not.toHaveProperty("outputId");
   });
 
-  test("authorizes an exact current-policy ready/current Brief, Output, and succeeded Job and permits replay only during lifetime", async () => {
+  test("authorizes an exact ready/current Brief, Output, and succeeded Job without a review row and permits replay only during lifetime", async () => {
     const state = harness();
     const proof = validProof();
     const first = await authorize(state, { accessProof: proof });
@@ -301,7 +302,7 @@ test.describe("First Preview customer-access capability and authorizer", () => {
       secure: true,
       sameSite: "strict",
       path: "/",
-      maxAge: 1800,
+      maxAge: 36_000,
     });
     expect(FIRST_PREVIEW_CUSTOMER_ACCESS_COOKIE_ATTRIBUTES).not.toHaveProperty(
       "domain",
@@ -316,6 +317,15 @@ test.describe("First Preview customer-access capability and authorizer", () => {
       nonce: NONCE,
     });
     expect(payload).not.toHaveProperty("outputId");
+  });
+
+  test("new proofs expire at ten hours, existing proof expiry stays unchanged", () => {
+    const input = { briefId: BRIEF_ID, publicReference: PUBLIC_REFERENCE, nonce: NONCE, issuedAt: NOW };
+    const proof = createFirstPreviewCustomerAccessProof(input, SECRET)!;
+    expect(verifyFirstPreviewCustomerAccessProof(proof, SECRET, NOW + 35_999)?.exp).toBe(NOW + 36_000);
+    expect(verifyFirstPreviewCustomerAccessProof(proof, SECRET, NOW + 36_000)).toBeNull();
+    const old = createFirstPreviewCustomerAccessProof({ ...input, expiresAt: NOW + 1800 }, SECRET)!;
+    expect(verifyFirstPreviewCustomerAccessProof(old, SECRET, NOW + 1800)).toBeNull();
   });
 
   test("rejects missing, malformed, forged, expired, future-issued, wrong-policy, excessive, and oversized proofs before database access", async () => {
@@ -472,6 +482,28 @@ test.describe("First Preview customer-access capability and authorizer", () => {
     expect(await authorize(randomOutput, {
       outputId: OTHER_OUTPUT_ID,
     })).toEqual({ authorized: false });
+  });
+
+  test("does not consult internal review state before initial customer asset access", async () => {
+    for (const reviewStatus of [
+      "draft_generated_internal_only",
+      "needs_revision",
+    ]) {
+      const state = harness();
+      let reviewLookupCount = 0;
+      Object.assign(state.database, {
+        async findReviewCandidates() {
+          reviewLookupCount += 1;
+          return {
+            data: [{ review_status: reviewStatus }],
+            error: null,
+          };
+        },
+      });
+
+      expect(await authorize(state)).toMatchObject({ authorized: true });
+      expect(reviewLookupCount).toBe(0);
+    }
   });
 
   test("rejects zero and duplicate Brief, Output, and Job candidates", async () => {

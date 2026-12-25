@@ -1,0 +1,509 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      (specifier === './sketchbook' ||
+        specifier === './style-archetypes' ||
+        specifier === './sketch-guardrails' ||
+        specifier === './trial-policy') &&
+      context.parentURL?.includes('/lib/studio/')
+    ) {
+      return next(`${specifier}.ts`, context);
+    }
+    return next(specifier, context);
+  },
+});
+
+const {
+  buildBriefFromDesignSpec,
+  detectExplicitCategorySmart,
+  detectExplicitToneFromText,
+  evaluateSpecReadiness,
+  extractDesignSpecFromConversation,
+} = await import('../lib/studio/design-spec.ts');
+const {
+  checkMemoryFixedWindow,
+  resetMemoryRateLimitBuckets,
+} = await import('../lib/studio/memory-window.ts');
+const { loadSketchbookPlates, matchSketchPlate } = await import('../lib/studio/sketchbook.ts');
+const {
+  buildStyleStarterMessage,
+  resolveSelectedStyles,
+  STYLE_ARCHETYPES,
+} = await import('../lib/studio/style-archetypes.ts');
+const {
+  auditPromptSelfConsistency,
+  buildGuardedSketchPrompt,
+  compileSketchBlueprint,
+  resolveCanonicalBrief,
+  toTraditionalChinese,
+} = await import('../lib/studio/sketch-guardrails.ts');
+const { parseVisionQaJson, shouldAutoRepairSketch } = await import('../lib/studio/sketch-qa.ts');
+const { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } = await import('../lib/studio/i18n.ts');
+const { stampNovoraLetterheadOnSketch } = await import('../lib/studio/brand-stamp.ts');
+const { default: sharp } = await import('sharp');
+const {
+  DEFAULT_SKETCH_QA_MODEL,
+  DEFAULT_STUDIO_CHAT_MODEL,
+  evaluateFreeTrialStatus,
+  resolveStudioChatModel,
+} = await import('../lib/studio/trial-policy.ts');
+
+test('all 18 style archetypes map to real 59-plate assets, support custom fusion, and have zero Simplified-only tokens', () => {
+  assert.equal(STYLE_ARCHETYPES.length, 18);
+  const plateIds = new Set(loadSketchbookPlates().map((p) => p.id));
+  for (const s of STYLE_ARCHETYPES) {
+    assert.ok(plateIds.has(s.previewPlateId), `Missing plate ${s.previewPlateId} for ${s.id}`);
+  }
+  const blend = resolveSelectedStyles(['mecha_armor', 'biker_gothic_silver']);
+  assert.equal(blend.length, 2);
+  assert.ok(buildStyleStarterMessage([], 'zh-TW', '蒸氣龐克齒輪').includes('蒸氣龐克齒輪'));
+  assert.ok(buildStyleStarterMessage(blend, 'en', 'Norse runes').includes('Norse runes'));
+
+  for (const rel of ['../lib/studio/style-archetypes.ts', '../lib/studio/i18n.ts']) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    for (const word of ['定制', '绘制', '联系', '确认', '免费', '注册', '登录', '账号', '运费', '关税', '隐私', '订阅', '订单', '坠饰', '手链', '耳饰', '机甲', '赛博']) {
+      assert.equal(src.includes(word), false, `Found Simplified-only token "${word}" in ${rel}`);
+    }
+  }
+});
+
+test('tennis bracelet 14K hidden diamond clasp locks 3-zone layout, karat, and strict locale script', () => {
+  const briefTw = {
+    title: '30分培育鑽石黃金網球手鏈',
+    category: 'bracelet',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '我想做一条 30分的培育钻石的网球手链 隐藏式开关 扣头镶钻 长度16.5cm 14k黄材质 字印 刻网站logo',
+    visualElements: '等徑培育鑽石連續排布，隱藏式鑽石扣頭，背面佩戴面刻網站logo字印。',
+  };
+  const bpTw = compileSketchBlueprint({ locale: 'zh-TW', brief: briefTw });
+  assert.equal(bpTw.lockedKaratToken, '14K');
+  assert.equal(bpTw.flags.hasDualSideDetails, true);
+  const promptTw = buildGuardedSketchPrompt({ locale: 'zh-TW', brief: briefTw, isRefinement: false, blueprint: bpTw });
+  assert.equal(/\b18K\b/i.test(promptTw), false);
+  assert.equal(auditPromptSelfConsistency(promptTw, bpTw).ok, true);
+
+  const briefEn = { ...briefTw, title: 'Tennis Bracelet', visualElements: '14K yellow gold tennis bracelet with uniform 0.30ct lab diamonds.' };
+  const bpEn = compileSketchBlueprint({ locale: 'en', brief: briefEn });
+  const promptEn = buildGuardedSketchPrompt({ locale: 'en', brief: briefEn, isRefinement: false, blueprint: bpEn });
+  assert.equal(/[\u4e00-\u9fff]/.test(promptEn), false);
+  assert.equal(auditPromptSelfConsistency(promptEn, bpEn).ok, true);
+});
+
+test('Vision QA parser gates critical defects and mailto builder encodes sketch details', () => {
+  const parsed = parseVisionQaJson('```json\n{"passed":false,"defects":[{"code":"MIXED_FRONT_BACK_STRIP","severity":"critical","summary":"mixed","fixInstruction":"flip 180"}]}\n```');
+  assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: parsed.defects, durationMs: 500 }), true);
+  assert.equal(shouldAutoRepairSketch({ audited: false, passed: true, defects: [], durationMs: 0 }), false);
+  const mailto = buildStudioMailtoUrl({ to: 'studio@novora.design', locale: 'en', sketchId: 'SKT-1234', title: 'Tennis Bracelet' });
+  assert.ok(mailto.startsWith('mailto:studio%40novora.design?'));
+  assert.ok(mailto.includes('SKT-1234'));
+});
+
+test('toTraditionalChinese normalizes common Simplified terms and studio-sketch reuses OPENAI_FIRST_PREVIEW_MODEL', () => {
+  const converted = toTraditionalChinese('钻石网球手链定制设计');
+  assert.equal(converted, '鑽石網球手鍊客製設計');
+  for (const ch of ['钻', '网', '链', '定', '设', '计']) {
+    assert.equal(converted.includes(ch), false, `Found Simplified char "${ch}" in "${converted}"`);
+  }
+
+  const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
+  assert.ok(routeSrc.includes('OPENAI_FIRST_PREVIEW_MODEL'), 'Expected studio-sketch route to reuse OPENAI_FIRST_PREVIEW_MODEL');
+  assert.equal(routeSrc.includes('gpt-image-2.6-sunburst'), false, 'Stale model default gpt-image-2.6-sunburst must be removed');
+});
+
+test('ring + western_sacred + custom wasteland style overrides stray corgi pendant brief and locks style DNA', () => {
+  const strayBrief = {
+    title: '柯基犬黃金墜飾概念稿',
+    category: 'pendant',
+    vibe: 'sculptural',
+    tone: 'warm_gold',
+    storySummary: '戒指',
+    visualElements: '戒指',
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    conversationText: '戒指',
+  };
+
+  const canonical = resolveCanonicalBrief({
+    locale: 'zh-TW',
+    brief: strayBrief,
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    conversationText: '戒指',
+  });
+  assert.equal(canonical.brief.category, 'ring');
+  assert.equal(canonical.brief.title.includes('柯基'), false);
+  assert.equal(canonical.brief.title.includes('墜飾'), false);
+  assert.ok(canonical.brief.title.includes('西式信仰'));
+  assert.ok(canonical.brief.title.includes('廢土風'));
+  assert.ok(canonical.brief.title.includes('戒指'));
+
+  const blueprint = compileSketchBlueprint({ locale: 'zh-TW', brief: canonical.brief });
+  assert.equal(blueprint.lockedCategory, 'ring');
+  assert.equal(blueprint.topology, 'ring_solitaire_or_fashion');
+  assert.ok(blueprint.rulesApplied.includes('PIECE_TYPE_LOCK'));
+  assert.ok(blueprint.rulesApplied.includes('STYLE_DNA_LOCK'));
+
+  const prompt = buildGuardedSketchPrompt({
+    locale: 'zh-TW',
+    brief: canonical.brief,
+    isRefinement: false,
+    blueprint,
+  });
+  assert.ok(prompt.includes('Piece type: ring (ring_solitaire_or_fashion)'));
+  assert.ok(prompt.includes('STRICT PIECE LOCK (RING ONLY)'));
+  assert.ok(prompt.includes('LOCKED STYLE DNA'));
+  assert.ok(/wasteland/i.test(prompt));
+  assert.equal(auditPromptSelfConsistency(prompt, blueprint).ok, true);
+
+  const plate = matchSketchPlate({ queryText: '戒指', category: 'pendant' });
+  assert.equal(plate.category, 'ring');
+
+  const qaBad = parseVisionQaJson(
+    '{"passed":false,"defects":[{"code":"WRONG_PIECE_TYPE_OR_MIXED_JEWELRY","severity":"critical","summary":"Drew pendant and ring","fixInstruction":"Draw only the ring."},{"code":"STYLE_DNA_MISSING","severity":"critical","summary":"Missing wasteland sacred relief","fixInstruction":"Apply distressed oxidized sacred wasteland metalwork."}]}',
+  );
+  assert.equal(qaBad?.defects.length, 2);
+  assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaBad.defects, durationMs: 600 }), true);
+});
+
+test('design-spec handles negations, smart tone inference, readiness gating, refinement override, and reference photo rule', () => {
+  assert.equal(detectExplicitCategorySmart('不要戒指，改成吊墜'), 'pendant');
+  assert.equal(detectExplicitCategorySmart('不要吊墜，我要戒指'), 'ring');
+  assert.equal(detectExplicitCategorySmart('先看項鍊，最後還是做戒指'), 'ring');
+  assert.equal(detectExplicitToneFromText('戒指', '廢土風'), 'cool_white');
+  assert.equal(detectExplicitToneFromText('14K 黃金廢土風戒指', '廢土風'), 'warm_gold');
+
+  const missingCat = extractDesignSpecFromConversation({
+    userMessages: ['喜歡暗黑神秘的感覺'],
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  assert.equal(evaluateSpecReadiness(missingCat, 1).ready, false);
+
+  const readySpec = extractDesignSpecFromConversation({
+    userMessages: ['戒指'],
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  assert.equal(evaluateSpecReadiness(readySpec, 1).ready, true);
+  assert.equal(buildBriefFromDesignSpec({ locale: 'zh-TW', spec: readySpec, userText: '戒指' }).tone, 'cool_white');
+
+  const baseBrief = {
+    title: '14K 黃金網球手鍊',
+    category: 'bracelet',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '14K 黃金 30分培育鑽石手鍊',
+    visualElements: '14K yellow gold tennis bracelet',
+  };
+  const refinedBp = compileSketchBlueprint({ locale: 'zh-TW', brief: baseBrief, refinementNote: '換成 18K 白金材質' });
+  assert.equal(refinedBp.lockedKaratToken, '18K');
+  assert.equal(refinedBp.metalPurityLock, '18K white gold');
+  const refinedPrompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief: baseBrief, refinementNote: '換成 18K 白金材質', isRefinement: true, blueprint: refinedBp });
+  assert.equal(auditPromptSelfConsistency(refinedPrompt, refinedBp).ok, true);
+
+  const refPrompt = buildGuardedSketchPrompt({
+    locale: 'en',
+    brief: { ...baseBrief, title: 'Wasteland Ring', category: 'ring', tone: 'cool_white', storySummary: 'Ring', visualElements: 'Ring' },
+    isRefinement: false,
+    hasReferenceImage: true,
+    blueprint: compileSketchBlueprint({
+      locale: 'en',
+      brief: { ...baseBrief, title: 'Wasteland Ring', category: 'ring', tone: 'cool_white', storySummary: 'Ring', visualElements: 'Ring' },
+    }),
+  });
+  assert.ok(refPrompt.includes('ATTACHED INSPIRATION PHOTO RULE'));
+
+  const uiSrc = readFileSync(new URL('../components/StudioPreDrawCard.tsx', import.meta.url), 'utf8');
+  for (const w of ['定制', '绘制', '联系', '确认', '免费', '坠饰', '手链', '耳饰', '机甲', '赛博']) {
+    assert.equal(uiSrc.includes(w), false, `Found Simplified-only token "${w}" in StudioPreDrawCard.tsx`);
+  }
+  const simpSpec = extractDesignSpecFromConversation({
+    userMessages: ['我想定制一条钻石手链'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+  });
+  const simpBrief = JSON.stringify(buildBriefFromDesignSpec({ locale: 'zh-TW', spec: simpSpec, userText: '我想定制一条钻石手链' }));
+  for (const w of ['定制', '手链', '钻石']) {
+    assert.equal(simpBrief.includes(w), false, `Found Simplified-only token "${w}" in buildBriefFromDesignSpec output`);
+  }
+});
+
+test('mixed-shape vine bracelet without hallmark request forbids unrequested NOVORA/14K stamp even if AI hallucinates one', () => {
+  const userMsg = '我想做一条手链 使用椭圆 公主方 水滴 圆形 雷帝恩 马眼 用藤蔓连接起来一条 16.5CM的 手链 14K黄材质 扣头用隐藏式侧开压力扣做开关';
+  const brief = {
+    title: '藤蔓多形寶石黃K金手鍊',
+    category: 'bracelet',
+    vibe: 'romantic',
+    tone: 'warm_gold',
+    storySummary: userMsg,
+    visualElements: '自然植藝 · 橢圓、公主方、水滴、圓形、雷帝恩、馬眼藤蔓連接',
+    conversationText: userMsg,
+    selectedStyles: ['botanical_nature'],
+    visualPromptEn: 'Mixed-shape vine bracelet in 14K yellow gold. Include engraved NOVORA 14K hallmark on the clasp back.',
+    sketchCallouts: ['14K 黃金藤蔓連接', '背面刻 NOVORA 14K 字印'],
+  };
+
+  const bp = compileSketchBlueprint({ locale: 'zh-TW', brief });
+  assert.equal(bp.flags.hasHallmarkOrLogo, false);
+  assert.equal(bp.topology, 'link_or_motif_bracelet');
+  assert.equal(bp.flags.uniformStoneSize, false);
+  assert.equal(bp.localizedCallouts.some((c) => /NOVORA|字印|hallmark/i.test(c)), false);
+
+  const prompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief, isRefinement: false, blueprint: bp });
+  assert.ok(prompt.includes('NO ENGRAVING / NO HALLMARK ON JEWELRY METAL'));
+  assert.equal(prompt.includes('ZONE 3'), false);
+  assert.equal(prompt.includes('engrave "NOVORA"'), false);
+  assert.equal(prompt.includes('Include engraved NOVORA 14K hallmark'), false);
+  assert.equal(auditPromptSelfConsistency(prompt, bp).ok, true);
+
+  const qaStamp = parseVisionQaJson(
+    '{"passed":false,"defects":[{"code":"UNREQUESTED_HALLMARK_STAMP","severity":"critical","summary":"Unrequested NOVORA 14K stamp on clasp","fixInstruction":"Keep clasp completely smooth and unengraved."}]}',
+  );
+  assert.equal(qaStamp?.defects[0].code, 'UNREQUESTED_HALLMARK_STAMP');
+  assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaStamp.defects, durationMs: 500 }), true);
+});
+
+test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, and robots disallows', () => {
+  resetMemoryRateLimitBuckets();
+  const base = 1_700_000_000_000;
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base }).allowed, true);
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 1000 }).allowed, true);
+  const blocked = checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 2000 });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSeconds >= 1);
+  // Resets cleanly after window expires.
+  assert.equal(checkMemoryFixedWindow({ key: 'k1', limit: 2, windowSeconds: 60, nowMs: base + 61_000 }).allowed, true);
+
+  for (const rel of [
+    '../app/api/studio-chat/route.ts',
+    '../app/api/studio-sketch/route.ts',
+    '../app/api/studio-inquiry/route.ts',
+    '../app/api/studio-shares/route.ts',
+    '../app/api/studio-shares/[shareId]/route.ts',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(src.includes('enforceStudioRateLimit'), `Missing enforceStudioRateLimit in ${rel}`);
+    assert.ok(src.includes('enforceJsonContentType'), `Missing enforceJsonContentType in ${rel}`);
+  }
+
+  const iconSvg = readFileSync(new URL('../app/icon.svg', import.meta.url), 'utf8');
+  assert.ok(iconSvg.includes('<svg') && iconSvg.includes('</svg>'));
+
+  const robotsSrc = readFileSync(new URL('../app/robots.ts', import.meta.url), 'utf8');
+  for (const blockedPath of ['/admin/', '/api/', '/share/', '/zh-TW/share/', '/design/preview/']) {
+    assert.ok(robotsSrc.includes(blockedPath), `robots.ts missing disallow for ${blockedPath}`);
+  }
+
+  // Email, terms, and primary CTA alignment checks
+  assert.equal(NOVORA_STUDIO_EMAIL, 'privacy@novora.design');
+  const defaultMailto = buildStudioMailtoUrl({ locale: 'en', sketchId: 'SKT-1234', title: 'Tennis Bracelet' });
+  assert.ok(defaultMailto.startsWith('mailto:privacy%40novora.design?'));
+
+  const termsSrc = readFileSync(new URL('../app/terms/page.tsx', import.meta.url), 'utf8');
+  assert.ok(termsSrc.includes('privacy@novora.design'));
+  assert.ok(termsSrc.includes('三次免費微調'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '订单']) {
+    assert.equal(termsSrc.includes(word), false, `Found Simplified-only token "${word}" in app/terms/page.tsx`);
+  }
+
+  const homeSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.ok(homeSrc.includes('NovoraHome') && homeSrc.includes('/novora/novora-wordmark.png'), 'app/page.tsx must render NovoraHome with wordmark');
+  const novoraHomeSrc = readFileSync(new URL('../components/NovoraHome.tsx', import.meta.url), 'utf8');
+  assert.ok(novoraHomeSrc.includes("localizePath('/studio', locale)"), 'NovoraHome.tsx primary CTA must point to /studio');
+  assert.ok(novoraHomeSrc.includes('id="how-it-works"') && novoraHomeSrc.includes('id="concept-vs-cad"'));
+  assert.ok(novoraHomeSrc.includes('7 天內享最多 3 份'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '注册', '登录', '账号', '订单', '手链', '坠饰']) {
+    assert.equal(novoraHomeSrc.includes(word), false, `Found Simplified-only token "${word}" in NovoraHome.tsx`);
+  }
+  for (const rel of [
+    '../public/novora/novora-wordmark.png',
+    '../public/novora/proof/solitaire-before.jpg',
+    '../public/novora/proof/solitaire-after.jpg',
+    '../public/novora/proof/sapphire-before.jpg',
+    '../public/novora/proof/sapphire-after.jpg',
+    '../public/novora/proof/pink-eternity-before.jpg',
+    '../public/novora/proof/pink-eternity-after.jpg',
+  ]) {
+    assert.ok(existsSync(new URL(rel, import.meta.url)), `Missing homepage asset ${rel}`);
+  }
+  const novoraHomeCss = readFileSync(new URL('../components/novora-home.module.css', import.meta.url), 'utf8');
+  assert.ok(novoraHomeSrc.includes('TurningLeafSegment') && novoraHomeSrc.includes('castShadow'));
+  for (const token of ['preserve-3d', 'backface-visibility', 'spineGutter', 'prefers-reduced-motion']) {
+    assert.ok(novoraHomeCss.includes(token), `novora-home.module.css missing 3D page-turn token ${token}`);
+  }
+  const studioCss = readFileSync(new URL('../components/studio-workspace.module.css', import.meta.url), 'utf8');
+  for (const token of ['--font-atelier-serif', '--font-atelier-script', '--font-klee-one', '--font-hand-script', 'resize: none', "data-locale='zh-TW'"]) {
+    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing option B typography token ${token}`);
+  }
+  assert.equal(existsSync(new URL('../components/PencilFrame.tsx', import.meta.url)), false, 'PencilFrame.tsx should be removed per Option B clean frame design');
+  const layoutSrc = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+  assert.ok(layoutSrc.includes('Marck_Script') && layoutSrc.includes('Klee_One'), 'layout.tsx must load Marck_Script and Klee_One for Option B');
+  const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(studioSrc.includes('pendingAuthResume: true'), 'StudioWorkspace must mark auth-gated drafts for resume');
+  assert.ok(studioSrc.includes('window.sessionStorage.removeItem(draftStorageKey)'), 'StudioWorkspace must clear draft after drawing or new mood');
+  const membershipSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+  assert.ok(membershipSrc.includes('?resume=1'), 'membership page must link back to studio with ?resume=1 when draft exists');
+  const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
+  assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
+});
+
+test('cost control: 7-day / 3-sketch free trial cap and gpt-4.1-mini chat routing with gpt-4.1 QA retained', () => {
+  assert.equal(DEFAULT_STUDIO_CHAT_MODEL, 'gpt-4.1-mini');
+  assert.equal(DEFAULT_SKETCH_QA_MODEL, 'gpt-4.1');
+  assert.equal(resolveStudioChatModel({}), 'gpt-4.1-mini');
+  assert.equal(resolveStudioChatModel({ OPENAI_MODEL: 'gpt-4.1' }), 'gpt-4.1-mini');
+  assert.equal(resolveStudioChatModel({ NOVORA_STUDIO_MODEL: 'gpt-4.1' }), 'gpt-4.1');
+
+  const chatSrc = readFileSync(new URL('../app/api/studio-chat/route.ts', import.meta.url), 'utf8');
+  assert.ok(chatSrc.includes('resolveStudioChatModel()'), 'studio-chat must use resolveStudioChatModel()');
+  const qaSrc = readFileSync(new URL('../lib/studio/sketch-qa.ts', import.meta.url), 'utf8');
+  assert.ok(qaSrc.includes("'gpt-4.1'"), 'sketch-qa must stay on gpt-4.1 for structural QA');
+
+  const t0 = Date.parse('2026-12-25T00:00:00.000Z');
+  const created = '2026-12-25T00:00:00.000Z';
+
+  // Day 1: 0 used, not used today -> eligible
+  const d1 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 0, usedFreeToday: false, nowMs: t0 });
+  assert.equal(d1.eligibleToday, true);
+  assert.equal(d1.reason, 'ready');
+  assert.equal(d1.freeRemainingTotal, 3);
+  assert.equal(d1.trialDaysRemaining, 7);
+
+  // Day 2: 1 used, already used today -> daily_limit
+  const d2 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 1, usedFreeToday: true, nowMs: t0 + 86_400_000 });
+  assert.equal(d2.eligibleToday, false);
+  assert.equal(d2.reason, 'daily_limit');
+  assert.equal(d2.freeRemainingTotal, 2);
+
+  // Day 4: 3 used, not used today -> trial_cap_reached
+  const d4 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 3, usedFreeToday: false, nowMs: t0 + 3 * 86_400_000 });
+  assert.equal(d4.eligibleToday, false);
+  assert.equal(d4.reason, 'trial_cap_reached');
+  assert.equal(d4.freeRemainingTotal, 0);
+
+  // Day 8: 0 used, not used today -> trial_expired
+  const d8 = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 0, usedFreeToday: false, nowMs: t0 + 7 * 86_400_000 });
+  assert.equal(d8.eligibleToday, false);
+  assert.equal(d8.reason, 'trial_expired');
+  assert.equal(d8.trialDaysRemaining, 0);
+  assert.equal(d8.freeRemainingTotal, 0);
+
+  // Owner test bypasses cap & expiration
+  const owner = evaluateFreeTrialStatus({ memberCreatedAt: created, usedFreeDaysCount: 10, usedFreeToday: true, isOwnerTest: true, nowMs: t0 + 30 * 86_400_000 });
+  assert.equal(owner.eligibleToday, true);
+  assert.equal(owner.reason, 'owner_unlimited');
+
+  const storeSrc = readFileSync(new URL('../lib/studio/server-store.ts', import.meta.url), 'utf8');
+  assert.ok(storeSrc.includes("'TRIAL_CAP_REACHED'"));
+  assert.ok(storeSrc.includes("'TRIAL_EXPIRED'"));
+
+  for (const rel of [
+    '../lib/studio/i18n.ts',
+    '../lib/studio/trial-policy.ts',
+    '../app/studio/page.tsx',
+    '../components/StudioWorkspace.tsx',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    for (const word of ['定制', '绘制', '联系', '确认', '免费', '注册', '登录', '账号', '运费', '关税', '隐私', '订阅', '订单', '坠饰', '手链', '耳饰', '机甲', '赛博']) {
+      assert.equal(src.includes(word), false, `Found Simplified-only token "${word}" in ${rel}`);
+    }
+  }
+});
+
+test('live QA regression: single-turn prompt respects hallmark negation and auto-locks free-text preset + custom styles', () => {
+  const prompt = '我想訂製一枚西式信仰結合廢土風的冷銀色戒指，不要任何字印';
+  const spec = extractDesignSpecFromConversation({
+    userMessages: [prompt],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+  });
+  assert.equal(spec.category, 'ring');
+  assert.equal(spec.tone, 'cool_white');
+  assert.ok(spec.selectedStyles.includes('western_sacred'));
+  assert.equal(spec.customStyle, '廢土風');
+  assert.ok(spec.specialDetails.includes('無字印 / 無刻字'));
+  assert.equal(spec.specialDetails.includes('刻字 / 字印'), false);
+
+  const readiness = evaluateSpecReadiness(spec, 1);
+  assert.equal(readiness.ready, true);
+  assert.equal(readiness.completedCount, 4);
+
+  // User dismissing auto-detected style removes it cleanly
+  const dismissedSpec = extractDesignSpecFromConversation({
+    userMessages: [prompt],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+    dismissedStyles: ['western_sacred'],
+    dismissedCustomStyle: true,
+  });
+  assert.equal(dismissedSpec.selectedStyles.includes('western_sacred'), false);
+  assert.equal(dismissedSpec.customStyle, '');
+
+  // Positive engraving request still records engraving
+  const engraveSpec = extractDesignSpecFromConversation({
+    userMessages: ['14K 黃金戒指，背面刻字印'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+  });
+  assert.equal(engraveSpec.specialDetails, '刻字 / 字印');
+});
+
+test('deterministic brand stamp applies transparent NOVORA wordmark onto top-left sketch margin with zero box', async () => {
+  const blankParchment = await sharp({
+    create: { width: 1024, height: 1024, channels: 4, background: { r: 250, g: 246, b: 238, alpha: 1 } },
+  }).png().toBuffer();
+
+  const stamped = await stampNovoraLetterheadOnSketch(blankParchment);
+  const { data, info } = await sharp(stamped).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 1024);
+  assert.equal(info.height, 1024);
+
+  // Check top-left letterhead band (x=43..258, y=37..100) has visibly stamped non-paper pixels
+  let inkPixels = 0;
+  for (let y = 37; y < 100; y++) {
+    for (let x = 43; x < 258; x++) {
+      const idx = (y * 1024 + x) * 4;
+      const diff = Math.abs(data[idx] - 250) + Math.abs(data[idx + 1] - 246) + Math.abs(data[idx + 2] - 238);
+      if (diff > 35) inkPixels += 1;
+    }
+  }
+  assert.ok(inkPixels > 250, `Expected >250 wordmark ink pixels in top-left margin, got ${inkPixels}`);
+
+  // Check far top-left corner (x=20, y=20) stays exact cream parchment (no grey rectangular box)
+  const cornerIdx = (20 * 1024 + 20) * 4;
+  assert.equal(data[cornerIdx], 250);
+  assert.equal(data[cornerIdx + 1], 246);
+  assert.equal(data[cornerIdx + 2], 238);
+
+  const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
+  assert.ok(routeSrc.includes('stampNovoraLetterheadOnSketch(finalBytes)'));
+  const nextCfg = readFileSync(new URL('../next.config.mjs', import.meta.url), 'utf8');
+  assert.ok(nextCfg.includes("'/api/studio-sketch'") && nextCfg.includes('novora-wordmark.png'));
+});
