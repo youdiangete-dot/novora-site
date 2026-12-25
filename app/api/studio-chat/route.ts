@@ -102,8 +102,9 @@ function buildSystemPrompt(
     '- As soon as you know piece type + vibe + tone/motif (or the client asks to draw), ALSO call `propose_sketch_brief`.',
     'BRIEF PRECISION RULE for `propose_sketch_brief`:',
     '- NEVER omit or alter exact metal purity (e.g. 14K vs 18K), stone carat/point size, length, uniform stone sizing, clasp style, or hallmark/logo location.',
-    '- Separate TWO opposite surfaces in `visualPromptEn`: OUTER / GEM-SETTING FACE (all uniform full-size diamonds including over a hidden clasp; ZERO logo/hallmark plaque) vs INNER / WEARING FACE (metal basket undersides / hollow culet back-holes + flat metal clasp back where any hallmark is engraved; ZERO inward-facing diamonds).',
-    '- Any hallmark close-up MUST flip the ENTIRE detail strip 180° onto its back wearing face — never mix front diamonds beside a back-side logo plate.',
+    '- OPT-IN HALLMARK RULE: NEVER add any engraved brand logo, hallmark, stamp, or karat engraving onto the jewelry metal UNLESS the client explicitly asks for engraving, logo, or hallmark (e.g., 字印 / 刻字 / 刻 logo / hallmark / engrave). If the client did NOT ask for it, keep the clasp and inner metal completely smooth, plain, and unengraved — do NOT mention any logo or hallmark in `visualPromptEn` or `sketchCallouts`.',
+    '- Separate TWO opposite surfaces in `visualPromptEn`: OUTER / GEM-SETTING FACE (all gemstones; ZERO logo/hallmark plaque) vs INNER / WEARING FACE (metal basket undersides / hollow culet back-holes + smooth plain flat metal clasp back; ZERO inward-facing diamonds). ONLY IF the client explicitly requested an engraving/hallmark, place it on the 180°-flipped inner wearing face.',
+    '- Any requested hallmark close-up MUST flip the ENTIRE detail strip 180° onto its back wearing face — never mix front diamonds beside a back-side logo plate.',
     locale === 'en'
       ? '- Write title, storySummary, visualElements, AND sketchCallouts (2–4 short labels) strictly in English.'
       : '- Write title, storySummary, visualElements, AND sketchCallouts (2–4 short labels) strictly in Traditional Chinese (繁體中文) with ZERO Simplified characters.',

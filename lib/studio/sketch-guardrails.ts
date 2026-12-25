@@ -16,6 +16,7 @@ export type SketchRuleId =
 
 export type SketchTopology =
   | 'tennis_line_bracelet'
+  | 'link_or_motif_bracelet'
   | 'bangle_cuff'
   | 'eternity_band'
   | 'ring_solitaire_or_fashion'
@@ -142,6 +143,7 @@ const METAL_COLOR_BY_TONE: Record<SketchBriefForGuard['tone'], string> = {
 
 const TOPOLOGY_LABELS: Record<SketchTopology, { en: string; tw: string }> = {
   tennis_line_bracelet: { en: 'Tennis / Line Bracelet', tw: '網球排鑽手鍊' },
+  link_or_motif_bracelet: { en: 'Link / Motif Bracelet', tw: '客製造型手鍊' },
   bangle_cuff: { en: 'Bangle / Cuff Bracelet', tw: '雕塑感手鐲' },
   eternity_band: { en: 'Eternity Band Ring', tw: '滿圈排鑽戒指' },
   ring_solitaire_or_fashion: { en: 'Bespoke Ring', tw: '客製戒指' },
@@ -213,13 +215,14 @@ function detectExactLengthSpec(hay: string): string | null {
 
 function classifyTopology(category: SketchBriefForGuard['category'], hay: string): SketchTopology {
   if (category === 'bracelet') {
-    if (/tennis|網球|网球|排鑽|排钻|鑽石手|钻石手|line\s+bracelet|eternity\s+bracelet/i.test(hay)) {
-      return 'tennis_line_bracelet';
-    }
     if (/bangle|cuff|手鐲|手镯/i.test(hay)) {
       return 'bangle_cuff';
     }
-    return 'tennis_line_bracelet';
+    const isMixedMotif = /藤蔓|多形|mixed[- ]?shape|水滴.*馬眼|橢圓.*公主方|椭圆.*公主方|馬眼.*水滴|princess.*pear|marquise.*pear/i.test(hay);
+    if (!isMixedMotif && /tennis|網球|网球|排鑽|排钻|滿鑽手|满钻手|line\s+bracelet|eternity\s+bracelet/i.test(hay)) {
+      return 'tennis_line_bracelet';
+    }
+    return 'link_or_motif_bracelet';
   }
   if (category === 'ring') {
     if (/eternity|滿圈|满圈|排戒|line\s+band/i.test(hay)) {
@@ -266,7 +269,8 @@ function buildLocalizedCalloutsAndCard(input: {
   const { locale, brief, topology, activeStyleLabels, metalPurityLock, lockedKaratToken, exactStoneSpec, exactLengthSpec, flags } = input;
   const fromBrief = (brief.sketchCallouts ?? [])
     .map((s) => (locale === 'zh-TW' ? toTraditionalChinese(s.trim()) : s.trim()))
-    .filter((s) => s.length > 0 && (locale === 'zh-TW' || !CJK_REGEX.test(s)));
+    .filter((s) => s.length > 0 && (locale === 'zh-TW' || !CJK_REGEX.test(s)))
+    .filter((s) => flags.hasHallmarkOrLogo || !/hallmark|logo|字印|刻印|刻字|\bnovora\b/i.test(s));
 
   const generated: string[] = [];
   if (locale === 'zh-TW') {
@@ -562,8 +566,13 @@ export function compileSketchBlueprint(input: {
   const hasDiamondClasp =
     /diamond[- ]set\s*clasp|clasp\s*with\s*diamond|stone[- ]covered\s*clasp|扣頭鑲鑽|扣头镶钻|扣鑲鑽|扣镶钻|隱藏式鑽石扣|隐藏式钻石扣/i.test(hay) ||
     (topology === 'tennis_line_bracelet' && hasHiddenClasp);
+  const clientAuthoredHay = effectiveBrief.conversationText?.trim()
+    ? [effectiveBrief.conversationText, input.refinementNote ?? ''].join(' | ').toLowerCase()
+    : [effectiveBrief.title, effectiveBrief.storySummary, effectiveBrief.visualElements, input.refinementNote ?? ''].join(' | ').toLowerCase();
+  const rejectsHallmark = /(?:不要|別刻|别刻|無|无|不刻|不用|去除|移除|no\s+|without\s+)(?:任何)?(?:字印|刻印|刻字|logo|品牌印記|hallmark|engrav)/i.test(clientAuthoredHay);
   const hasHallmarkOrLogo =
-    /hallmark|engrav|logo|stamp|字印|刻印|刻字|網站logo|网站logo|品牌印記|品牌印记/i.test(hay);
+    !rejectsHallmark &&
+    /hallmark|engrav|logo|stamp|字印|刻印|刻字|網站logo|网站logo|品牌印記|品牌印记/i.test(clientAuthoredHay);
   const uniformStoneSize =
     topology === 'tennis_line_bracelet' ||
     topology === 'eternity_band' ||
@@ -659,6 +668,13 @@ export function compileSketchBlueprint(input: {
       'CRITICAL 2D ERROR: Never draw a back-side engraved metal logo plate flanked on the left and right by front-facing diamonds on the same strip.',
     );
     preflightFixesApplied.push('Isolated hallmark engraving onto 180-degree flipped inner wearing face');
+  } else {
+    mandatoryConstraints.push(
+      'NO ENGRAVING / NO HALLMARK ON JEWELRY METAL: The client did NOT request any logo, hallmark, or engraving. Keep EVERY metal surface of the jewelry — including the clasp front, clasp underside, and inner band — 100% smooth, plain, and completely unengraved (ZERO "NOVORA", ZERO karat stamp, ZERO engraved text on the metal).',
+    );
+    forbiddenErrors.push(
+      'CRITICAL UNREQUESTED STAMP ERROR: Never engrave or stamp "NOVORA", karat purity numbers, or any logo/hallmark on the clasp or jewelry metal when the client did not ask for engraving.',
+    );
   }
 
   if (topology === 'earring_pair') {
@@ -759,7 +775,14 @@ export function buildGuardedSketchPrompt(input: {
 }): string {
   const safeStoryRaw = sanitizePromptText(input.brief.storySummary);
   const safeVisualRaw = sanitizePromptText(input.brief.visualElements);
-  const safeVisualEn = input.brief.visualPromptEn ? sanitizePromptText(input.brief.visualPromptEn) : '';
+  const safeVisualEnRaw = input.brief.visualPromptEn ? sanitizePromptText(input.brief.visualPromptEn) : '';
+  const safeVisualEn = !input.blueprint.flags.hasHallmarkOrLogo && safeVisualEnRaw
+    ? safeVisualEnRaw
+        .split(/(?<=[.!?;])\s+/)
+        .filter((s) => !/hallmark|engrav|\blogo\b|\bstamp\b|字印|刻印|刻字|\bnovora\b/i.test(s))
+        .join(' ')
+        .trim()
+    : safeVisualEnRaw;
   const safeRefineRaw = input.refinementNote ? sanitizePromptText(input.refinementNote) : '';
 
   const safeStory = input.locale === 'zh-TW'
@@ -777,9 +800,12 @@ export function buildGuardedSketchPrompt(input: {
     : `${METAL_COLOR_BY_TONE[input.brief.tone]} tones`;
 
   const purityExample = input.blueprint.lockedKaratToken ?? 'karat hallmark';
+  const paperMarkClause = input.blueprint.flags.hasHallmarkOrLogo
+    ? 'Place ONE refined signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper only, completely separate from any jewelry hallmark.'
+    : 'Place ONE subtle signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper sheet only (ZERO text or logo stamped on the jewelry metal itself).';
   const langNote = input.locale === 'zh-TW'
-    ? `STRICT LANGUAGE LOCK (TRADITIONAL CHINESE ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in Traditional Chinese (繁體中文). ZERO Simplified Chinese characters and ZERO English descriptive sentences (only the "NOVORA" brand mark, metal purity code like ${purityExample}, and units like ct/cm may use Latin characters). Place ONE refined signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper only, completely separate from any jewelry hallmark.`
-    : 'STRICT LANGUAGE LOCK (ENGLISH ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in English. ZERO Chinese characters anywhere on the paper. Place ONE refined signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper only, completely separate from any jewelry hallmark.';
+    ? `STRICT LANGUAGE LOCK (TRADITIONAL CHINESE ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in Traditional Chinese (繁體中文). ZERO Simplified Chinese characters and ZERO English descriptive sentences (only the "NOVORA" brand mark, metal purity code like ${purityExample}, and units like ct/cm may use Latin characters). ${paperMarkClause}`
+    : `STRICT LANGUAGE LOCK (ENGLISH ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in English. ZERO Chinese characters anywhere on the paper. ${paperMarkClause}`;
 
   return [
     'Editorial bespoke fine jewelry hand-drawn concept sketch sheet on warm archival ivory cotton paper (#faf9f7).',
@@ -843,6 +869,8 @@ export function auditPromptSelfConsistency(
   }
   if (blueprint.flags.hasHallmarkOrLogo && (!lower.includes('180°') || !lower.includes('wearing'))) {
     conflicts.push('MISSING_BACKSIDE_180_SEPARATION');
+  } else if (!blueprint.flags.hasHallmarkOrLogo && !prompt.includes('NO ENGRAVING / NO HALLMARK ON JEWELRY METAL')) {
+    conflicts.push('MISSING_NO_UNREQUESTED_STAMP_GUARD');
   }
   if (blueprint.topology === 'tennis_line_bracelet') {
     if (!lower.includes('never draw small or large diamonds facing inward')) conflicts.push('MISSING_INNER_ARC_GUARD');

@@ -227,3 +227,38 @@ test('design-spec handles negations, smart tone inference, readiness gating, ref
     assert.equal(simpBrief.includes(w), false, `Found Simplified-only token "${w}" in buildBriefFromDesignSpec output`);
   }
 });
+
+test('mixed-shape vine bracelet without hallmark request forbids unrequested NOVORA/14K stamp even if AI hallucinates one', () => {
+  const userMsg = '我想做一条手链 使用椭圆 公主方 水滴 圆形 雷帝恩 马眼 用藤蔓连接起来一条 16.5CM的 手链 14K黄材质 扣头用隐藏式侧开压力扣做开关';
+  const brief = {
+    title: '藤蔓多形寶石黃K金手鍊',
+    category: 'bracelet',
+    vibe: 'romantic',
+    tone: 'warm_gold',
+    storySummary: userMsg,
+    visualElements: '自然植藝 · 橢圓、公主方、水滴、圓形、雷帝恩、馬眼藤蔓連接',
+    conversationText: userMsg,
+    selectedStyles: ['botanical_nature'],
+    visualPromptEn: 'Mixed-shape vine bracelet in 14K yellow gold. Include engraved NOVORA 14K hallmark on the clasp back.',
+    sketchCallouts: ['14K 黃金藤蔓連接', '背面刻 NOVORA 14K 字印'],
+  };
+
+  const bp = compileSketchBlueprint({ locale: 'zh-TW', brief });
+  assert.equal(bp.flags.hasHallmarkOrLogo, false);
+  assert.equal(bp.topology, 'link_or_motif_bracelet');
+  assert.equal(bp.flags.uniformStoneSize, false);
+  assert.equal(bp.localizedCallouts.some((c) => /NOVORA|字印|hallmark/i.test(c)), false);
+
+  const prompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief, isRefinement: false, blueprint: bp });
+  assert.ok(prompt.includes('NO ENGRAVING / NO HALLMARK ON JEWELRY METAL'));
+  assert.equal(prompt.includes('ZONE 3'), false);
+  assert.equal(prompt.includes('engrave "NOVORA"'), false);
+  assert.equal(prompt.includes('Include engraved NOVORA 14K hallmark'), false);
+  assert.equal(auditPromptSelfConsistency(prompt, bp).ok, true);
+
+  const qaStamp = parseVisionQaJson(
+    '{"passed":false,"defects":[{"code":"UNREQUESTED_HALLMARK_STAMP","severity":"critical","summary":"Unrequested NOVORA 14K stamp on clasp","fixInstruction":"Keep clasp completely smooth and unengraved."}]}',
+  );
+  assert.equal(qaStamp?.defects[0].code, 'UNREQUESTED_HALLMARK_STAMP');
+  assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaStamp.defects, durationMs: 500 }), true);
+});

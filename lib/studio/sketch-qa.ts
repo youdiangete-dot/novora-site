@@ -3,6 +3,7 @@ import type { CompiledSketchBlueprint } from './sketch-guardrails';
 export type SketchQaDefectCode =
   | 'WRONG_PIECE_TYPE_OR_MIXED_JEWELRY'
   | 'STYLE_DNA_MISSING'
+  | 'UNREQUESTED_HALLMARK_STAMP'
   | 'INNER_ARC_GEMS'
   | 'MIXED_FRONT_BACK_STRIP'
   | 'LOGO_ON_GEM_FACE'
@@ -30,6 +31,7 @@ export type SketchVisionQaResult = {
 const VALID_CODES = new Set<SketchQaDefectCode>([
   'WRONG_PIECE_TYPE_OR_MIXED_JEWELRY',
   'STYLE_DNA_MISSING',
+  'UNREQUESTED_HALLMARK_STAMP',
   'INNER_ARC_GEMS',
   'MIXED_FRONT_BACK_STRIP',
   'LOGO_ON_GEM_FACE',
@@ -115,13 +117,16 @@ export async function auditSketchImageStructure(input: {
     '1. INNER_ARC_GEMS (CRITICAL): On a 3/4 oval bracelet/ring loop, does the far back INNER arc (facing skin) show diamonds facing inward toward the wrist/finger?',
     '2. MIXED_FRONT_BACK_STRIP (CRITICAL): Does any close-up detail strip show front-facing diamonds flanking a back-side engraved metal logo plate ("NOVORA" or karat) on the same plane?',
     '3. LOGO_ON_GEM_FACE (CRITICAL): Is an engraved brand logo or blank plain metal rectangle stamped on the OUTER gemstone face interrupting a continuous diamond line? (Ignore the subtle paper corner watermark NOVORA signature.)',
+    !input.blueprint.flags.hasHallmarkOrLogo
+      ? '3b. UNREQUESTED_HALLMARK_STAMP (CRITICAL): The client did NOT request any hallmark, logo, or engraving on the jewelry. Is "NOVORA", a karat stamp ("14K"/"18K"), or any engraved text/logo stamped onto the jewelry clasp or metal body? (Ignore the subtle paper corner watermark; ONLY inspect the jewelry metal itself.) If yes, mark critical with fixInstruction: "Erase all engraved text, NOVORA logo, and karat stamps from the jewelry clasp and metal surfaces; keep the metal completely smooth and unengraved."'
+      : '3b. UNREQUESTED_HALLMARK_STAMP: Client requested hallmark/engraving, so properly placed inner-face engraving is allowed.',
     '4. BROKEN_STONE_UNIFORMITY (CRITICAL): If uniform stone continuity over a hidden diamond clasp was requested, are clasp stones conspicuously tiny dots, missing, or replaced by plain gold?',
     '5. KARAT_OR_CALLOUT_CONTRADICTION: Does a callout arrow contradict what is drawn at its tip, show a wrong karat label, or include any price / dollar amount?',
     input.locale === 'en'
       ? '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are there ANY Chinese characters anywhere on this English sketch sheet?'
       : '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are handwritten detail annotations written in English prose instead of Traditional Chinese (繁體中文), OR do they contain Simplified Chinese characters instead of Traditional Chinese?',
     'Respond with ONLY valid JSON (no markdown):',
-    '{"passed": boolean, "defects": [{"code": "WRONG_PIECE_TYPE_OR_MIXED_JEWELRY"|"STYLE_DNA_MISSING"|"INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
+    '{"passed": boolean, "defects": [{"code": "WRONG_PIECE_TYPE_OR_MIXED_JEWELRY"|"STYLE_DNA_MISSING"|"UNREQUESTED_HALLMARK_STAMP"|"INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
   ].join('\n');
 
   try {
