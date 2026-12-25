@@ -118,9 +118,9 @@ test('toTraditionalChinese normalizes common Simplified terms and studio-sketch 
     assert.equal(converted.includes(ch), false, `Found Simplified char "${ch}" in "${converted}"`);
   }
 
-  const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
-  assert.ok(routeSrc.includes('OPENAI_FIRST_PREVIEW_MODEL'), 'Expected studio-sketch route to reuse OPENAI_FIRST_PREVIEW_MODEL');
-  assert.equal(routeSrc.includes('gpt-image-2.6-sunburst'), false, 'Stale model default gpt-image-2.6-sunburst must be removed');
+  const pipeSrc = readFileSync(new URL('../lib/studio/sketch-pipeline.ts', import.meta.url), 'utf8');
+  assert.ok(pipeSrc.includes('OPENAI_FIRST_PREVIEW_MODEL'), 'Expected sketch-pipeline to reuse OPENAI_FIRST_PREVIEW_MODEL');
+  assert.equal(pipeSrc.includes('gpt-image-2.6-sunburst'), false, 'Stale model default gpt-image-2.6-sunburst must be removed');
 });
 
 test('ring + western_sacred + custom wasteland style overrides stray corgi pendant brief and locks style DNA', () => {
@@ -510,8 +510,8 @@ test('deterministic brand stamp applies transparent NOVORA wordmark onto top-lef
   assert.equal(data[cornerIdx + 1], 246);
   assert.equal(data[cornerIdx + 2], 238);
 
-  const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
-  assert.ok(routeSrc.includes('stampNovoraLetterheadOnSketch(finalBytes)'));
+  const pipeSrc = readFileSync(new URL('../lib/studio/sketch-pipeline.ts', import.meta.url), 'utf8');
+  assert.ok(pipeSrc.includes('stampNovoraLetterheadOnSketch(finalBytes)'));
   const nextCfg = readFileSync(new URL('../next.config.mjs', import.meta.url), 'utf8');
   assert.ok(nextCfg.includes("'/api/studio-sketch'") && nextCfg.includes('novora-wordmark.png'));
 });

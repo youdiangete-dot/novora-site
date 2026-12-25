@@ -1,0 +1,397 @@
+import assert from 'node:assert/strict';
+import { createCipheriv, createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      specifier === '../server/supabase' ||
+      specifier === './server-store' ||
+      specifier === 'server-only'
+    ) {
+      return { url: `data:text/javascript,//stub:${encodeURIComponent(specifier)}`, shortCircuit: true };
+    }
+    if (
+      (specifier === './pricing' ||
+        specifier === './style-archetypes' ||
+        specifier === './pack-store' ||
+        specifier === './paid-credit') &&
+      context.parentURL?.includes('/lib/studio/')
+    ) {
+      return next(`${specifier}.ts`, context);
+    }
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url.startsWith('data:text/javascript,//stub:')) {
+      const key = decodeURIComponent(url.slice('data:text/javascript,//stub:'.length));
+      if (key === '../server/supabase') {
+        return {
+          format: 'module',
+          source: 'export function createSupabaseAdminClientOrNull() { return null; }',
+          shortCircuit: true,
+        };
+      }
+      if (key === './server-store') {
+        return {
+          format: 'module',
+          source: 'export async function finalizeStudioAllowance() {}',
+          shortCircuit: true,
+        };
+      }
+      return { format: 'module', source: 'export default {};', shortCircuit: true };
+    }
+    return next(url, context);
+  },
+});
+
+const { findStudioPackSku, isStudioPackMemberAllowed } = await import('../lib/studio/pack-catalog.ts');
+const { createNewebPayPackAdapter } = await import('../lib/studio/newebpay-pack.ts');
+const { createInMemoryStudioPackLedger } = await import('../lib/studio/pack-store.ts');
+const { createInMemorySketchJobStore } = await import('../lib/studio/sketch-jobs.ts');
+
+const TEST_KEY = '12345678901234567890123456789012'; // 32 ASCII bytes
+const TEST_IV = '1234567890123456'; // 16 ASCII bytes
+const TEST_MERCHANT = 'MS999999999';
+
+function buildSignedNewebPayNotice({
+  merchantId = TEST_MERCHANT,
+  merchantOrderNo,
+  amt,
+  tradeNo = '2612250000012345',
+  status = 'SUCCESS',
+  respondCode = '00',
+  paymentType = 'CREDIT',
+  key = TEST_KEY,
+  iv = TEST_IV,
+}) {
+  const payload = JSON.stringify({
+    Status: status,
+    Message: status === 'SUCCESS' ? '授權成功' : '授權失敗',
+    Result: {
+      MerchantID: merchantId,
+      Amt: amt,
+      TradeNo: tradeNo,
+      MerchantOrderNo: merchantOrderNo,
+      PaymentType: paymentType,
+      RespondCode: respondCode,
+      PaymentMethod: 'CREDIT',
+    },
+  });
+  const cipher = createCipheriv('aes-256-cbc', Buffer.from(key), Buffer.from(iv));
+  const tradeInfo = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]).toString('hex');
+  const tradeSha = createHash('sha256')
+    .update(`HashKey=${key}&${tradeInfo}&HashIV=${iv}`, 'utf8')
+    .digest('hex')
+    .toUpperCase();
+  return new TextEncoder().encode(
+    new URLSearchParams({
+      Status: status,
+      MerchantID: merchantId,
+      Version: '2.3',
+      EncryptType: '0',
+      TradeInfo: tradeInfo,
+      TradeSha: tradeSha,
+    }).toString(),
+  );
+}
+
+test('Scenario 1 (Normal): multi-SKU NewebPay round-trip, repeat purchase, unit-by-unit deduction, and async job lifecycle', async () => {
+  const adapter = createNewebPayPackAdapter({
+    merchantId: TEST_MERCHANT,
+    hashKey: TEST_KEY,
+    hashIv: TEST_IV,
+    shopOrigin: 'https://www.novora.design',
+    callbackOrigin: 'https://www.novora.design',
+  });
+
+  // Check Option B TWD SKUs encrypt and verify cleanly across NT$99 / NT$229 / NT$329.
+  for (const skuId of ['studio-pack-1-twd', 'studio-pack-3-twd', 'studio-pack-5-twd']) {
+    const sku = findStudioPackSku(skuId);
+    assert.ok(sku && sku.currency === 'TWD' && sku.amountTwd);
+    const orderId = randomUUID();
+    const ref = `NP${randomUUID().replace(/-/g, '').slice(0, 18).toUpperCase()}`;
+    const post = adapter.createHostedPost({
+      orderId,
+      providerRef: ref,
+      amountTwd: sku.amountTwd,
+      itemDesc: sku.itemDesc,
+      locale: 'zh-TW',
+      now: 1798200000000,
+    });
+    assert.equal(post.action, 'https://core.newebpay.com/MPG/mpg_gateway');
+    assert.equal(post.fields.MerchantID, TEST_MERCHANT);
+    assert.equal(post.fields.Version, '2.3');
+
+    const notice = adapter.readNotice(
+      buildSignedNewebPayNotice({ merchantOrderNo: ref, amt: sku.amountTwd, tradeNo: `TX${sku.amountTwd}999` }),
+    );
+    assert.deepEqual(notice, {
+      state: 'paid',
+      merchantId: TEST_MERCHANT,
+      providerRef: ref,
+      transactionId: `TX${sku.amountTwd}999`,
+      amountTwd: sku.amountTwd,
+      currency: 'TWD',
+    });
+  }
+
+  // Repeat purchase by the SAME member: 3-pack (NT$229) + 1-pack (NT$99) = 4 total units.
+  const ledger = createInMemoryStudioPackLedger();
+  const memberA = randomUUID();
+  const o3 = ledger.createPendingOrder({
+    memberId: memberA,
+    provider: 'newebpay',
+    environment: 'production',
+    sku: 'studio-pack-3-twd',
+    currency: 'TWD',
+    amountMinor: 22900,
+    unitsGranted: 3,
+    locale: 'zh-TW',
+  });
+  const o1 = ledger.createPendingOrder({
+    memberId: memberA,
+    provider: 'newebpay',
+    environment: 'production',
+    sku: 'studio-pack-1-twd',
+    currency: 'TWD',
+    amountMinor: 9900,
+    unitsGranted: 1,
+    locale: 'zh-TW',
+  });
+
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: o3.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-ORDER-3',
+      amountMinor: 22900,
+      currency: 'TWD',
+    }),
+    'credited',
+  );
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: o1.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-ORDER-1',
+      amountMinor: 9900,
+      currency: 'TWD',
+    }),
+    'credited',
+  );
+  assert.equal(ledger.countAvailableUnits(memberA, 'production'), 4);
+
+  // Unit-by-unit deduction: 4 -> 3 -> 2 -> 1 -> 0 -> null
+  for (let remaining = 3; remaining >= 0; remaining -= 1) {
+    const reserved = ledger.reserveUnit(memberA, 'production');
+    assert.ok(reserved);
+    assert.equal(ledger.countAvailableUnits(memberA, 'production'), remaining);
+    assert.equal(ledger.settleUnit(reserved.usageId, 'used'), true);
+  }
+  assert.equal(ledger.reserveUnit(memberA, 'production'), null);
+  assert.equal(ledger.countAvailableUnits(memberA, 'production'), 0);
+
+  // Async job lifecycle progression.
+  let clock = 1000;
+  const jobs = createInMemorySketchJobStore({ now: () => clock });
+  const { job, reused } = jobs.createOrReuse({
+    memberId: memberA,
+    idempotencyKey: 'draw-req-001',
+    locale: 'zh-TW',
+    reservation: { kind: 'daily_free', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, attemptId: 'a1', usedFreeToday: true },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Test Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  });
+  assert.equal(reused, false);
+  assert.equal(job.status, 'queued');
+  jobs.setStage(job.jobId, 'generating', 1);
+  jobs.setStage(job.jobId, 'qa', 2);
+  jobs.setStage(job.jobId, 'stamping', 3);
+  jobs.complete(job.jobId, { sketchId: 'SKT-1', rootSketchId: 'SKT-1', assetId: randomUUID(), assetUrl: '/api/studio-assets/1' });
+  const done = await jobs.getForMember(memberA, job.jobId);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.result.sketchId, 'SKT-1');
+});
+
+test('Scenario 2 (Failure recovery & idempotency): tamper reject, duplicate notify, double refund guard, stale timeout, duplicate submit', async () => {
+  const adapter = createNewebPayPackAdapter({
+    merchantId: TEST_MERCHANT,
+    hashKey: TEST_KEY,
+    hashIv: TEST_IV,
+    shopOrigin: 'https://www.novora.design',
+    callbackOrigin: 'https://www.novora.design',
+  });
+  const tampered = buildSignedNewebPayNotice({ merchantOrderNo: 'NP123', amt: 229 }).slice();
+  // Flip a byte inside TradeInfo/TradeSha
+  tampered[tampered.length - 1] = tampered[tampered.length - 1] ^ 1;
+  assert.equal(adapter.readNotice(tampered), null);
+
+  const ledger = createInMemoryStudioPackLedger();
+  const member = randomUUID();
+  const order = ledger.createPendingOrder({
+    memberId: member,
+    provider: 'newebpay',
+    environment: 'production',
+    sku: 'studio-pack-3-twd',
+    currency: 'TWD',
+    amountMinor: 22900,
+    unitsGranted: 3,
+    locale: 'zh-TW',
+  });
+
+  // Wrong amount rejected
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: order.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-BAD-AMT',
+      amountMinor: 9900,
+      currency: 'TWD',
+    }),
+    'rejected',
+  );
+  assert.equal(ledger.countAvailableUnits(member, 'production'), 0);
+
+  // Valid settlement, then duplicate webhook returns 'duplicate', different tx returns 'conflict'
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: order.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-VALID-1',
+      amountMinor: 22900,
+      currency: 'TWD',
+    }),
+    'credited',
+  );
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: order.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-VALID-1',
+      amountMinor: 22900,
+      currency: 'TWD',
+    }),
+    'duplicate',
+  );
+  assert.equal(
+    ledger.settlePayment({
+      merchantOrderRef: order.merchantOrderRef,
+      provider: 'newebpay',
+      environment: 'production',
+      transactionId: 'TX-OTHER-2',
+      amountMinor: 22900,
+      currency: 'TWD',
+    }),
+    'conflict',
+  );
+
+  // Reserve 1 unit, fail, refund, then verify double refund is strictly idempotent.
+  const reserved = ledger.reserveUnit(member, 'production');
+  assert.equal(ledger.countAvailableUnits(member, 'production'), 2);
+  assert.equal(ledger.settleUnit(reserved.usageId, 'returned'), true);
+  assert.equal(ledger.countAvailableUnits(member, 'production'), 3);
+  assert.equal(ledger.settleUnit(reserved.usageId, 'returned'), false);
+  assert.equal(ledger.countAvailableUnits(member, 'production'), 3);
+
+  // Stale job auto-recovery refunds strictly ONCE + duplicate submit reuses same job.
+  let clock = 1_000_000;
+  let refundCount = 0;
+  const jobs = createInMemorySketchJobStore({
+    now: () => clock,
+    onRefund: () => { refundCount += 1; },
+  });
+  const first = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'idem-same-click',
+    locale: 'zh-TW',
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: order.orderId, usageId: 'u1', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Test', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  });
+  const dup = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'idem-same-click',
+    locale: 'zh-TW',
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: order.orderId, usageId: 'u2', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Test', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  });
+  assert.equal(dup.reused, true);
+  assert.equal(dup.job.jobId, first.job.jobId);
+
+  // Advance clock past 210s stale timeout
+  clock += 220_000;
+  const recovered = await jobs.getForMember(member, first.job.jobId);
+  assert.equal(recovered.status, 'failed');
+  assert.equal(recovered.errorCode, 'JOB_TIMEOUT');
+  assert.equal(recovered.refunded, true);
+  assert.equal(refundCount, 1);
+
+  // Polling again must NOT trigger a second refund.
+  await jobs.getForMember(member, first.job.jobId);
+  assert.equal(refundCount, 1);
+});
+
+test('Scenario 3 (Cross-account isolation & concurrency): no cross-member read, no over-deduct, USD separated from TWD NewebPay', async () => {
+  const memberA = randomUUID();
+  const memberB = randomUUID();
+  const ledger = createInMemoryStudioPackLedger();
+  const orderA = ledger.createPendingOrder({
+    memberId: memberA,
+    provider: 'newebpay',
+    environment: 'production',
+    sku: 'studio-pack-1-twd',
+    currency: 'TWD',
+    amountMinor: 9900,
+    unitsGranted: 1,
+    locale: 'zh-TW',
+  });
+  ledger.settlePayment({
+    merchantOrderRef: orderA.merchantOrderRef,
+    provider: 'newebpay',
+    environment: 'production',
+    transactionId: 'TX-ISO-1',
+    amountMinor: 9900,
+    currency: 'TWD',
+  });
+
+  // Member B cannot inspect Member A's order or reserve Member A's unit.
+  assert.equal(ledger.getOrderForMember(memberB, orderA.orderId), null);
+  assert.equal(ledger.reserveUnit(memberB, 'production'), null);
+
+  // Concurrent reservation race on 1-unit order: strictly 1 succeeds, 4 return null.
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => Promise.resolve(ledger.reserveUnit(memberA, 'production'))),
+  );
+  const winners = results.filter(Boolean);
+  assert.equal(winners.length, 1);
+  assert.equal(ledger.countAvailableUnits(memberA, 'production'), 0);
+
+  // Member B cannot read Member A's async sketch job.
+  const jobs = createInMemorySketchJobStore();
+  const jobA = jobs.createOrReuse({
+    memberId: memberA,
+    idempotencyKey: 'job-iso-a',
+    locale: 'en',
+    reservation: { kind: 'daily_free', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, attemptId: 'a', usedFreeToday: true },
+    requestPayload: { locale: 'en', brief: { title: 'A', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  assert.equal(await jobs.getForMember(memberB, jobA.jobId), null);
+  assert.ok(await jobs.getForMember(memberA, jobA.jobId));
+
+  // Allowlist helper & USD checkout separation guard.
+  assert.equal(isStudioPackMemberAllowed('tester@example.com', { NOVORA_STUDIO_PACK_ALLOWLIST_EMAILS: 'vip@example.com, tester@example.com' }), true);
+  assert.equal(isStudioPackMemberAllowed('other@example.com', { NOVORA_STUDIO_PACK_ALLOWLIST_EMAILS: 'vip@example.com' }), false);
+
+  const checkoutSrc = readFileSync(new URL('../app/api/studio-packs/checkout/route.ts', import.meta.url), 'utf8');
+  assert.ok(checkoutSrc.includes("if (pack.currency === 'USD')") && checkoutSrc.includes('USD_CHECKOUT_COMING_SOON'));
+
+  const sqlSrc = readFileSync(new URL('../supabase/migrations/20261225000002_studio_stage2_jobs_and_credits.sql', import.meta.url), 'utf8');
+  assert.ok(sqlSrc.includes('drop index if exists public.novora_credit_attempt_active_order;'));
+  assert.ok(sqlSrc.includes('novora_studio_pack_orders') && sqlSrc.includes('novora_studio_sketch_jobs'));
+});

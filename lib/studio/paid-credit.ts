@@ -11,7 +11,9 @@ export type GrantedPaidOrder = {
 export interface PaidCreditLedgerDriver {
   listGrantedOrders(memberId: string, environment: PaidCreditEnvironment): Promise<GrantedPaidOrder[]>;
   listActiveOrderIds(orderIds: string[]): Promise<Set<string>>;
+  countActiveAttemptsByOrder?(orderIds: string[]): Promise<Map<string, number>>;
   tryInsertReservedAttempt(input: { attemptId: string; orderId: string }): Promise<'reserved' | 'conflict'>;
+  tryReserveViaAtomicRpc?(memberId: string, environment: PaidCreditEnvironment, attemptId: string): Promise<string | null | 'missing_rpc'>;
   settleAttempt(input: { attemptId: string; state: 'used' | 'returned' }): Promise<boolean>;
 }
 
@@ -51,7 +53,17 @@ export function createStudioPaidCreditManager(
     ): Promise<number> {
       const granted = await driver.listGrantedOrders(memberId, environment);
       if (granted.length === 0) return 0;
-      const activeIds = await driver.listActiveOrderIds(granted.map((g) => g.orderId));
+      const orderIds = granted.map((g) => g.orderId);
+      if (driver.countActiveAttemptsByOrder) {
+        const activeCounts = await driver.countActiveAttemptsByOrder(orderIds);
+        let total = 0;
+        for (const order of granted) {
+          const used = activeCounts.get(order.orderId) ?? 0;
+          total += Math.max(0, order.units - used);
+        }
+        return total;
+      }
+      const activeIds = await driver.listActiveOrderIds(orderIds);
       let total = 0;
       for (const order of granted) {
         if (!activeIds.has(order.orderId) && order.units > 0) {
@@ -65,12 +77,36 @@ export function createStudioPaidCreditManager(
       memberId: string,
       environment: PaidCreditEnvironment,
     ): Promise<{ orderId: string; attemptId: string } | null> {
+      const attemptId = makeId();
+      if (driver.tryReserveViaAtomicRpc) {
+        const rpcOrderId = await driver.tryReserveViaAtomicRpc(memberId, environment, attemptId);
+        if (rpcOrderId !== 'missing_rpc') {
+          return rpcOrderId ? { orderId: rpcOrderId, attemptId } : null;
+        }
+      }
+
       const granted = await driver.listGrantedOrders(memberId, environment);
       if (granted.length === 0) return null;
-      const activeIds = await driver.listActiveOrderIds(granted.map((g) => g.orderId));
+      const orderIds = granted.map((g) => g.orderId);
+      if (driver.countActiveAttemptsByOrder) {
+        const activeCounts = await driver.countActiveAttemptsByOrder(orderIds);
+        for (const order of granted) {
+          const used = activeCounts.get(order.orderId) ?? 0;
+          if (used >= order.units) continue;
+          const result = await driver.tryInsertReservedAttempt({
+            attemptId,
+            orderId: order.orderId,
+          });
+          if (result === 'reserved') {
+            return { orderId: order.orderId, attemptId };
+          }
+        }
+        return null;
+      }
+
+      const activeIds = await driver.listActiveOrderIds(orderIds);
       for (const order of granted) {
         if (activeIds.has(order.orderId) || order.units <= 0) continue;
-        const attemptId = makeId();
         const result = await driver.tryInsertReservedAttempt({
           attemptId,
           orderId: order.orderId,
@@ -137,6 +173,41 @@ export function createSupabasePaidCreditDriver(db: SupabaseClient): PaidCreditLe
         throw new Error('Unable to inspect active paid credit attempts.');
       }
       return new Set((data ?? []).map((row) => String(row.order_id)));
+    },
+
+    async countActiveAttemptsByOrder(orderIds) {
+      const counts = new Map<string, number>();
+      if (orderIds.length === 0) return counts;
+      const { data, error } = await db
+        .from('novora_credit_attempt')
+        .select('order_id')
+        .in('order_id', orderIds)
+        .in('state', ['reserved', 'used']);
+      if (error) {
+        throw new Error('Unable to count active paid credit attempts.');
+      }
+      for (const row of data ?? []) {
+        const id = String(row.order_id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      return counts;
+    },
+
+    async tryReserveViaAtomicRpc(memberId, environment, attemptId) {
+      const { data, error } = await db.rpc('novora_studio_reserve_legacy_credit', {
+        p_member: memberId,
+        p_environment: environment,
+        p_attempt_id: attemptId,
+      });
+      if (error) {
+        const code = typeof error.code === 'string' ? error.code : '';
+        const msg = typeof error.message === 'string' ? error.message : '';
+        if (code === '42883' || code === 'PGRST202' || /could not find the function|does not exist/i.test(msg)) {
+          return 'missing_rpc';
+        }
+        throw new Error('Unable to reserve legacy paid credit atomically.');
+      }
+      return typeof data === 'string' && data.length > 0 ? data : null;
     },
 
     async tryInsertReservedAttempt({ attemptId, orderId }) {

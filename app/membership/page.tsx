@@ -38,6 +38,10 @@ export default function Membership() {
   const [isErrorMsg, setIsErrorMsg] = useState(false);
   const [hasDraft, setDraft] = useState(false);
   const [hasStudioDraft, setStudioDraft] = useState(false);
+  const [twdPackCheckoutEnabled, setTwdPackCheckoutEnabled] = useState(false);
+  const [packBusySku, setPackBusySku] = useState<string | null>(null);
+  const [packStatusMsg, setPackStatusMsg] = useState<string | null>(null);
+  const [packErrorMsg, setPackErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -59,12 +63,94 @@ export default function Membership() {
           setEmail(x.email);
           setDisplayName(typeof x.profile?.name === "string" ? x.profile.name : "");
           setAllowance(parseDesignAllowance(x.allowance));
+          setTwdPackCheckoutEnabled(Boolean(x.packCheckout?.twdEnabled));
         }
       })
       .catch(() => {
         setStatus("off");
       });
   }, []);
+
+  useEffect(() => {
+    if (status !== "member") return;
+    const params = new URLSearchParams(window.location.search);
+    const packOrder = params.get("packOrder");
+    if (!packOrder) return;
+    let active = true;
+    const poll = async (attempt = 0) => {
+      try {
+        const res = await fetch(`/api/studio-packs/status?order=${encodeURIComponent(packOrder)}`, { cache: "no-store" });
+        if (!res.ok || !active) return;
+        const json = await res.json();
+        if (!active) return;
+        if (json.status === "paid") {
+          setPackStatusMsg(
+            t(
+              `✓ 付款已確認，已入帳 ${json.unitsGranted} 次手繪額度（可用 ${json.unitsRemaining} 次）。`,
+              `✓ Payment confirmed — ${json.unitsGranted} sketch credits added (${json.unitsRemaining} remaining).`,
+            ),
+          );
+          const refreshed = await fetch("/api/membership", { cache: "no-store" });
+          if (refreshed.ok && active) {
+            const mx = await refreshed.json();
+            setAllowance(parseDesignAllowance(mx.allowance));
+          }
+          return;
+        }
+        if (json.status === "pending" && attempt < 6) {
+          setPackStatusMsg(
+            t(
+              "正在等待金流伺服器回執確認中，請稍候幾秒（勿重複付款）…",
+              "Waiting for payment server confirmation — please wait a moment (do not pay again)…",
+            ),
+          );
+          window.setTimeout(() => void poll(attempt + 1), 2500);
+        }
+      } catch {
+        // Ignore transient status polling error.
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  async function startTwdPackCheckout(sku: string) {
+    if (packBusySku) return;
+    setPackBusySku(sku);
+    setPackErrorMsg(null);
+    setPackStatusMsg(null);
+    try {
+      const res = await fetch("/api/studio-packs/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sku, locale }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.hostedPost?.action || !json.hostedPost?.fields) {
+        setPackErrorMsg(json.error || t("目前無法建立結帳單，請稍後再試。", "Unable to start checkout right now."));
+        return;
+      }
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = json.hostedPost.action;
+      for (const [k, v] of Object.entries(json.hostedPost.fields as Record<string, string>)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = k;
+        input.value = String(v);
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+    } catch {
+      setPackErrorMsg(t("連線異常，未建立任何扣款，請稍後再試。", "Network error — no charge was created."));
+    } finally {
+      setPackBusySku(null);
+    }
+  }
 
   async function request(action: "send" | "send-reset" | "verify" | "verify-password" | "password" | "logout") {
     if (busy) return;
@@ -360,14 +446,29 @@ export default function Membership() {
               <li key={pack.sku} className={styles.packItem}>
                 <span className={styles.packCount}>{pack.label}</span>
                 <span className={styles.packPrice}>{pack.price}</span>
+                {zh && status === "member" && twdPackCheckoutEnabled ? (
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    style={{ marginTop: "0.5rem", width: "100%", padding: "0.48rem 0.7rem", fontSize: "0.82rem" }}
+                    disabled={packBusySku !== null}
+                    onClick={() => void startTwdPackCheckout(pack.sku)}
+                  >
+                    {packBusySku === pack.sku ? "前往藍新結帳…" : `立即購買 ${pack.price}`}
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
+          {packStatusMsg ? <p role="status" className={styles.statusMsg}>{packStatusMsg}</p> : null}
+          {packErrorMsg ? <p role="alert" className={styles.statusMsgWarn}>{packErrorMsg}</p> : null}
           <p className={styles.noteSmall}>
-            {t(
-              `加購包以${pricing.currencyLabel}計價；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。購買設計次數暫未開放，此頁不會扣款。`,
-              `Optional sketch packs are billed in ${pricing.currencyLabel}. Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}). Online credit purchases are not yet open; this page will not charge you.`,
-            )}
+            {zh && status === "member" && twdPackCheckoutEnabled
+              ? `加購包以${pricing.currencyLabel}透過藍新金流一次付款（無自動續約，可重複購買）；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。`
+              : t(
+                  `加購包以${pricing.currencyLabel}計價；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。購買設計次數暫未開放，此頁不會扣款。`,
+                  `Optional sketch packs are billed in ${pricing.currencyLabel}. Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}). North America USD online checkout (Stripe) is coming soon; this page will not charge you.`,
+                )}
           </p>
         </section>
       </div>

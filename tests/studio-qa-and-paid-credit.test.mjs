@@ -109,15 +109,17 @@ test('hard fail-closed Vision QA release gate rejects defective and unaudited sk
 
   // Source-order invariant: release gate runs strictly BEFORE stamp, storage upload, DB insert, and email backup.
   const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
-  const gateIdx = routeSrc.indexOf('evaluateSketchReleaseGate(');
-  const stampIdx = routeSrc.indexOf('stampNovoraLetterheadOnSketch(');
-  const saveIdx = routeSrc.indexOf('saveStudioAssetBytes(');
-  const recordIdx = routeSrc.indexOf('recordStudioSketch(');
-  const emailIdx = routeSrc.indexOf('sendStudioSketchBackupEmail(');
+  assert.ok(routeSrc.includes('runGuardedSketchGeneration('));
+  const pipeSrc = readFileSync(new URL('../lib/studio/sketch-pipeline.ts', import.meta.url), 'utf8');
+  const gateIdx = pipeSrc.indexOf('evaluateSketchReleaseGate(');
+  const stampIdx = pipeSrc.indexOf('stampNovoraLetterheadOnSketch(');
+  const saveIdx = pipeSrc.indexOf('saveStudioAssetBytes(');
+  const recordIdx = pipeSrc.indexOf('recordStudioSketch(');
+  const emailIdx = pipeSrc.indexOf('sendStudioSketchBackupEmail(');
   assert.ok(gateIdx > 0);
   assert.ok(gateIdx < stampIdx && stampIdx < saveIdx && saveIdx < recordIdx && recordIdx < emailIdx);
-  assert.ok(routeSrc.includes("code: 'SKETCH_QA_REJECTED'") && routeSrc.includes('status: 422'));
-  assert.ok(routeSrc.includes('await finalizeStudioAllowance(member, reservation, false);'));
+  assert.ok(pipeSrc.includes("code: 'SKETCH_QA_REJECTED'") && pipeSrc.includes('status: 422'));
+  assert.ok(pipeSrc.includes('await finalizeStudioAllowance(member, reservation, false);'));
 });
 
 test('NewebPay paid credit lifecycle: zero double-spend, QA-failure refund, and multi-order settlement', async () => {
@@ -256,12 +258,12 @@ test('brand stamp rejects corrupt sketch buffers and sketch/inquiry routes enfor
   await assert.rejects(() => stampNovoraLetterheadOnSketch(Buffer.alloc(0)), /empty/i);
   await assert.rejects(() => stampNovoraLetterheadOnSketch(Buffer.from('not-a-valid-png')));
 
-  const sketchRoute = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
-  assert.ok(!sketchRoute.includes('return callOpenAiImage({ ...input, editBlob: null })'));
-  assert.ok(sketchRoute.includes('deleteStudioSketchBestEffort(recordedSketchId)'));
-  assert.ok(sketchRoute.includes('isProduction: process.env.NODE_ENV === \'production\''));
-  const settleIdx = sketchRoute.indexOf('await finalizeStudioAllowance(member, reservation, true);');
-  const emailTryIdx = sketchRoute.indexOf('sendStudioSketchBackupEmail(');
+  const pipeSrc = readFileSync(new URL('../lib/studio/sketch-pipeline.ts', import.meta.url), 'utf8');
+  assert.ok(!pipeSrc.includes('return callOpenAiImage({ ...input, editBlob: null })'));
+  assert.ok(pipeSrc.includes('deleteStudioSketchBestEffort(recordedSketchId)'));
+  assert.ok(pipeSrc.includes("isProduction: process.env.NODE_ENV === 'production'"));
+  const settleIdx = pipeSrc.indexOf('await finalizeStudioAllowance(member, reservation, true);');
+  const emailTryIdx = pipeSrc.indexOf('sendStudioSketchBackupEmail(');
   assert.ok(settleIdx > 0 && settleIdx < emailTryIdx);
 
   const inquiryRoute = readFileSync(new URL('../app/api/studio-inquiry/route.ts', import.meta.url), 'utf8');

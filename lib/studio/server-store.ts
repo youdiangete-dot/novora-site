@@ -20,6 +20,11 @@ import {
   isStudioPaidCreditConsumeEnabled,
   resolveStudioPaidCreditEnvironment,
 } from './paid-credit';
+import {
+  countStudioPackAvailableUnits,
+  reserveStudioPackUnit,
+  settleStudioPackUnit,
+} from './pack-store';
 
 export const FREE_REFINEMENTS_PER_SKETCH = 3;
 
@@ -172,6 +177,16 @@ export type StudioAllowanceReservation =
       orderId: string;
       attemptId: string;
       usedFreeToday: false;
+    }
+  | {
+      kind: 'studio_pack';
+      rootSketchId: null;
+      refinementsTotal: number;
+      refinementsUsed: 0;
+      refinementsRemaining: number;
+      orderId: string;
+      usageId: string;
+      usedFreeToday: false;
     };
 
 export async function readStudioMemberPaidCredits(
@@ -181,19 +196,23 @@ export async function readStudioMemberPaidCredits(
   if (!db) {
     return { available: 0, usable: false };
   }
-  try {
-    const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
-    const available = await manager.countAvailableCredits(
-      memberId,
-      resolveStudioPaidCreditEnvironment(),
-    );
-    return {
-      available,
-      usable: isStudioPaidCreditConsumeEnabled() && available > 0,
-    };
-  } catch {
-    return { available: 0, usable: false };
-  }
+  const env = resolveStudioPaidCreditEnvironment();
+  const [packUnits, legacyUnits] = await Promise.all([
+    countStudioPackAvailableUnits(memberId, env),
+    (async () => {
+      try {
+        const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
+        return await manager.countAvailableCredits(memberId, env);
+      } catch {
+        return 0;
+      }
+    })(),
+  ]);
+  const available = packUnits + legacyUnits;
+  return {
+    available,
+    usable: available > 0 && (packUnits > 0 || isStudioPaidCreditConsumeEnabled()),
+  };
 }
 
 export class StudioQuotaError extends Error {
@@ -507,6 +526,30 @@ export async function reserveStudioAllowance(
   }
 
   const tryReservePaidOrThrow = async (fallbackErr: StudioQuotaError): Promise<StudioAllowanceReservation> => {
+    if (db) {
+      // 1) Repeatable Studio Packs take priority when available.
+      try {
+        const packReserved = await reserveStudioPackUnit(
+          member.id,
+          null,
+          resolveStudioPaidCreditEnvironment(),
+        );
+        if (packReserved) {
+          return {
+            kind: 'studio_pack',
+            rootSketchId: null,
+            refinementsTotal: FREE_REFINEMENTS_PER_SKETCH,
+            refinementsUsed: 0,
+            refinementsRemaining: FREE_REFINEMENTS_PER_SKETCH,
+            orderId: packReserved.orderId,
+            usageId: packReserved.usageId,
+            usedFreeToday: false,
+          };
+        }
+      } catch {
+        // Continue cleanly to legacy ledger check.
+      }
+    }
     if (db && isStudioPaidCreditConsumeEnabled()) {
       try {
         const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
@@ -645,6 +688,11 @@ export async function finalizeStudioAllowance(
         .eq('sketch_id', reservation.rootSketchId)
         .eq('member_id', member.id);
     }
+    return;
+  }
+
+  if (reservation.kind === 'studio_pack') {
+    await settleStudioPackUnit(reservation.usageId, ok);
     return;
   }
 
