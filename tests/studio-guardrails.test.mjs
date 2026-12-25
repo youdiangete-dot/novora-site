@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 
@@ -320,7 +320,25 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   }
 
   const homeSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
-  assert.ok(homeSrc.includes("localizePath('/studio', locale)"), 'app/page.tsx primary CTA must point to /studio');
+  assert.ok(homeSrc.includes('NovoraHome') && homeSrc.includes('/novora/novora-wordmark.png'), 'app/page.tsx must render NovoraHome with wordmark');
+  const novoraHomeSrc = readFileSync(new URL('../components/NovoraHome.tsx', import.meta.url), 'utf8');
+  assert.ok(novoraHomeSrc.includes("localizePath('/studio', locale)"), 'NovoraHome.tsx primary CTA must point to /studio');
+  assert.ok(novoraHomeSrc.includes('id="how-it-works"') && novoraHomeSrc.includes('id="concept-vs-cad"'));
+  assert.ok(novoraHomeSrc.includes('7 天內享最多 3 份'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '注册', '登录', '账号', '订单', '手链', '坠饰']) {
+    assert.equal(novoraHomeSrc.includes(word), false, `Found Simplified-only token "${word}" in NovoraHome.tsx`);
+  }
+  for (const rel of [
+    '../public/novora/novora-wordmark.png',
+    '../public/novora/proof/solitaire-before.jpg',
+    '../public/novora/proof/solitaire-after.jpg',
+    '../public/novora/proof/sapphire-before.jpg',
+    '../public/novora/proof/sapphire-after.jpg',
+    '../public/novora/proof/pink-eternity-before.jpg',
+    '../public/novora/proof/pink-eternity-after.jpg',
+  ]) {
+    assert.ok(existsSync(new URL(rel, import.meta.url)), `Missing homepage asset ${rel}`);
+  }
   const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
   assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
 });
