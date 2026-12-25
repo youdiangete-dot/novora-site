@@ -1,23 +1,72 @@
 .page {
-  padding: clamp(1rem, 4vw, 3rem);
-  color: #352d24;
-  background: #faf7f1;
+  min-height: calc(100vh - 76px);
+  padding: clamp(2rem, 4vw, 3.5rem) 1.25rem 4.5rem;
+  color: #2c2822;
+  background-color: #faf9f7;
+  background-image:
+    radial-gradient(rgba(104, 96, 85, 0.03) 1px, transparent 0),
+    radial-gradient(rgba(104, 96, 85, 0.02) 1px, transparent 0);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+  font-family: var(--font-atelier-serif), var(--font-klee-one), Georgia, serif;
+}
+
+.page[lang='zh-Hant'] {
+  font-family: var(--font-klee-one), var(--font-hand-script), var(--font-tc-serif), serif;
 }
 
 .page article {
-  max-width: 46rem;
+  max-width: 48rem;
   margin: 0 auto;
-  padding: clamp(1.25rem, 4vw, 3rem);
-  background: #fffefa;
-  border: 1px solid #e2d8cb;
-  border-radius: 1rem;
-  line-height: 1.75;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  background: linear-gradient(180deg, #fffefb 0%, #f9f5ee 100%);
+  border: 1px solid rgba(120, 110, 96, 0.22);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px -24px rgba(44, 40, 34, 0.18);
+  line-height: 1.78;
   overflow-wrap: anywhere;
 }
 
-.page h1 { font-size: clamp(1.65rem, 4vw, 2.5rem); line-height: 1.25; }
-.page section { border-top: 1px solid #ded5c9; margin-top: 1.5rem; scroll-margin-top: 6rem; }
-.page h2 { font-size: 1.35rem; margin: 1.25rem 0 0.6rem; }
-.page h3 { font-size: 1.05rem; margin: 1rem 0 0.25rem; }
-.page p { margin: 0.5rem 0; }
-.page a { color: #365b41; text-decoration: underline; text-underline-offset: 0.2em; }
+.page h1 {
+  font-size: clamp(1.7rem, 3.6vw, 2.35rem);
+  font-weight: 500;
+  line-height: 1.28;
+  color: #223c32;
+  margin: 0.4rem 0 0.6rem;
+}
+
+.page section {
+  border-top: 1px solid rgba(120, 110, 96, 0.18);
+  margin-top: 1.65rem;
+  scroll-margin-top: 6rem;
+}
+
+.page h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #223c32;
+  margin: 1.35rem 0 0.6rem;
+}
+
+.page h3 {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #2c2822;
+  margin: 1.05rem 0 0.3rem;
+}
+
+.page p {
+  margin: 0.5rem 0;
+  color: #3d372f;
+}
+
+.page a {
+  color: #223c32;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(34, 60, 50, 0.42);
+}
+
+.page a:hover {
+  text-decoration-color: #223c32;
+}
