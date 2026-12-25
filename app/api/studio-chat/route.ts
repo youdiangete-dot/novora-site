@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { evaluateSpecReadiness, type StudioDesignSpec } from '../../../lib/studio/design-spec';
+import { detectExplicitCategorySmart, evaluateSpecReadiness, type StudioDesignSpec } from '../../../lib/studio/design-spec';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
-import { detectExplicitCategoryFromText, loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
+import { loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
 import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
 import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
 import { resolveStudioChatModel } from '../../../lib/studio/trial-policy';
@@ -261,7 +261,7 @@ export async function POST(request: NextRequest) {
     const specCategory = body.currentSpec?.categoryLockedByUser && body.currentSpec.category
       ? body.currentSpec.category
       : null;
-    const detectedCategory = specCategory ?? detectExplicitCategoryFromText(allUserText);
+    const detectedCategory = specCategory ?? detectExplicitCategorySmart(allUserText);
     const openaiMessages = [
       {
         role: 'system',
@@ -424,34 +424,51 @@ export async function POST(request: NextRequest) {
     });
 
     const rawReplyText = assistantContent || (
-      proposedBrief
+      proposedBrief && detectedCategory
         ? (locale === 'zh-TW'
             ? '很迷人的靈感方向，您已經可以點擊按鈕繪製第一張專屬手繪稿了。'
             : 'What a lovely direction — whenever you feel ready, we can draw your complimentary hand sketch.')
-        : (locale === 'zh-TW'
-            ? '我記下這個方向了！您希望它呈現什麼樣的材質質感、寶石配色或細節元素呢？'
-            : 'I have that direction noted! What metal tone, stone color, or signature detail do you picture for this piece?')
+        : !detectedCategory
+          ? (locale === 'zh-TW'
+              ? '我記下這個靈感方向了！在開始繪製前，請問您想將這份感覺做成哪一種飾品呢？'
+              : 'I have that feeling noted! Before we illustrate your sketch, which piece type would you like to create?')
+          : (locale === 'zh-TW'
+              ? '我記下這個方向了！您希望它呈現什麼樣的材質質感、寶石配色或細節元素呢？'
+              : 'I have that direction noted! What metal tone, stone color, or signature detail do you picture for this piece?')
     );
-    const replyText = locale === 'zh-TW' ? toTraditionalChinese(rawReplyText) : rawReplyText;
+    const missingCategoryAttempt = Boolean(proposedBrief && !detectedCategory);
+    const replyWithCategoryAsk = missingCategoryAttempt && !/戒指|項鍊|墜飾|手鍊|耳環|耳飾|飾品|品類|ring|pendant|necklace|bracelet|earring|piece type/i.test(rawReplyText)
+      ? (locale === 'zh-TW'
+          ? `${rawReplyText} 在開始繪製前，請先選擇您想訂製的飾品品類（必選）。`
+          : `${rawReplyText} Before we draw, please pick the piece type you would like to make.`)
+      : rawReplyText;
+    const replyText = locale === 'zh-TW' ? toTraditionalChinese(replyWithCategoryAsk) : replyWithCategoryAsk;
 
+    const categoryChips = locale === 'zh-TW'
+      ? ['做成戒指', '做成墜飾項鍊', '做成手鍊', '做成耳飾']
+      : ['Make it a ring', 'Make it a pendant', 'Make it a bracelet', 'Make it earrings'];
     const defaultChips = locale === 'zh-TW'
       ? ['偏纖細低調', '希望更閃耀一點', '暖金色調', '隨時可以畫草圖']
       : ['Delicate and understated', 'A little more sparkle', 'Warm gold tone', 'Ready to see my sketch'];
-    const rawChips = moodState.quickChips?.length ? moodState.quickChips : defaultChips;
+    const rawChips = !detectedCategory
+      ? (missingCategoryAttempt ? categoryChips : (moodState.quickChips?.length ? moodState.quickChips : categoryChips))
+      : (moodState.quickChips?.length ? moodState.quickChips : defaultChips);
     const quickChips = locale === 'zh-TW' ? rawChips.map((chip) => toTraditionalChinese(chip)) : rawChips;
 
-    const localizedBrief = proposedBrief && locale === 'zh-TW'
-      ? {
-          ...proposedBrief,
-          category: detectedCategory ?? proposedBrief.category,
-          title: toTraditionalChinese(proposedBrief.title),
-          storySummary: toTraditionalChinese(proposedBrief.storySummary),
-          visualElements: toTraditionalChinese(proposedBrief.visualElements),
-          sketchCallouts: proposedBrief.sketchCallouts?.map((c) => toTraditionalChinese(c)),
-        }
-      : proposedBrief
-        ? { ...proposedBrief, category: detectedCategory ?? proposedBrief.category }
-        : null;
+    const localizedBrief = !detectedCategory
+      ? null
+      : proposedBrief && locale === 'zh-TW'
+        ? {
+            ...proposedBrief,
+            category: detectedCategory,
+            title: toTraditionalChinese(proposedBrief.title),
+            storySummary: toTraditionalChinese(proposedBrief.storySummary),
+            visualElements: toTraditionalChinese(proposedBrief.visualElements),
+            sketchCallouts: proposedBrief.sketchCallouts?.map((c) => toTraditionalChinese(c)),
+          }
+        : proposedBrief
+          ? { ...proposedBrief, category: detectedCategory }
+          : null;
 
     return NextResponse.json(
       {

@@ -151,10 +151,29 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Missing sketch brief.' }, { status: 400 });
   }
 
+  const parentAssetIdEarly = typeof body.parentAssetId === 'string' && UUID_PATTERN.test(body.parentAssetId)
+    ? body.parentAssetId
+    : null;
+  const refinementNoteEarly = typeof body.refinementNote === 'string' ? body.refinementNote.trim() : '';
+  const isRefinementEarly = Boolean(parentAssetIdEarly && refinementNoteEarly);
+  const validCategories = ['ring', 'pendant', 'earring', 'bracelet', 'custom'] as const;
+  const rawCategory = typeof rawBrief.category === 'string' ? rawBrief.category : '';
+  if (!isRefinementEarly && !validCategories.includes(rawCategory as (typeof validCategories)[number])) {
+    return NextResponse.json(
+      {
+        error: locale === 'zh-TW'
+          ? '請先選擇飾品品類（必選）再開始繪製。'
+          : 'Please select a required piece type before drawing.',
+        code: 'MISSING_CATEGORY',
+      },
+      { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
   const brief: SketchBriefForGuard = {
     title: rawBrief.title.trim().slice(0, 90),
-    category: (['ring', 'pendant', 'earring', 'bracelet', 'custom'].includes(String(rawBrief.category))
-      ? String(rawBrief.category)
+    category: (validCategories.includes(rawCategory as (typeof validCategories)[number])
+      ? rawCategory
       : 'custom') as SketchBriefForGuard['category'],
     vibe: (['minimal', 'romantic', 'architectural', 'heirloom', 'sculptural'].includes(String(rawBrief.vibe))
       ? String(rawBrief.vibe)
@@ -345,25 +364,24 @@ export async function POST(request: NextRequest) {
     await finalizeStudioAllowance(member, reservation, true);
     const trialStatus = await readStudioMemberTrialStatus(member);
 
+    // Always email a backup copy (initial draw AND refined versions) with continue-to-CAD deep-link.
     let backupEmailStatus: 'sent' | 'skipped' | 'unconfigured' | 'failed' = 'skipped';
     let backupEmailTo: string | null = null;
-    if (!isRefinement) {
-      const backup = await sendStudioSketchBackupEmail({
-        toEmail: member.email,
-        locale,
-        title: sketch.title,
-        sketchId: sketch.sketchId,
-        assetId,
-        createdAt: sketch.createdAt,
-        detailNotes: blueprint.localizedDetailCard,
-        isRefinement: false,
-        pngBytes: finalBytes,
-        timeoutMs: 8_000,
-      });
-      backupEmailStatus = backup.status;
-      if (backup.status === 'sent') {
-        backupEmailTo = maskEmailAddress(member.email);
-      }
+    const backup = await sendStudioSketchBackupEmail({
+      toEmail: member.email,
+      locale,
+      title: sketch.title,
+      sketchId: sketch.sketchId,
+      assetId,
+      createdAt: sketch.createdAt,
+      detailNotes: blueprint.localizedDetailCard,
+      isRefinement,
+      pngBytes: finalBytes,
+      timeoutMs: 15_000,
+    });
+    backupEmailStatus = backup.status;
+    if (backup.status === 'sent') {
+      backupEmailTo = maskEmailAddress(member.email);
     }
 
     return NextResponse.json(

@@ -68,7 +68,7 @@ export async function stampNovoraLetterheadOnSketch(sketchBytes: Buffer): Promis
 
     return await sharp(sketchBytes)
       .composite([{ input: resizedMark, top, left, blend: 'over' }])
-      .png()
+      .png({ compressionLevel: 9 })
       .toBuffer();
   } catch {
     return sketchBytes;

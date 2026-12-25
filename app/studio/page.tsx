@@ -47,9 +47,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function StudioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mood?: string; style?: string; sketch?: string }>;
+  searchParams: Promise<{ mood?: string; style?: string; sketch?: string; action?: string }>;
 }) {
-  const [{ mood, style, sketch }, locale, cookieStore] = await Promise.all([
+  const [{ mood, style, sketch, action }, locale, cookieStore] = await Promise.all([
     searchParams,
     getRequestLocale(),
     cookies(),
@@ -154,6 +154,7 @@ export default async function StudioPage({
       initialUnlimitedTest={unlimitedTest}
       initialRecentSketches={initialRecentSketches}
       initialActiveSketchId={initialActiveSketchId}
+      initialOpenCad={action === 'cad'}
       initialMoodPlate={initialMoodPlate}
       stylePreviewPlates={stylePreviewPlates}
       initialStyleId={initialStyle?.id ?? null}

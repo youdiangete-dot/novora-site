@@ -27,7 +27,7 @@ export type SpecReadiness = {
 };
 
 const CATEGORY_TOKEN_GROUP =
-  '(?:戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|rings?|signet|band|bracelets?|bangles?|cuffs?|pendants?|necklaces?|lockets?|earrings?|studs?)';
+  '(?:戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|胸針|胸针|別針|别针|髮簪|发簪|袖扣|領針|领针|徽章|圖騰章|rings?|signet|band|bracelets?|bangles?|cuffs?|pendants?|necklaces?|lockets?|earrings?|studs?|brooch|lapel\\s*pin|cufflinks?|hairpin|tiara|emblem)';
 
 function tokenToCategory(token: string): StudioSpecCategory | null {
   const t = token.toLowerCase();
@@ -35,6 +35,7 @@ function tokenToCategory(token: string): StudioSpecCategory | null {
   if (/手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|\bbracelet|\bbangle|\bcuff/.test(t)) return 'bracelet';
   if (/墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|\bpendant|\bnecklace|\blocket/.test(t)) return 'pendant';
   if (/耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|\bearring|\bstud/.test(t)) return 'earring';
+  if (/胸針|胸针|別針|别针|髮簪|发簪|袖扣|領針|领针|徽章|圖騰章|brooch|lapel\s*pin|cufflinks?|hairpin|tiara|emblem/.test(t)) return 'custom';
   return null;
 }
 
@@ -241,9 +242,10 @@ export function extractDesignSpecFromConversation(input: {
     : (!input.dismissedCustomStyle ? detectCustomStyleFromText(joinedUser, locale) : '');
 
   const textCategory = detectExplicitCategorySmart(joinedUser);
+  // NEVER let AI-guessed proposedBrief.category satisfy the required Piece Type slot.
   const category: StudioSpecCategory | null = input.lockedCategory
     ? input.lockedCategory
-    : textCategory ?? input.proposedBrief?.category ?? null;
+    : textCategory ?? null;
 
   const textTone = detectExplicitToneFromText(joinedUser, customStyle);
   const styleDefaultTone = activeStyles[0]?.defaultTone ?? null;
