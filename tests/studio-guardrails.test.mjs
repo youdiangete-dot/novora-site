@@ -347,11 +347,12 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
     assert.ok(novoraHomeCss.includes(token), `novora-home.module.css missing 3D page-turn token ${token}`);
   }
   const studioCss = readFileSync(new URL('../components/studio-workspace.module.css', import.meta.url), 'utf8');
-  for (const token of ['--font-atelier-serif', '--font-hand-script', 'resize: none', 'data:image/svg+xml']) {
-    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing hand-drawn style token ${token}`);
+  for (const token of ['--font-atelier-serif', '--font-atelier-script', '--font-klee-one', '--font-hand-script', 'resize: none', "data-locale='zh-TW'"]) {
+    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing option B typography token ${token}`);
   }
-  const pencilSrc = readFileSync(new URL('../components/PencilFrame.tsx', import.meta.url), 'utf8');
-  assert.ok(pencilSrc.includes('non-scaling-stroke'), 'PencilFrame must use non-scaling-stroke');
+  assert.equal(existsSync(new URL('../components/PencilFrame.tsx', import.meta.url)), false, 'PencilFrame.tsx should be removed per Option B clean frame design');
+  const layoutSrc = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+  assert.ok(layoutSrc.includes('Marck_Script') && layoutSrc.includes('Klee_One'), 'layout.tsx must load Marck_Script and Klee_One for Option B');
   const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
   assert.ok(studioSrc.includes('pendingAuthResume: true'), 'StudioWorkspace must mark auth-gated drafts for resume');
   assert.ok(studioSrc.includes('window.sessionStorage.removeItem(draftStorageKey)'), 'StudioWorkspace must clear draft after drawing or new mood');

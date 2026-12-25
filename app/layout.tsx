@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Cormorant_Garamond, LXGW_WenKai_TC, Noto_Serif_TC } from 'next/font/google';
+import { Cormorant_Garamond, Klee_One, LXGW_WenKai_TC, Marck_Script, Noto_Serif_TC } from 'next/font/google';
 import SiteHeader from '../components/SiteHeader';
 
 const cormorant = Cormorant_Garamond({
@@ -19,6 +19,18 @@ const lxgwWenKaiTc = LXGW_WenKai_TC({
   weight: ['400', '700'],
   preload: false,
   variable: '--font-hand-script',
+  display: 'swap',
+});
+const marckScript = Marck_Script({
+  subsets: ['latin'],
+  weight: '400',
+  variable: '--font-atelier-script',
+  display: 'swap',
+});
+const kleeOne = Klee_One({
+  weight: ['400', '600'],
+  preload: false,
+  variable: '--font-klee-one',
   display: 'swap',
 });
 import { I18nProvider } from '../lib/i18n/client';
@@ -56,7 +68,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const dictionary = getDictionary(locale);
 
   return (
-    <html lang={locale} className={`${cormorant.variable} ${notoSerifTc.variable} ${lxgwWenKaiTc.variable}`}>
+    <html lang={locale} className={`${cormorant.variable} ${notoSerifTc.variable} ${lxgwWenKaiTc.variable} ${marckScript.variable} ${kleeOne.variable}`}>
       <body>
         <I18nProvider locale={locale} dictionary={dictionary}>
           <SiteHeader />
