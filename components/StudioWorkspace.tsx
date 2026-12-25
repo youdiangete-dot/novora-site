@@ -63,6 +63,8 @@ export default function StudioWorkspace({
   initialAuthenticated,
   initialDailyFreeAvailable,
   initialTrialStatus = null,
+  initialPaidCreditsAvailable = 0,
+  initialPaidCreditsUsable = false,
   initialMemberEmail = null,
   initialUnlimitedTest = false,
   initialRecentSketches = [],
@@ -76,6 +78,8 @@ export default function StudioWorkspace({
   initialAuthenticated: boolean;
   initialDailyFreeAvailable: boolean | null;
   initialTrialStatus?: StudioFreeTrialStatus | null;
+  initialPaidCreditsAvailable?: number;
+  initialPaidCreditsUsable?: boolean;
   initialMemberEmail?: string | null;
   initialUnlimitedTest?: boolean;
   initialRecentSketches?: GeneratedSketch[];
@@ -90,6 +94,8 @@ export default function StudioWorkspace({
   const draftStorageKey = `novora_studio_draft_v1:${locale}`;
   const [dailyFreeAvailable, setDailyFreeAvailable] = useState<boolean | null>(initialDailyFreeAvailable);
   const [trialStatus, setTrialStatus] = useState<StudioFreeTrialStatus | null>(initialTrialStatus);
+  const [paidCreditsAvailable, setPaidCreditsAvailable] = useState<number>(initialPaidCreditsAvailable);
+  const [paidCreditsUsable, setPaidCreditsUsable] = useState<boolean>(initialPaidCreditsUsable);
   const [quotaCode, setQuotaCode] = useState<'QUOTA_EXCEEDED' | 'TRIAL_CAP_REACHED' | 'TRIAL_EXPIRED'>('QUOTA_EXCEEDED');
   const [messages, setMessages] = useState<ChatTurn[]>([
     { id: 'welcome', role: 'assistant', content: copy.greeting },
@@ -251,11 +257,23 @@ export default function StudioWorkspace({
           : 'Owner test account (unlimited) · 3 free refinements each')
       : trialStatus
         ? trialStatus.reason === 'trial_expired'
-          ? copy.signedInTrialExpired(trialStatus.trialDaysTotal)
+          ? paidCreditsUsable && paidCreditsAvailable > 0
+            ? (locale === 'zh-TW'
+                ? `可用付費手繪額度：${paidCreditsAvailable} 次 · 每張含 3 次免費微調`
+                : `Paid sketch credits available: ${paidCreditsAvailable} · 3 free refinements each`)
+            : copy.signedInTrialExpired(trialStatus.trialDaysTotal)
           : trialStatus.reason === 'trial_cap_reached'
-            ? copy.signedInTrialCapReached(trialStatus.freeTotalCap)
+            ? paidCreditsUsable && paidCreditsAvailable > 0
+              ? (locale === 'zh-TW'
+                  ? `可用付費手繪額度：${paidCreditsAvailable} 次 · 每張含 3 次免費微調`
+                  : `Paid sketch credits available: ${paidCreditsAvailable} · 3 free refinements each`)
+              : copy.signedInTrialCapReached(trialStatus.freeTotalCap)
             : trialStatus.reason === 'daily_limit'
-              ? copy.signedInDailyUsed(trialStatus.freeRemainingTotal, trialStatus.freeTotalCap)
+              ? paidCreditsUsable && paidCreditsAvailable > 0
+                ? (locale === 'zh-TW'
+                    ? `今日免費已用 · 可用付費額度：${paidCreditsAvailable} 次`
+                    : `Daily free used · Paid credits available: ${paidCreditsAvailable}`)
+                : copy.signedInDailyUsed(trialStatus.freeRemainingTotal, trialStatus.freeTotalCap)
               : copy.signedInTrialReady(
                   trialStatus.freeRemainingTotal,
                   trialStatus.freeTotalCap,
@@ -263,7 +281,11 @@ export default function StudioWorkspace({
                 )
         : dailyFreeAvailable
           ? copy.signedInFreeReady
-          : copy.signedInNoFree;
+          : paidCreditsUsable && paidCreditsAvailable > 0
+            ? (locale === 'zh-TW'
+                ? `可用付費手繪額度：${paidCreditsAvailable} 次 · 每張含 3 次免費微調`
+                : `Paid sketch credits available: ${paidCreditsAvailable} · 3 free refinements each`)
+            : copy.signedInNoFree;
 
   const initialStyleArchetype = initialStyleId ? resolveSelectedStyles([initialStyleId])[0] ?? null : null;
 
@@ -477,6 +499,12 @@ export default function StudioWorkspace({
         setDailyFreeAvailable(Boolean(json.trialStatus.eligibleToday));
       } else if (json.usedFreeToday === true && !initialUnlimitedTest) {
         setDailyFreeAvailable(false);
+      }
+      if (typeof json.paidCreditsAvailable === 'number') {
+        setPaidCreditsAvailable(json.paidCreditsAvailable);
+      }
+      if (typeof json.paidCreditsUsable === 'boolean') {
+        setPaidCreditsUsable(json.paidCreditsUsable);
       }
 
       const nextSketch: GeneratedSketch = {

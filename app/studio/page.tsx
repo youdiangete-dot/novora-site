@@ -9,6 +9,7 @@ import {
   findStudioSketchByAsset,
   isStudioOwnerTestMember,
   listMemberStudioSketches,
+  readStudioMemberPaidCredits,
   readStudioMemberTrialStatus,
 } from '../../lib/studio/server-store';
 import type { StudioFreeTrialStatus } from '../../lib/studio/trial-policy';
@@ -72,6 +73,8 @@ export default async function StudioPage({
     refinementsUsed: number;
     refinementsRemaining: number;
   }> = [];
+  let initialPaidCreditsAvailable = 0;
+  let initialPaidCreditsUsable = false;
   let initialActiveSketchId: string | null = null;
   const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const token = cookieStore.get(MEMBER_SESSION)?.value;
@@ -82,11 +85,14 @@ export default async function StudioPage({
         authenticated = true;
         memberEmail = member.email;
         unlimitedTest = isStudioOwnerTestMember(member.email);
-        const [status, saved] = await Promise.all([
+        const [status, paidCredits, saved] = await Promise.all([
           readStudioMemberTrialStatus(member),
+          readStudioMemberPaidCredits(member.id),
           listMemberStudioSketches(member.id, 8),
         ]);
         trialStatus = status;
+        initialPaidCreditsAvailable = paidCredits.available;
+        initialPaidCreditsUsable = paidCredits.usable;
         dailyFreeAvailable = status?.eligibleToday ?? null;
         initialRecentSketches = saved.map((item) => ({
           sketchId: item.sketchId,
@@ -150,6 +156,8 @@ export default async function StudioPage({
       initialAuthenticated={authenticated}
       initialDailyFreeAvailable={dailyFreeAvailable}
       initialTrialStatus={trialStatus}
+      initialPaidCreditsAvailable={initialPaidCreditsAvailable}
+      initialPaidCreditsUsable={initialPaidCreditsUsable}
       initialMemberEmail={memberEmail}
       initialUnlimitedTest={unlimitedTest}
       initialRecentSketches={initialRecentSketches}

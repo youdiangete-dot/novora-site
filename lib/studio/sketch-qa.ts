@@ -28,6 +28,35 @@ export type SketchVisionQaResult = {
   skipReason?: string;
 };
 
+export type SketchReleaseDecision =
+  | { allowRelease: true; qaVerified: boolean }
+  | {
+      allowRelease: false;
+      reason: 'critical_defects' | 'qa_failed' | 'qa_unavailable';
+      defectSummaries: string[];
+    };
+
+export function evaluateSketchReleaseGate(
+  qa: SketchVisionQaResult,
+  opts?: { failOpenWhenUnaudited?: boolean },
+): SketchReleaseDecision {
+  if (qa.audited) {
+    const hasCritical = qa.defects.some((d) => d.severity === 'critical');
+    if (qa.passed && !hasCritical) {
+      return { allowRelease: true, qaVerified: true };
+    }
+    return {
+      allowRelease: false,
+      reason: hasCritical ? 'critical_defects' : 'qa_failed',
+      defectSummaries: qa.defects.map((d) => d.summary),
+    };
+  }
+  if (qa.skipReason === 'disabled_by_env' || opts?.failOpenWhenUnaudited === true) {
+    return { allowRelease: true, qaVerified: false };
+  }
+  return { allowRelease: false, reason: 'qa_unavailable', defectSummaries: [] };
+}
+
 const VALID_CODES = new Set<SketchQaDefectCode>([
   'WRONG_PIECE_TYPE_OR_MIXED_JEWELRY',
   'STYLE_DNA_MISSING',
@@ -92,13 +121,13 @@ export async function auditSketchImageStructure(input: {
   }
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
-    return { audited: false, passed: true, defects: [], durationMs: 0, skipReason: 'missing_openai_key' };
+    return { audited: false, passed: false, defects: [], durationMs: 0, skipReason: 'missing_openai_key' };
   }
 
   const startedAt = Date.now();
   const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const qaModel = process.env.NOVORA_SKETCH_QA_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1';
-  const timeout = AbortSignal.timeout(input.timeoutMs ?? 18_000);
+  const timeout = AbortSignal.timeout(input.timeoutMs ?? 20_000);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
 
   const qaPrompt = [
@@ -154,7 +183,7 @@ export async function auditSketchImageStructure(input: {
       signal,
     });
     if (!res.ok) {
-      return { audited: false, passed: true, defects: [], durationMs: Date.now() - startedAt, skipReason: `http_${res.status}` };
+      return { audited: false, passed: false, defects: [], durationMs: Date.now() - startedAt, skipReason: `http_${res.status}` };
     }
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -164,7 +193,7 @@ export async function auditSketchImageStructure(input: {
     const parsed = parseVisionQaJson(text);
     const durationMs = Date.now() - startedAt;
     if (!parsed) {
-      return { audited: false, passed: true, defects: [], usage: json.usage, durationMs, skipReason: 'unparseable_qa_json' };
+      return { audited: false, passed: false, defects: [], usage: json.usage, durationMs, skipReason: 'unparseable_qa_json' };
     }
     const hasCritical = parsed.defects.some((d) => d.severity === 'critical');
     return {
@@ -175,6 +204,6 @@ export async function auditSketchImageStructure(input: {
       durationMs,
     };
   } catch {
-    return { audited: false, passed: true, defects: [], durationMs: Date.now() - startedAt, skipReason: 'qa_error' };
+    return { audited: false, passed: false, defects: [], durationMs: Date.now() - startedAt, skipReason: 'qa_error' };
   }
 }
