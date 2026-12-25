@@ -10,11 +10,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/zh-TW/studio',
     '/membership',
     '/zh-TW/membership',
-    '/design/start',
-    '/zh-TW/design/start',
     '/design/pro-cad',
     '/zh-TW/design/pro-cad',
     '/terms',
+    '/zh-TW/terms',
   ];
   return paths.map((path) => ({
     url: `${BASE}${path}`,

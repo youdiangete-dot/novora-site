@@ -11,6 +11,7 @@ const PHASE_1_STATIC_PATHS = new Set([
   "/design/concept",
   "/design/brief",
   "/membership",
+  "/terms",
   "/design/submitted",
   "/design/sketch",
   "/design/pro-cad",

@@ -56,7 +56,7 @@ export default function StudioShareClient({
   };
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-locale={locale}>
       <div className={styles.wrap} style={{ padding: '3rem 1.5rem', maxWidth: '920px' }}>
         <p className={styles.advisorLabel}>{copy.brandSub}</p>
         <h1 style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, margin: '0 0 0.5rem', fontSize: '2rem' }}>{share.title}</h1>

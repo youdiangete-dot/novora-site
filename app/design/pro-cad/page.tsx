@@ -20,7 +20,7 @@ export default async function ProCadPage() {
           <li>{copy.cad007}</li>
           <li>{copy.cad008}</li>
         </ul>
-        <Link href={localizePath('/design/start', locale)} className="btn primary">
+        <Link href={localizePath('/studio', locale)} className="btn primary">
           {copy.cad010}</Link>
       </section>
     </main>

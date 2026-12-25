@@ -569,3 +569,35 @@ test('member sketch gallery, PNG download headers, and email backup security inv
     assert.equal(gallerySrc.includes(word), false, `Found Simplified-only token "${word}" in MemberStudioGallery.tsx`);
   }
 });
+
+test('P1 audit fixes: share locale, studio sketch deep-link, bilingual terms, pro-cad CTA, sitemap, and membership trial copy', () => {
+  const shareSrc = readFileSync(new URL('../components/StudioShareClient.tsx', import.meta.url), 'utf8');
+  assert.ok(shareSrc.includes('data-locale={locale}'), 'StudioShareClient must pass data-locale={locale}');
+
+  const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(studioSrc.includes('hasExplicitSketch') && studioSrc.includes("params.has('sketch')"), 'StudioWorkspace must not overwrite ?sketch= with stale drafts');
+  assert.ok(studioSrc.includes('setBackupNotice(null);') && studioSrc.includes('setBackupError(null);'), 'StudioWorkspace must reset backup banner on sketch switch');
+
+  const routingSrc = readFileSync(new URL('../lib/i18n/routing.ts', import.meta.url), 'utf8');
+  assert.ok(routingSrc.includes('"/terms"'), 'routing.ts must include "/terms" in PHASE_1_STATIC_PATHS');
+
+  const termsSrc = readFileSync(new URL('../app/terms/page.tsx', import.meta.url), 'utf8');
+  assert.ok(termsSrc.includes('Back to NOVORA Home') && termsSrc.includes('返回 NOVORA 首頁'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
+    assert.equal(termsSrc.includes(word), false, `Found Simplified-only token "${word}" in app/terms/page.tsx`);
+  }
+
+  const proCadSrc = readFileSync(new URL('../app/design/pro-cad/page.tsx', import.meta.url), 'utf8');
+  assert.ok(proCadSrc.includes("localizePath('/studio', locale)"), 'pro-cad CTA must point to /studio');
+  assert.equal(proCadSrc.includes("'/design/start'"), false);
+
+  const sitemapSrc = readFileSync(new URL('../app/sitemap.ts', import.meta.url), 'utf8');
+  assert.ok(sitemapSrc.includes("'/zh-TW/terms'"));
+  assert.equal(sitemapSrc.includes("'/design/start'"), false);
+
+  const membershipSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+  assert.ok(membershipSrc.includes('membership.module.css') && membershipSrc.includes('7 天內享最多 3 份免費'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
+    assert.equal(membershipSrc.includes(word), false, `Found Simplified-only token "${word}" in app/membership/page.tsx`);
+  }
+});

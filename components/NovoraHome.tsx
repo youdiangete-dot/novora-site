@@ -567,7 +567,7 @@ export function NovoraHome({
         <div className={`${styles.wrap} ${styles.footerInner}`}>
           <span>{copy.footer.brandLine}</span>
           <nav className={styles.footerLinks} aria-label="Footer">
-            <Link href="/terms">{copy.footer.terms}</Link>
+            <Link href={localizePath('/terms', locale)}>{copy.footer.terms}</Link>
             <Link href={cadHref}>{copy.footer.cadProcess}</Link>
             <Link href={membershipHref}>{copy.footer.membership}</Link>
             <a href={`mailto:${NOVORA_STUDIO_EMAIL}`}>{copy.footer.contactStudio}</a>
