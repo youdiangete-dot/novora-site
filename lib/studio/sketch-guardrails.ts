@@ -1,4 +1,9 @@
+import { detectExplicitCategoryFromText } from './sketchbook';
+import { resolveSelectedStyles } from './style-archetypes';
+
 export type SketchRuleId =
+  | 'PIECE_TYPE_LOCK'
+  | 'STYLE_DNA_LOCK'
   | 'TWO_SURFACE_SEPARATION'
   | 'LOOP_3D_PERSPECTIVE'
   | 'SINGLE_SIDE_VIGNETTE'
@@ -28,6 +33,9 @@ export type SketchBriefForGuard = {
   visualElements: string;
   visualPromptEn?: string;
   sketchCallouts?: string[];
+  selectedStyles?: string[];
+  customStyle?: string;
+  conversationText?: string;
 };
 
 export type LocalizedDetailCard = {
@@ -39,7 +47,10 @@ export type LocalizedDetailCard = {
 
 export type CompiledSketchBlueprint = {
   locale: 'en' | 'zh-TW';
+  lockedCategory: SketchBriefForGuard['category'];
   topology: SketchTopology;
+  activeStyleLabels: string[];
+  styleDnaSummary: string | null;
   metalPurityLock: string | null;
   lockedKaratToken: string | null;
   exactStoneSpec: string | null;
@@ -245,19 +256,23 @@ function buildLocalizedCalloutsAndCard(input: {
   locale: 'en' | 'zh-TW';
   brief: SketchBriefForGuard;
   topology: SketchTopology;
+  activeStyleLabels: string[];
   metalPurityLock: string | null;
   lockedKaratToken: string | null;
   exactStoneSpec: string | null;
   exactLengthSpec: string | null;
   flags: CompiledSketchBlueprint['flags'];
 }): { localizedCallouts: string[]; localizedDetailCard: LocalizedDetailCard } {
-  const { locale, brief, topology, metalPurityLock, lockedKaratToken, exactStoneSpec, exactLengthSpec, flags } = input;
+  const { locale, brief, topology, activeStyleLabels, metalPurityLock, lockedKaratToken, exactStoneSpec, exactLengthSpec, flags } = input;
   const fromBrief = (brief.sketchCallouts ?? [])
     .map((s) => (locale === 'zh-TW' ? toTraditionalChinese(s.trim()) : s.trim()))
     .filter((s) => s.length > 0 && (locale === 'zh-TW' || !CJK_REGEX.test(s)));
 
   const generated: string[] = [];
   if (locale === 'zh-TW') {
+    if (activeStyleLabels.length > 0) {
+      generated.push(activeStyleLabels.join(' × ').slice(0, 40));
+    }
     const metalTw = translateMetalLockToTw(metalPurityLock, brief.tone);
     const fenLabel = exactStoneSpec && exactStoneSpec.endsWith('ct each')
       ? `${Math.round(parseFloat(exactStoneSpec) * 100)}分等大培育鑽石`
@@ -281,6 +296,9 @@ function buildLocalizedCalloutsAndCard(input: {
       generated.push(`${exactLengthSpec} 貼合比例`);
     }
   } else {
+    if (activeStyleLabels.length > 0) {
+      generated.push(activeStyleLabels.join(' × ').slice(0, 44));
+    }
     const metalEn = metalPurityLock ?? METAL_COLOR_BY_TONE[brief.tone];
     const stoneEn = exactStoneSpec ? `${exactStoneSpec} uniform stones` : '';
     generated.push([metalEn, stoneEn].filter(Boolean).join(' · '));
@@ -322,9 +340,12 @@ function buildLocalizedCalloutsAndCard(input: {
         flags.uniformStoneSize ? 'Matched stone diameter & setting height' : '',
       ].filter(Boolean).join('; ') || 'Balanced proportions shaped for comfortable everyday wear';
 
+  const styleTextTw = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : VIBE_LABELS[brief.vibe].tw;
+  const styleTextEn = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : VIBE_LABELS[brief.vibe].en;
+
   const items: Array<{ label: string; value: string }> = locale === 'zh-TW'
     ? [
-        { label: '作品與風格', value: `${TOPOLOGY_LABELS[topology].tw} · ${VIBE_LABELS[brief.vibe].tw}` },
+        { label: '作品與風格', value: `${TOPOLOGY_LABELS[topology].tw} · ${styleTextTw}` },
         {
           label: '材質與主石',
           value: [translateMetalLockToTw(metalPurityLock, brief.tone), exactStoneSpec ? `${exactStoneSpec} 參考方向` : ''].filter(Boolean).join(' · '),
@@ -333,7 +354,7 @@ function buildLocalizedCalloutsAndCard(input: {
         ...(exactLengthSpec ? [{ label: '比例參考', value: exactLengthSpec }] : []),
       ]
     : [
-        { label: 'Piece & Mood', value: `${TOPOLOGY_LABELS[topology].en} · ${VIBE_LABELS[brief.vibe].en}` },
+        { label: 'Piece & Mood', value: `${TOPOLOGY_LABELS[topology].en} · ${styleTextEn}` },
         {
           label: 'Metal & Stone',
           value: [metalPurityLock ?? METAL_COLOR_BY_TONE[brief.tone], exactStoneSpec ? `${exactStoneSpec} visual direction` : ''].filter(Boolean).join(' · '),
@@ -353,23 +374,183 @@ function buildLocalizedCalloutsAndCard(input: {
   };
 }
 
+const CUSTOM_STYLE_VISUAL_RULES: Array<{ pattern: RegExp; visualEn: string }> = [
+  {
+    pattern: /廢土|废土|wasteland|post[- ]?apocalyptic|mad\s*max/i,
+    visualEn: 'post-apocalyptic wasteland aesthetic: weathered distressed hammered & scarred metal surfaces, raw asymmetric fractured relief edges, dark oxidized gunmetal/patina recesses, industrial rivets & salvaged architectural metalwork',
+  },
+  {
+    pattern: /蒸氣龐克|蒸汽朋克|steampunk/i,
+    visualEn: 'steampunk mechanical gears, riveted brass-gold filigree & Victorian industrial gauges',
+  },
+  {
+    pattern: /北歐|北欧|符文|rune|norse|viking/i,
+    visualEn: 'Nordic rune carvings, chiseled oxidized silver relief & ancient braided knotwork',
+  },
+  {
+    pattern: /古埃及|egypt|scarab|ankh/i,
+    visualEn: 'ancient Egyptian relief geometry, scarab/ankh/sun-disk motifs & lapis/gold contrast',
+  },
+  {
+    pattern: /芭蕾|ballet/i,
+    visualEn: 'delicate balletcore ribbons, airy lacework bows & luminous pearl accents',
+  },
+];
+
+export function translateCustomStyleToVisualEn(customStyle: string): string {
+  const clean = customStyle.trim();
+  if (!clean) return '';
+  const matched: string[] = [];
+  for (const rule of CUSTOM_STYLE_VISUAL_RULES) {
+    if (rule.pattern.test(clean)) matched.push(rule.visualEn);
+  }
+  return matched.length > 0
+    ? `${matched.join('; ')} (client custom style: "${clean}")`
+    : `client-defined custom aesthetic: "${clean}" translated authentically into silhouette, metalwork, and surface texture`;
+}
+
+const CATEGORY_LABEL_TW: Record<SketchBriefForGuard['category'], string> = {
+  ring: '客製戒指概念稿',
+  bracelet: '客製手鍊概念稿',
+  pendant: '客製墜飾概念稿',
+  earring: '客製耳飾概念稿',
+  custom: '專屬客製珠寶概念稿',
+};
+
+const CATEGORY_LABEL_EN: Record<SketchBriefForGuard['category'], string> = {
+  ring: 'Bespoke Ring Sketch',
+  bracelet: 'Bespoke Bracelet Sketch',
+  pendant: 'Bespoke Pendant Sketch',
+  earring: 'Bespoke Earring Sketch',
+  custom: 'Bespoke Jewelry Sketch',
+};
+
+function isTitleConflictingWithCategory(
+  title: string,
+  category: SketchBriefForGuard['category'],
+  intentHay: string,
+): boolean {
+  const t = title.trim();
+  if (!t || /^(專屬手繪概念稿|bespoke concept sketch|concept sketch)$/i.test(t)) return true;
+  if (/柯基|corgi/i.test(t) && !/柯基|corgi|狗|dog|寵物|宠物/i.test(intentHay)) return true;
+  if (category === 'ring' && /墜飾|吊墜|項鍊|坠饰|吊坠|项链|\bpendant\b|\bnecklace\b|\bbracelet\b|手鍊|手链|\bearring\b|耳環|耳环/i.test(t)) return true;
+  if (category === 'bracelet' && /墜飾|吊墜|項鍊|坠饰|吊坠|项链|\bpendant\b|\bnecklace\b|\bring\b|戒指|\bearring\b|耳環|耳环/i.test(t)) return true;
+  if (category === 'pendant' && /戒指|\bring\b|手鍊|手链|\bbracelet\b|\bearring\b|耳環|耳环/i.test(t)) return true;
+  if (category === 'earring' && /墜飾|吊墜|項鍊|坠饰|吊坠|项链|\bpendant\b|\bnecklace\b|戒指|\bring\b|手鍊|手链|\bbracelet\b/i.test(t)) return true;
+  return false;
+}
+
+export function resolveCanonicalBrief(input: {
+  locale: 'en' | 'zh-TW';
+  brief: SketchBriefForGuard;
+  selectedStyles?: string[];
+  customStyle?: string;
+  conversationText?: string;
+}): {
+  brief: SketchBriefForGuard;
+  explicitCategory: SketchBriefForGuard['category'] | null;
+  activeStyleLabels: string[];
+  activeStylePromptsEn: string[];
+  customStyle: string | null;
+  customStyleVisualEn: string | null;
+} {
+  const mergedStyleIds = input.selectedStyles ?? input.brief.selectedStyles ?? [];
+  const activeStyles = resolveSelectedStyles(mergedStyleIds);
+  const rawCustom = (input.customStyle ?? input.brief.customStyle ?? '').trim();
+  const customStyle = rawCustom ? (input.locale === 'zh-TW' ? toTraditionalChinese(rawCustom) : rawCustom) : null;
+  const customStyleVisualEn = rawCustom ? translateCustomStyleToVisualEn(rawCustom) : null;
+
+  const activeStyleLabels = activeStyles.map((s) => (input.locale === 'zh-TW' ? s.labelTw : s.labelEn));
+  if (customStyle) activeStyleLabels.push(customStyle);
+  const activeStylePromptsEn = activeStyles.map((s) => s.promptEn);
+
+  const intentText = [
+    input.conversationText ?? input.brief.conversationText ?? '',
+    input.brief.storySummary ?? '',
+    input.brief.visualElements ?? '',
+  ].filter(Boolean).join(' | ');
+  const explicitCategory = detectExplicitCategoryFromText(intentText);
+  const lockedCategory = explicitCategory ?? input.brief.category;
+
+  let title = input.locale === 'zh-TW' ? toTraditionalChinese(input.brief.title.trim()) : input.brief.title.trim();
+  if (isTitleConflictingWithCategory(title, lockedCategory, intentText)) {
+    const stylePrefix = activeStyleLabels.join('・');
+    if (input.locale === 'zh-TW') {
+      title = stylePrefix
+        ? `${stylePrefix} ${CATEGORY_LABEL_TW[lockedCategory]}`.slice(0, 80)
+        : CATEGORY_LABEL_TW[lockedCategory];
+    } else {
+      title = stylePrefix
+        ? `${stylePrefix} ${CATEGORY_LABEL_EN[lockedCategory]}`.slice(0, 80)
+        : CATEGORY_LABEL_EN[lockedCategory];
+    }
+  }
+
+  let visualElements = input.brief.visualElements.trim();
+  const styleJoin = activeStyleLabels.join(' + ');
+  if (styleJoin && !visualElements.includes(activeStyleLabels[0])) {
+    visualElements = [styleJoin, visualElements].filter(Boolean).join(' — ').slice(0, 500);
+  }
+  if (input.locale === 'zh-TW') {
+    visualElements = toTraditionalChinese(visualElements);
+  }
+
+  const canonicalBrief: SketchBriefForGuard = {
+    ...input.brief,
+    title,
+    category: lockedCategory,
+    visualElements,
+    selectedStyles: activeStyles.map((s) => s.id),
+    ...(customStyle ? { customStyle } : {}),
+    ...(input.conversationText || input.brief.conversationText
+      ? { conversationText: (input.conversationText ?? input.brief.conversationText ?? '').slice(0, 1600) }
+      : {}),
+  };
+
+  return {
+    brief: canonicalBrief,
+    explicitCategory,
+    activeStyleLabels,
+    activeStylePromptsEn,
+    customStyle,
+    customStyleVisualEn,
+  };
+}
+
+const PIECE_LOCK_CONSTRAINTS: Record<SketchBriefForGuard['category'], string> = {
+  ring: 'STRICT PIECE LOCK (RING ONLY): Draw ONLY a single bespoke finger RING (one 3/4 hero view plus an optional small side/profile view of the EXACT SAME ring). ZERO necklace chain, ZERO pendant bail, ZERO pendant, ZERO bracelet, ZERO earrings, ZERO unrelated animal/pet motifs unless explicitly requested.',
+  bracelet: 'STRICT PIECE LOCK (BRACELET ONLY): Draw ONLY a single bespoke BRACELET/BANGLE (one 3/4 hero view plus optional close-up inset of the EXACT SAME bracelet). ZERO ring, ZERO pendant, ZERO necklace chain, ZERO earrings, ZERO unrelated animal/pet motifs unless explicitly requested.',
+  pendant: 'STRICT PIECE LOCK (PENDANT NECKLACE ONLY): Draw ONLY a single bespoke PENDANT NECKLACE (one hero view plus optional side/detail view of the EXACT SAME pendant). ZERO ring, ZERO bracelet, ZERO earrings, ZERO unrelated animal/pet motifs unless explicitly requested.',
+  earring: 'STRICT PIECE LOCK (EARRING PAIR ONLY): Draw ONLY a matched pair of bespoke EARRINGS. ZERO ring, ZERO pendant, ZERO necklace chain, ZERO bracelet, ZERO unrelated animal/pet motifs unless explicitly requested.',
+  custom: 'STRICT PIECE LOCK (SINGLE PIECE ONLY): Depict ONLY the single bespoke jewelry piece requested by the client. Do NOT mix multiple unrelated jewelry categories on the same sheet.',
+};
+
 export function compileSketchBlueprint(input: {
   locale: 'en' | 'zh-TW';
   brief: SketchBriefForGuard;
   refinementNote?: string;
 }): CompiledSketchBlueprint {
+  const canonical = resolveCanonicalBrief({
+    locale: input.locale,
+    brief: input.brief,
+    selectedStyles: input.brief.selectedStyles,
+    customStyle: input.brief.customStyle,
+    conversationText: input.brief.conversationText,
+  });
+  const effectiveBrief = canonical.brief;
   const rawSourceText = [
-    input.brief.title,
-    input.brief.storySummary,
-    input.brief.visualElements,
-    input.brief.visualPromptEn ?? '',
+    effectiveBrief.title,
+    effectiveBrief.storySummary,
+    effectiveBrief.visualElements,
+    effectiveBrief.visualPromptEn ?? '',
+    effectiveBrief.conversationText ?? '',
     input.refinementNote ?? '',
   ].join(' | ');
   const hay = rawSourceText.toLowerCase();
 
-  const topology = classifyTopology(input.brief.category, hay);
+  const topology = classifyTopology(effectiveBrief.category, hay);
   const lockedKaratToken = detectLockedKarat(hay);
-  const metalPurityLock = detectMetalPurityLock(hay, input.brief.tone, lockedKaratToken);
+  const metalPurityLock = detectMetalPurityLock(hay, effectiveBrief.tone, lockedKaratToken);
   const exactStoneSpec = detectExactStoneSpec(hay);
   const exactLengthSpec = detectExactLengthSpec(hay);
 
@@ -389,6 +570,7 @@ export function compileSketchBlueprint(input: {
     (hasHiddenClasp || hasDiamondClasp || topology === 'tennis_line_bracelet' || topology === 'eternity_band');
 
   const rules = new Set<SketchRuleId>([
+    'PIECE_TYPE_LOCK',
     'TWO_SURFACE_SEPARATION',
     'SINGLE_SIDE_VIGNETTE',
     'CALLOUT_GEOMETRY_MATCH',
@@ -397,6 +579,31 @@ export function compileSketchBlueprint(input: {
   const mandatoryConstraints: string[] = [];
   const forbiddenErrors: string[] = [];
   const preflightFixesApplied: string[] = [];
+
+  mandatoryConstraints.push(PIECE_LOCK_CONSTRAINTS[effectiveBrief.category]);
+  forbiddenErrors.push(
+    'CRITICAL PIECE-TYPE ERROR: Never draw a different jewelry category than requested (e.g., drawing a pendant/necklace when a ring was requested), and NEVER mix two different jewelry categories (such as a pendant on top and a ring at the bottom) on the same sheet.',
+  );
+  preflightFixesApplied.push(`Locked piece category strictly to ${effectiveBrief.category}`);
+
+  const styleDnaPartsEn = [
+    ...canonical.activeStylePromptsEn,
+    ...(canonical.customStyleVisualEn ? [canonical.customStyleVisualEn] : []),
+  ];
+  const styleDnaSummary = styleDnaPartsEn.length > 0
+    ? `${canonical.activeStyleLabels.join(' + ')} — ${styleDnaPartsEn.join('; ')}`
+    : null;
+
+  if (styleDnaSummary) {
+    rules.add('STYLE_DNA_LOCK');
+    mandatoryConstraints.push(
+      `MANDATORY STYLE & AESTHETIC DNA: Visibly express ALL selected client aesthetics in the silhouette, metalwork, relief engraving, and surface finish: ${styleDnaPartsEn.join('; ')}.`,
+    );
+    forbiddenErrors.push(
+      `CRITICAL STYLE ERROR: Do NOT default to a generic plain bridal solitaire or unrelated motif — visibly express the client's locked aesthetic (${canonical.activeStyleLabels.join(' + ')}) in the silhouette, surface texture, engraving, and metalwork.`,
+    );
+    preflightFixesApplied.push(`Locked style DNA: ${canonical.activeStyleLabels.join(' + ')}`);
+  }
 
   if (topology === 'tennis_line_bracelet' || topology === 'bangle_cuff' || topology === 'eternity_band' || topology === 'ring_solitaire_or_fashion') {
     rules.add('LOOP_3D_PERSPECTIVE');
@@ -493,8 +700,9 @@ export function compileSketchBlueprint(input: {
 
   const { localizedCallouts, localizedDetailCard } = buildLocalizedCalloutsAndCard({
     locale: input.locale,
-    brief: input.brief,
+    brief: effectiveBrief,
     topology,
+    activeStyleLabels: canonical.activeStyleLabels,
     metalPurityLock,
     lockedKaratToken,
     exactStoneSpec,
@@ -510,7 +718,10 @@ export function compileSketchBlueprint(input: {
 
   return {
     locale: input.locale,
+    lockedCategory: effectiveBrief.category,
     topology,
+    activeStyleLabels: canonical.activeStyleLabels,
+    styleDnaSummary,
     metalPurityLock,
     lockedKaratToken,
     exactStoneSpec,
@@ -568,7 +779,10 @@ export function buildGuardedSketchPrompt(input: {
   return [
     'Editorial bespoke fine jewelry hand-drawn concept sketch sheet on warm archival ivory cotton paper (#faf9f7).',
     'Medium: delicate graphite pencil construction lines, subtle architectural compass marks, soft colored-pencil & transparent watercolor/gouache washes capturing luminous gemstone facets and gentle metallic sheen.',
-    `Piece type: ${input.brief.category} (${input.blueprint.topology}). Mood & silhouette: ${input.brief.vibe}. Metal & palette direction: ${metalDirection}.`,
+    `Piece type: ${input.blueprint.lockedCategory} (${input.blueprint.topology}). Mood & silhouette: ${input.brief.vibe}. Metal & palette direction: ${metalDirection}.`,
+    input.blueprint.styleDnaSummary
+      ? `LOCKED STYLE DNA (MUST BE VISIBLY EXPRESSED IN METALWORK & SILHOUETTE): ${input.blueprint.styleDnaSummary}`
+      : '',
     input.blueprint.exactStoneSpec ? `Stone specification: ${input.blueprint.exactStoneSpec}.` : '',
     input.blueprint.exactLengthSpec ? `Target length proportion: ${input.blueprint.exactLengthSpec}.` : '',
     safeStory ? `Client inspiration & story: ${safeStory}` : '',
@@ -602,6 +816,16 @@ export function auditPromptSelfConsistency(
 ): { ok: boolean; conflicts: string[] } {
   const conflicts: string[] = [];
   const lower = prompt.toLowerCase();
+
+  if (!prompt.includes('STRICT PIECE LOCK')) {
+    conflicts.push('MISSING_PIECE_TYPE_LOCK');
+  }
+  if (blueprint.lockedCategory === 'ring' && prompt.includes('Piece type: pendant')) {
+    conflicts.push('PIECE_TYPE_CONFLICT_RING_AS_PENDANT');
+  }
+  if (blueprint.styleDnaSummary && !prompt.includes('LOCKED STYLE DNA')) {
+    conflicts.push('MISSING_STYLE_DNA_LOCK');
+  }
 
   if (blueprint.lockedKaratToken === '14K' && !/\b18\s*k\b|18k/i.test(blueprint.rawSourceText) && /\b18k\b/i.test(prompt)) {
     conflicts.push('KARAT_LEAK_18K_IN_14K_LOCK');

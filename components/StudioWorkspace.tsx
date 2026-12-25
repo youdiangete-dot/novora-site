@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { buildStudioMailtoUrl, getStudioCopy, NOVORA_STUDIO_EMAIL } from '../lib/studio/i18n';
-import type { SketchPlate } from '../lib/studio/sketchbook';
+import { detectExplicitCategoryFromText, type SketchPlate } from '../lib/studio/sketchbook';
 import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
 import {
   buildStyleStarterMessage,
@@ -235,14 +235,30 @@ export default function StudioWorkspace({
     setErrorMsg(null);
     setGate('none');
     const userText = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' | ');
-    const brief: SketchBriefForGuard = proposedBrief ?? {
-      title: locale === 'zh-TW' ? moodPlate.titleTw : moodPlate.titleEn,
-      category: moodPlate.category,
-      vibe: moodPlate.vibe,
-      tone: moodPlate.tone,
-      storySummary: userText.slice(0, 320) || 'A refined bespoke jewelry piece',
-      visualElements: userText.slice(0, 380) || 'Balanced proportions with radiant stone brilliance',
-    };
+    const explicitCategory = detectExplicitCategoryFromText(userText);
+    const activeStyles = resolveSelectedStyles(selectedStyleIds);
+    const activeCustomStyle = customStyleText.trim();
+    const styleLabels = [
+      ...activeStyles.map((s) => (locale === 'zh-TW' ? s.labelTw : s.labelEn)),
+      ...(activeCustomStyle ? [activeCustomStyle] : []),
+    ];
+    const fallbackCategory = explicitCategory ?? 'custom';
+    const fallbackTitle = locale === 'zh-TW'
+      ? `${styleLabels.length ? `${styleLabels.join('・')} ` : ''}${fallbackCategory === 'ring' ? '客製戒指概念稿' : fallbackCategory === 'bracelet' ? '客製手鍊概念稿' : fallbackCategory === 'pendant' ? '客製墜飾概念稿' : fallbackCategory === 'earring' ? '客製耳飾概念稿' : '專屬客製珠寶概念稿'}`
+      : `${styleLabels.length ? `${styleLabels.join(' & ')} ` : ''}Bespoke ${fallbackCategory === 'custom' ? 'Jewelry' : fallbackCategory[0].toUpperCase() + fallbackCategory.slice(1)} Sketch`;
+    const brief: SketchBriefForGuard = proposedBrief
+      ? {
+          ...proposedBrief,
+          category: explicitCategory ?? proposedBrief.category,
+        }
+      : {
+          title: fallbackTitle.slice(0, 80),
+          category: fallbackCategory,
+          vibe: activeStyles[0]?.studioVibe ?? 'minimal',
+          tone: activeStyles[0]?.defaultTone ?? 'warm_gold',
+          storySummary: userText.slice(0, 320) || 'A refined bespoke jewelry piece',
+          visualElements: [styleLabels.join(' + '), userText].filter(Boolean).join(' — ').slice(0, 380) || 'Balanced proportions with radiant stone brilliance',
+        };
 
     setGenerating(true);
     setShareUrl(null);
@@ -254,6 +270,9 @@ export default function StudioWorkspace({
         body: JSON.stringify({
           locale,
           brief,
+          ...(selectedStyleIds.length ? { selectedStyles: selectedStyleIds } : {}),
+          ...(activeCustomStyle ? { customStyle: activeCustomStyle } : {}),
+          ...(userText ? { conversationText: userText.slice(0, 1600) } : {}),
           ...(opts.isRefine && generated
             ? { parentAssetId: generated.assetId, refinementNote: opts.note }
             : refImageDataUrl
@@ -652,6 +671,34 @@ export default function StudioWorkspace({
           </div>
 
           <div className={styles.composer}>
+            {(selectedStyleIds.length > 0 || customStyleText.trim().length > 0) && !generated ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
+                <span style={{ fontSize: '0.76rem', color: 'var(--nv-muted)' }}>
+                  {locale === 'zh-TW' ? '已鎖定風格：' : 'Locked style:'}
+                </span>
+                {resolveSelectedStyles(selectedStyleIds).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`${styles.chip} ${styles.chipSelected}`}
+                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.76rem' }}
+                    onClick={() => setSelectedStyleIds((prev) => prev.filter((id) => id !== st.id))}
+                  >
+                    {locale === 'zh-TW' ? st.labelTw : st.labelEn} ×
+                  </button>
+                ))}
+                {customStyleText.trim() ? (
+                  <button
+                    type="button"
+                    className={`${styles.chip} ${styles.chipSelected}`}
+                    style={{ padding: '0.2rem 0.55rem', fontSize: '0.76rem' }}
+                    onClick={() => setCustomStyleText('')}
+                  >
+                    {customStyleText.trim()} ×
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {refImageDataUrl ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
                 <img src={refImageDataUrl} alt={copy.inspirationLabel} style={{ width: '48px', height: '48px', objectFit: 'cover', border: '1px solid var(--nv-rule)' }} />
@@ -681,7 +728,15 @@ export default function StudioWorkspace({
                 <button type="button" className={styles.linkBtn} onClick={resetAll}>{copy.resetConversation}</button>
               </div>
               <div className={styles.row}>
-                {messages.length >= 3 && !generated ? (
+                {!generated && (
+                  Boolean(proposedBrief) ||
+                  messages.filter((m) => m.role === 'user').length >= 2 ||
+                  (
+                    messages.filter((m) => m.role === 'user').length >= 1 &&
+                    detectExplicitCategoryFromText(messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ')) !== null &&
+                    (selectedStyleIds.length > 0 || customStyleText.trim().length > 0)
+                  )
+                ) ? (
                   <button type="button" className={styles.btnOutline} disabled={generating} onClick={() => void runGenerateSketch()}>
                     {generating ? copy.generatingSketch : copy.generateSketchCta}
                   </button>

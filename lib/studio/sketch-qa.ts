@@ -1,6 +1,8 @@
 import type { CompiledSketchBlueprint } from './sketch-guardrails';
 
 export type SketchQaDefectCode =
+  | 'WRONG_PIECE_TYPE_OR_MIXED_JEWELRY'
+  | 'STYLE_DNA_MISSING'
   | 'INNER_ARC_GEMS'
   | 'MIXED_FRONT_BACK_STRIP'
   | 'LOGO_ON_GEM_FACE'
@@ -26,6 +28,8 @@ export type SketchVisionQaResult = {
 };
 
 const VALID_CODES = new Set<SketchQaDefectCode>([
+  'WRONG_PIECE_TYPE_OR_MIXED_JEWELRY',
+  'STYLE_DNA_MISSING',
   'INNER_ARC_GEMS',
   'MIXED_FRONT_BACK_STRIP',
   'LOGO_ON_GEM_FACE',
@@ -98,10 +102,16 @@ export async function auditSketchImageStructure(input: {
   const qaPrompt = [
     'You are a strict fine-jewelry technical CAD & sketch structural inspector.',
     'Inspect ONLY objective physical / 3D-perspective / 2D-plane structural logic errors in this jewelry concept sketch. Do NOT nitpick watercolor style or paper texture.',
+    `Locked piece category (SINGLE category only): ${input.blueprint.lockedCategory}.`,
     `Piece topology: ${input.blueprint.topology}.`,
+    `Locked style DNA: ${input.blueprint.styleDnaSummary ?? 'unspecified'}.`,
     `Locked metal purity: ${input.blueprint.metalPurityLock ?? 'unspecified'}.`,
     `Dual-side details: ${input.blueprint.flags.hasDualSideDetails}.`,
-    'Check specifically for these 6 defects:',
+    'Check specifically for these 8 defects:',
+    `0a. WRONG_PIECE_TYPE_OR_MIXED_JEWELRY (CRITICAL): Does the drawn jewelry category FAIL to match the locked piece category "${input.blueprint.lockedCategory}" (e.g., drawing a pendant/necklace when a ring was requested), OR mix two different jewelry types (such as a pendant on top and a ring below) on one sheet, OR add an unrequested animal/mascot/corgi motif?`,
+    input.blueprint.styleDnaSummary
+      ? `0b. STYLE_DNA_MISSING (CRITICAL): The client explicitly requested "${input.blueprint.styleDnaSummary}". Does the sketch completely ignore that aesthetic and draw a generic plain bridal piece instead?`
+      : '0b. STYLE_DNA_MISSING: Only flag if the sketch obviously contradicts an explicit named motif.',
     '1. INNER_ARC_GEMS (CRITICAL): On a 3/4 oval bracelet/ring loop, does the far back INNER arc (facing skin) show diamonds facing inward toward the wrist/finger?',
     '2. MIXED_FRONT_BACK_STRIP (CRITICAL): Does any close-up detail strip show front-facing diamonds flanking a back-side engraved metal logo plate ("NOVORA" or karat) on the same plane?',
     '3. LOGO_ON_GEM_FACE (CRITICAL): Is an engraved brand logo or blank plain metal rectangle stamped on the OUTER gemstone face interrupting a continuous diamond line? (Ignore the subtle paper corner watermark NOVORA signature.)',
@@ -111,7 +121,7 @@ export async function auditSketchImageStructure(input: {
       ? '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are there ANY Chinese characters anywhere on this English sketch sheet?'
       : '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are handwritten detail annotations written in English prose instead of Traditional Chinese (繁體中文), OR do they contain Simplified Chinese characters instead of Traditional Chinese?',
     'Respond with ONLY valid JSON (no markdown):',
-    '{"passed": boolean, "defects": [{"code": "INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
+    '{"passed": boolean, "defects": [{"code": "WRONG_PIECE_TYPE_OR_MIXED_JEWELRY"|"STYLE_DNA_MISSING"|"INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
   ].join('\n');
 
   try {

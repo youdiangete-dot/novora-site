@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
+import { detectExplicitCategoryFromText, loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
 import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
 import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
 
@@ -24,6 +24,7 @@ function buildSystemPrompt(
   locale: StudioLocale,
   activeStyles: readonly StyleArchetype[],
   customStyle?: string,
+  detectedCategory?: string | null,
 ): string {
   const langRule = locale === 'zh-TW'
     ? 'ALWAYS respond strictly in Traditional Chinese (繁體中文). Never output Simplified Chinese characters even if the user writes in Simplified Chinese.'
@@ -53,6 +54,9 @@ function buildSystemPrompt(
     '- If a client references a famous luxury/biker-silver brand aesthetic (such as Chrome Hearts-inspired carved cross or fleur-de-lis relief), design a 100% original bespoke oxidized heavy-silver interpretation without copying trademarked brand stamps.',
     '- When a client has no idea yet, warmly reassure them and offer 3–4 contrasting aesthetic directions in sync_sketch_mood.quickChips.',
     styleBlock,
+    detectedCategory && (activeStyles.length > 0 || trimmedCustom)
+      ? `LOCKED CLIENT INTENT: Piece category is explicitly "${detectedCategory}" AND style DNA is already selected above. Always honor BOTH "${detectedCategory}" and ALL selected/custom styles together. You may ask 1 brief clarifying question OR call \`propose_sketch_brief\` right away — NEVER suggest a different jewelry category.`
+      : '',
     '- Always call `sync_sketch_mood` on every turn with 2–4 plain-language quickChips.',
     '- As soon as you know piece type + vibe + tone/motif (or the client asks to draw), ALSO call `propose_sketch_brief`.',
     'BRIEF PRECISION RULE for `propose_sketch_brief`:',
@@ -188,8 +192,10 @@ export async function POST(request: NextRequest) {
   try {
     const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const model = process.env.NOVORA_STUDIO_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1';
+    const allUserText = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    const detectedCategory = detectExplicitCategoryFromText(allUserText);
     const openaiMessages = [
-      { role: 'system', content: buildSystemPrompt(locale, activeStyles, customStyle) },
+      { role: 'system', content: buildSystemPrompt(locale, activeStyles, customStyle, detectedCategory) },
       ...messages.map((m, idx) =>
         idx === messages.length - 1 && m.role === 'user' && body.hasReferenceImage
           ? { role: m.role, content: `${m.content}\n[Note: The client attached a reference photo on the canvas.]` }
@@ -222,6 +228,8 @@ export async function POST(request: NextRequest) {
         message?: {
           content?: string | null;
           tool_calls?: Array<{
+            id?: string;
+            type?: string;
             function?: { name?: string; arguments?: string };
           }>;
         };
@@ -229,6 +237,45 @@ export async function POST(request: NextRequest) {
     };
 
     const msg = json.choices?.[0]?.message;
+    let assistantContent = (msg?.content ?? '').trim();
+    if (msg?.tool_calls?.length && !assistantContent) {
+      try {
+        const followupRes = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              ...openaiMessages,
+              {
+                role: 'assistant',
+                content: msg.content ?? null,
+                tool_calls: msg.tool_calls,
+              },
+              ...msg.tool_calls.map((tc, idx) => ({
+                role: 'tool',
+                tool_call_id: tc.id ?? `call_${idx}`,
+                content: '{"ok":true}',
+              })),
+            ],
+            tool_choice: 'none',
+            max_tokens: 240,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (followupRes.ok) {
+          const followupJson = (await followupRes.json()) as {
+            choices?: Array<{ message?: { content?: string | null } }>;
+          };
+          assistantContent = (followupJson.choices?.[0]?.message?.content ?? '').trim();
+        }
+      } catch {
+        // Fall through to honest fallback copy below.
+      }
+    }
     let moodState: { category?: string; vibe?: string; tone?: string; quickChips?: string[] } = {};
     let proposedBrief: ProposedBrief | null = null;
 
@@ -273,7 +320,7 @@ export async function POST(request: NextRequest) {
     }
 
     const matchedPlate = matchSketchPlate({
-      category: moodState.category ?? proposedBrief?.category,
+      category: detectedCategory ?? moodState.category ?? proposedBrief?.category,
       vibe: moodState.vibe ?? proposedBrief?.vibe ?? activeStyles[0]?.studioVibe,
       tone: moodState.tone ?? proposedBrief?.tone ?? activeStyles[0]?.defaultTone,
       queryText: [
@@ -284,10 +331,14 @@ export async function POST(request: NextRequest) {
       plates,
     });
 
-    const rawReplyText = (msg?.content ?? '').trim() || (
-      locale === 'zh-TW'
-        ? '很迷人的靈感方向，您已經可以點擊按鈕繪製第一張專屬手繪稿了。'
-        : 'What a lovely direction — whenever you feel ready, we can draw your complimentary hand sketch.'
+    const rawReplyText = assistantContent || (
+      proposedBrief
+        ? (locale === 'zh-TW'
+            ? '很迷人的靈感方向，您已經可以點擊按鈕繪製第一張專屬手繪稿了。'
+            : 'What a lovely direction — whenever you feel ready, we can draw your complimentary hand sketch.')
+        : (locale === 'zh-TW'
+            ? '我記下這個方向了！您希望它呈現什麼樣的材質質感、寶石配色或細節元素呢？'
+            : 'I have that direction noted! What metal tone, stone color, or signature detail do you picture for this piece?')
     );
     const replyText = locale === 'zh-TW' ? toTraditionalChinese(rawReplyText) : rawReplyText;
 
@@ -300,12 +351,15 @@ export async function POST(request: NextRequest) {
     const localizedBrief = proposedBrief && locale === 'zh-TW'
       ? {
           ...proposedBrief,
+          category: detectedCategory ?? proposedBrief.category,
           title: toTraditionalChinese(proposedBrief.title),
           storySummary: toTraditionalChinese(proposedBrief.storySummary),
           visualElements: toTraditionalChinese(proposedBrief.visualElements),
           sketchCallouts: proposedBrief.sketchCallouts?.map((c) => toTraditionalChinese(c)),
         }
-      : proposedBrief;
+      : proposedBrief
+        ? { ...proposedBrief, category: detectedCategory ?? proposedBrief.category }
+        : null;
 
     return NextResponse.json(
       {

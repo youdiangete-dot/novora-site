@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 
-const { loadSketchbookPlates } = await import('../lib/studio/sketchbook.ts');
+registerHooks({
+  resolve(specifier, context, next) {
+    if ((specifier === './sketchbook' || specifier === './style-archetypes') && context.parentURL?.includes('/lib/studio/')) {
+      return next(`${specifier}.ts`, context);
+    }
+    return next(specifier, context);
+  },
+});
+
+const { loadSketchbookPlates, matchSketchPlate } = await import('../lib/studio/sketchbook.ts');
 const {
   buildStyleStarterMessage,
   resolveSelectedStyles,
@@ -12,6 +22,7 @@ const {
   auditPromptSelfConsistency,
   buildGuardedSketchPrompt,
   compileSketchBlueprint,
+  resolveCanonicalBrief,
   toTraditionalChinese,
 } = await import('../lib/studio/sketch-guardrails.ts');
 const { parseVisionQaJson, shouldAutoRepairSketch } = await import('../lib/studio/sketch-qa.ts');
@@ -78,4 +89,59 @@ test('toTraditionalChinese normalizes common Simplified terms and studio-sketch 
   const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
   assert.ok(routeSrc.includes('OPENAI_FIRST_PREVIEW_MODEL'), 'Expected studio-sketch route to reuse OPENAI_FIRST_PREVIEW_MODEL');
   assert.equal(routeSrc.includes('gpt-image-2.6-sunburst'), false, 'Stale model default gpt-image-2.6-sunburst must be removed');
+});
+
+test('ring + western_sacred + custom wasteland style overrides stray corgi pendant brief and locks style DNA', () => {
+  const strayBrief = {
+    title: '柯基犬黃金墜飾概念稿',
+    category: 'pendant',
+    vibe: 'sculptural',
+    tone: 'warm_gold',
+    storySummary: '戒指',
+    visualElements: '戒指',
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    conversationText: '戒指',
+  };
+
+  const canonical = resolveCanonicalBrief({
+    locale: 'zh-TW',
+    brief: strayBrief,
+    selectedStyles: ['western_sacred'],
+    customStyle: '廢土風',
+    conversationText: '戒指',
+  });
+  assert.equal(canonical.brief.category, 'ring');
+  assert.equal(canonical.brief.title.includes('柯基'), false);
+  assert.equal(canonical.brief.title.includes('墜飾'), false);
+  assert.ok(canonical.brief.title.includes('西式信仰'));
+  assert.ok(canonical.brief.title.includes('廢土風'));
+  assert.ok(canonical.brief.title.includes('戒指'));
+
+  const blueprint = compileSketchBlueprint({ locale: 'zh-TW', brief: canonical.brief });
+  assert.equal(blueprint.lockedCategory, 'ring');
+  assert.equal(blueprint.topology, 'ring_solitaire_or_fashion');
+  assert.ok(blueprint.rulesApplied.includes('PIECE_TYPE_LOCK'));
+  assert.ok(blueprint.rulesApplied.includes('STYLE_DNA_LOCK'));
+
+  const prompt = buildGuardedSketchPrompt({
+    locale: 'zh-TW',
+    brief: canonical.brief,
+    isRefinement: false,
+    blueprint,
+  });
+  assert.ok(prompt.includes('Piece type: ring (ring_solitaire_or_fashion)'));
+  assert.ok(prompt.includes('STRICT PIECE LOCK (RING ONLY)'));
+  assert.ok(prompt.includes('LOCKED STYLE DNA'));
+  assert.ok(/wasteland/i.test(prompt));
+  assert.equal(auditPromptSelfConsistency(prompt, blueprint).ok, true);
+
+  const plate = matchSketchPlate({ queryText: '戒指', category: 'pendant' });
+  assert.equal(plate.category, 'ring');
+
+  const qaBad = parseVisionQaJson(
+    '{"passed":false,"defects":[{"code":"WRONG_PIECE_TYPE_OR_MIXED_JEWELRY","severity":"critical","summary":"Drew pendant and ring","fixInstruction":"Draw only the ring."},{"code":"STYLE_DNA_MISSING","severity":"critical","summary":"Missing wasteland sacred relief","fixInstruction":"Apply distressed oxidized sacred wasteland metalwork."}]}',
+  );
+  assert.equal(qaBad?.defects.length, 2);
+  assert.equal(shouldAutoRepairSketch({ audited: true, passed: false, defects: qaBad.defects, durationMs: 600 }), true);
 });

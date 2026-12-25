@@ -4,6 +4,7 @@ import {
   auditPromptSelfConsistency,
   buildGuardedSketchPrompt,
   compileSketchBlueprint,
+  resolveCanonicalBrief,
   type SketchBriefForGuard,
 } from '../../../lib/studio/sketch-guardrails';
 import { auditSketchImageStructure, shouldAutoRepairSketch } from '../../../lib/studio/sketch-qa';
@@ -112,6 +113,9 @@ export async function POST(request: NextRequest) {
   let body: {
     locale?: string;
     brief?: Partial<SketchBriefForGuard>;
+    selectedStyles?: string[];
+    customStyle?: string;
+    conversationText?: string;
     refinementNote?: string;
     parentAssetId?: string;
     referenceImage?: string;
@@ -147,6 +151,25 @@ export async function POST(request: NextRequest) {
       ? rawBrief.sketchCallouts.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
       : undefined,
   };
+
+  const selectedStyles = Array.isArray(body.selectedStyles)
+    ? body.selectedStyles.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 3)
+    : undefined;
+  const customStyle = typeof body.customStyle === 'string' && body.customStyle.trim()
+    ? body.customStyle.trim().slice(0, 120)
+    : undefined;
+  const conversationText = typeof body.conversationText === 'string' && body.conversationText.trim()
+    ? body.conversationText.trim().slice(0, 1600)
+    : undefined;
+
+  const canonical = resolveCanonicalBrief({
+    locale,
+    brief,
+    selectedStyles,
+    customStyle,
+    conversationText,
+  });
+  const effectiveBrief = canonical.brief;
 
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
@@ -204,10 +227,10 @@ export async function POST(request: NextRequest) {
     const quality: 'low' | 'medium' | 'high' =
       rawQuality === 'low' || rawQuality === 'medium' || rawQuality === 'high' ? rawQuality : 'medium';
 
-    const blueprint = compileSketchBlueprint({ locale, brief, refinementNote: refinementNote || undefined });
+    const blueprint = compileSketchBlueprint({ locale, brief: effectiveBrief, refinementNote: refinementNote || undefined });
     const initialPrompt = buildGuardedSketchPrompt({
       locale,
-      brief,
+      brief: effectiveBrief,
       refinementNote: refinementNote || undefined,
       isRefinement,
       blueprint,
@@ -239,7 +262,7 @@ export async function POST(request: NextRequest) {
       const fixes = qa1.defects.filter((d) => d.severity === 'critical').map((d) => d.fixInstruction);
       const repairPrompt = buildGuardedSketchPrompt({
         locale,
-        brief,
+        brief: effectiveBrief,
         refinementNote: refinementNote || undefined,
         isRefinement,
         blueprint,
@@ -282,9 +305,9 @@ export async function POST(request: NextRequest) {
       memberId: member.id,
       assetId,
       storagePath,
-      title: brief.title,
+      title: effectiveBrief.title,
       locale,
-      brief,
+      brief: effectiveBrief,
       detailNotes: blueprint.localizedDetailCard,
       usedFreeToday: reservation.usedFreeToday,
       isFreeRefinement: reservation.kind === 'free_refinement',
@@ -303,7 +326,7 @@ export async function POST(request: NextRequest) {
         assetId,
         assetUrl: `/api/studio-assets/${assetId}`,
         title: sketch.title,
-        brief,
+        brief: effectiveBrief,
         detailNotes: blueprint.localizedDetailCard,
         usedFreeToday: reservation.usedFreeToday,
         usedFreeRefinement: reservation.kind === 'free_refinement',

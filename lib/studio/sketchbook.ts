@@ -60,6 +60,24 @@ export function findSketchPlateById(id?: string | null): SketchPlate | undefined
   return SKETCHBOOK_PLATES.find((p) => p.id === id);
 }
 
+export function detectExplicitCategoryFromText(text: string): SketchCategory | null {
+  const clean = text.trim();
+  if (!clean) return null;
+  if (/戒指|戒圈|對戒|对戒|鑽戒|钻戒|尾戒|指環|指环|\bring\b|\bsignet\b|\bband\b/i.test(clean)) {
+    return 'ring';
+  }
+  if (/手鍊|手链|手鏈|手鐲|手镯|網球手|网球手|\bbracelet\b|\bbangle\b|\bcuff\b/i.test(clean)) {
+    return 'bracelet';
+  }
+  if (/墜飾|坠饰|吊墜|吊坠|項鍊|项链|頸鍊|颈链|\bpendant\b|\bnecklace\b|\blocket\b/i.test(clean)) {
+    return 'pendant';
+  }
+  if (/耳環|耳环|耳釘|耳钉|耳飾|耳饰|耳骨夾|耳骨夹|\bearring\b|\bearrings\b|\bstuds?\b/i.test(clean)) {
+    return 'earring';
+  }
+  return null;
+}
+
 export function matchSketchPlate(criteria: {
   category?: string;
   vibe?: string;
@@ -70,18 +88,29 @@ export function matchSketchPlate(criteria: {
   const pool = criteria.plates?.length ? criteria.plates : SKETCHBOOK_PLATES;
   const rawQuery = criteria.queryText ?? '';
   const normalizedQuery = normalizeQueryToTraditional(rawQuery);
-  const hay = `${criteria.category ?? ''} ${criteria.vibe ?? ''} ${criteria.tone ?? ''} ${rawQuery} ${normalizedQuery}`.toLowerCase();
+  const explicitCategory = detectExplicitCategoryFromText(`${rawQuery} ${normalizedQuery}`);
+  const effectiveCategory = explicitCategory ?? criteria.category;
+  const hay = `${effectiveCategory ?? ''} ${criteria.vibe ?? ''} ${criteria.tone ?? ''} ${rawQuery} ${normalizedQuery}`.toLowerCase();
 
+  const CATEGORY_TAGS = new Set(['ring', 'pendant', 'earring', 'bracelet', 'necklace', '戒指', '墜飾', '項鍊', '吊墜', '手鍊', '手鏈', '耳環', '耳飾']);
   let best = pool[0];
-  let bestScore = -1;
+  let bestScore = -100;
 
   for (const plate of pool) {
     let score = 0;
-    if (criteria.category && plate.category === criteria.category) score += 8;
+    if (effectiveCategory) {
+      if (plate.category === effectiveCategory) {
+        score += 8;
+      } else if (explicitCategory && plate.category !== 'custom') {
+        score -= 12;
+      }
+    }
     if (criteria.vibe && plate.vibe === criteria.vibe) score += 4;
     if (criteria.tone && plate.tone === criteria.tone) score += 3;
     for (const tag of plate.tags) {
-      if (hay.includes(tag.toLowerCase())) score += 2.5;
+      const lowerTag = tag.toLowerCase();
+      if (explicitCategory && CATEGORY_TAGS.has(lowerTag)) continue;
+      if (hay.includes(lowerTag)) score += 3;
     }
     if (score > bestScore) {
       bestScore = score;
