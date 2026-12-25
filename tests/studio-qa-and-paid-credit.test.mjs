@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const { evaluateSketchReleaseGate } = await import('../lib/studio/sketch-qa.ts');
+const { evaluateSketchReleaseGate, parseVisionQaJson } = await import('../lib/studio/sketch-qa.ts');
+const { getStudioPricing } = await import('../lib/studio/pricing.ts');
+const { stampNovoraLetterheadOnSketch } = await import('../lib/studio/brand-stamp.ts');
 const {
   createStudioPaidCreditManager,
   isStudioPaidCreditConsumeEnabled,
@@ -186,12 +188,83 @@ test('NewebPay paid credit lifecycle: zero double-spend, QA-failure refund, and 
   assert.equal(resolveStudioPaidCreditEnvironment({ VERCEL_ENV: 'preview' }), 'sandbox');
 });
 
-test('finalized commercial baseline matches across home, terms, and membership pages', () => {
-  const home = readFileSync(new URL('../components/NovoraHome.tsx', import.meta.url), 'utf8');
-  const terms = readFileSync(new URL('../app/terms/page.tsx', import.meta.url), 'utf8');
-  const membership = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+test('finalized Option B dual-market pricing matches across home, terms, membership, and pro-cad with zero currency mixing', () => {
+  const en = getStudioPricing('en');
+  const tw = getStudioPricing('zh-TW');
 
-  assert.ok(home.includes('$39 USD') && home.includes('7 天內享最多 3 份免費'));
-  assert.ok(terms.includes('$39 USD') && terms.includes('NT$130') && terms.includes('NT$390') && terms.includes('NT$650'));
-  assert.ok(membership.includes('$39 USD') && membership.includes('NT$130') && membership.includes('NT$390') && membership.includes('NT$650') && membership.includes('7 天內享最多 3 份免費'));
+  assert.equal(en.currencyCode, 'USD');
+  assert.deepEqual(en.packs.map((p) => p.price), ['US$2.99', 'US$6.99', 'US$9.99']);
+  assert.equal(en.cadPrice, 'US$39.90');
+  assert.ok(!en.packsInline.includes('NT$') && !en.cadPrice.includes('NT$'));
+
+  assert.equal(tw.currencyCode, 'TWD');
+  assert.deepEqual(tw.packs.map((p) => p.price), ['NT$99', 'NT$229', 'NT$329']);
+  assert.equal(tw.cadPrice, 'NT$1,299');
+  assert.ok(!tw.packsInline.includes('US$') && !tw.cadPrice.includes('US$'));
+
+  for (const rel of [
+    '../components/NovoraHome.tsx',
+    '../app/terms/page.tsx',
+    '../app/membership/page.tsx',
+    '../app/design/pro-cad/page.tsx',
+    '../components/DesignAllowanceCard.tsx',
+    '../lib/studio/i18n.ts',
+    '../lib/studio/sketch-backup-email.ts',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(src.includes('getStudioPricing('), `${rel} should read from getStudioPricing`);
+    assert.ok(!src.includes('NT$130') && !src.includes('$39 USD'), `${rel} should not contain legacy hardcoded mixed prices`);
+  }
+});
+
+test('production Vision QA gate stays fail-closed even when disabled/fail-open flags are set', () => {
+  const prodDisabled = evaluateSketchReleaseGate(
+    { audited: false, passed: true, defects: [], durationMs: 0, skipReason: 'disabled_by_env' },
+    { isProduction: true, failOpenWhenUnaudited: true },
+  );
+  assert.deepEqual(prodDisabled, { allowRelease: false, reason: 'qa_unavailable', defectSummaries: [] });
+
+  const prodError = evaluateSketchReleaseGate(
+    { audited: false, passed: false, defects: [], durationMs: 1200, skipReason: 'qa_error' },
+    { isProduction: true, failOpenWhenUnaudited: true },
+  );
+  assert.deepEqual(prodError, { allowRelease: false, reason: 'qa_unavailable', defectSummaries: [] });
+
+  const parsedNewDefects = parseVisionQaJson(
+    JSON.stringify({
+      passed: false,
+      defects: [
+        {
+          code: 'MULTIVIEW_CONTRADICTION',
+          severity: 'critical',
+          summary: 'Side view stone shape disagrees with hero view',
+          fixInstruction: 'Align side profile with hero oval center stone',
+        },
+        {
+          code: 'BROKEN_STRUCTURE_OR_CLASP',
+          severity: 'critical',
+          summary: 'Floating clasp disconnected from loop',
+          fixInstruction: 'Attach clasp seamlessly to bracelet ends',
+        },
+      ],
+    }),
+  );
+  assert.ok(parsedNewDefects && parsedNewDefects.defects.length === 2);
+});
+
+test('brand stamp rejects corrupt sketch buffers and sketch/inquiry routes enforce strict failure invariants', async () => {
+  await assert.rejects(() => stampNovoraLetterheadOnSketch(Buffer.alloc(0)), /empty/i);
+  await assert.rejects(() => stampNovoraLetterheadOnSketch(Buffer.from('not-a-valid-png')));
+
+  const sketchRoute = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
+  assert.ok(!sketchRoute.includes('return callOpenAiImage({ ...input, editBlob: null })'));
+  assert.ok(sketchRoute.includes('deleteStudioSketchBestEffort(recordedSketchId)'));
+  assert.ok(sketchRoute.includes('isProduction: process.env.NODE_ENV === \'production\''));
+  const settleIdx = sketchRoute.indexOf('await finalizeStudioAllowance(member, reservation, true);');
+  const emailTryIdx = sketchRoute.indexOf('sendStudioSketchBackupEmail(');
+  assert.ok(settleIdx > 0 && settleIdx < emailTryIdx);
+
+  const inquiryRoute = readFileSync(new URL('../app/api/studio-inquiry/route.ts', import.meta.url), 'utf8');
+  assert.ok(inquiryRoute.includes('const { inquiry, persisted } = await recordStudioInquiry('));
+  assert.ok(inquiryRoute.includes("code: 'INQUIRY_UNAVAILABLE'"));
 });

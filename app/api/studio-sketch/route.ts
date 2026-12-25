@@ -19,6 +19,7 @@ import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } f
 import {
   checkStudioSchemaReady,
   deleteStudioAssetBestEffort,
+  deleteStudioSketchBestEffort,
   finalizeStudioAllowance,
   readStudioAssetBytes,
   readStudioMember,
@@ -87,8 +88,8 @@ async function callOpenAiImage(input: {
     signal: AbortSignal.any([input.signal, AbortSignal.timeout(75_000)]),
   });
   if (!upstream.ok) {
-    if (input.editBlob && upstream.status >= 400 && upstream.status < 500) {
-      return callOpenAiImage({ ...input, editBlob: null });
+    if (input.editBlob) {
+      throw new Error(`Image edit request failed (HTTP ${upstream.status}); refusing to drop reference image.`);
     }
     throw new Error(`Image provider returned HTTP ${upstream.status}`);
   }
@@ -255,6 +256,8 @@ export async function POST(request: NextRequest) {
   }
 
   let uploadedStoragePath: string | null = null;
+  let recordedSketchId: string | null = null;
+  let allowanceSettled = false;
   try {
     let editBlob: Blob | null = null;
     if (parentAssetId) {
@@ -316,7 +319,7 @@ export async function POST(request: NextRequest) {
       try {
         finalBytes = await callOpenAiImage({
           prompt: repairPrompt,
-          editBlob: isRefinement ? editBlob : null,
+          editBlob,
           model,
           quality,
           baseUrl,
@@ -340,6 +343,7 @@ export async function POST(request: NextRequest) {
 
     // Hard fail-closed QA release gate: NEVER stamp, store, email, or charge for a failed/defective sketch.
     const releaseDecision = evaluateSketchReleaseGate(finalQa, {
+      isProduction: process.env.NODE_ENV === 'production',
       failOpenWhenUnaudited: process.env.NOVORA_SKETCH_QA_FAIL_OPEN === '1',
     });
     if (releaseDecision.allowRelease === false) {
@@ -386,31 +390,38 @@ export async function POST(request: NextRequest) {
       freeRefinementsUsed: reservation.refinementsUsed,
       parentAssetId,
     });
+    recordedSketchId = sketch.sketchId;
 
     await finalizeStudioAllowance(member, reservation, true);
+    allowanceSettled = true;
+
+    // Non-fatal post-settlement reads and backup email: NEVER roll back or delete a saved sketch if these fail transiently.
     const [trialStatus, paidCredits] = await Promise.all([
-      readStudioMemberTrialStatus(member),
-      readStudioMemberPaidCredits(member.id),
+      readStudioMemberTrialStatus(member).catch(() => null),
+      readStudioMemberPaidCredits(member.id).catch(() => ({ available: 0, usable: false })),
     ]);
 
-    // Always email a backup copy (initial draw AND refined versions) with continue-to-CAD deep-link.
     let backupEmailStatus: 'sent' | 'skipped' | 'unconfigured' | 'failed' = 'skipped';
     let backupEmailTo: string | null = null;
-    const backup = await sendStudioSketchBackupEmail({
-      toEmail: member.email,
-      locale,
-      title: sketch.title,
-      sketchId: sketch.sketchId,
-      assetId,
-      createdAt: sketch.createdAt,
-      detailNotes: blueprint.localizedDetailCard,
-      isRefinement,
-      pngBytes: finalBytes,
-      timeoutMs: 15_000,
-    });
-    backupEmailStatus = backup.status;
-    if (backup.status === 'sent') {
-      backupEmailTo = maskEmailAddress(member.email);
+    try {
+      const backup = await sendStudioSketchBackupEmail({
+        toEmail: member.email,
+        locale,
+        title: sketch.title,
+        sketchId: sketch.sketchId,
+        assetId,
+        createdAt: sketch.createdAt,
+        detailNotes: blueprint.localizedDetailCard,
+        isRefinement,
+        pngBytes: finalBytes,
+        timeoutMs: 15_000,
+      });
+      backupEmailStatus = backup.status;
+      if (backup.status === 'sent') {
+        backupEmailTo = maskEmailAddress(member.email);
+      }
+    } catch {
+      backupEmailStatus = 'failed';
     }
 
     return NextResponse.json(
@@ -445,7 +456,12 @@ export async function POST(request: NextRequest) {
       { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
     );
   } catch {
-    await finalizeStudioAllowance(member, reservation, false);
+    if (!allowanceSettled) {
+      await finalizeStudioAllowance(member, reservation, false);
+    }
+    if (recordedSketchId) {
+      await deleteStudioSketchBestEffort(recordedSketchId);
+    }
     if (uploadedStoragePath) {
       await deleteStudioAssetBestEffort(uploadedStoragePath);
     }

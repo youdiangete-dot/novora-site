@@ -50,27 +50,35 @@ async function loadCleanTransparentWordmark(): Promise<Buffer> {
  * box ever appears on warm watercolor parchment.
  */
 export async function stampNovoraLetterheadOnSketch(sketchBytes: Buffer): Promise<Buffer> {
-  try {
-    const sharp = (await import('sharp')).default;
-    const baseMeta = await sharp(sketchBytes).metadata();
-    const width = baseMeta.width && baseMeta.width > 0 ? baseMeta.width : 1024;
-    const height = baseMeta.height && baseMeta.height > 0 ? baseMeta.height : 1024;
-
-    const cleanMark = await loadCleanTransparentWordmark();
-    const targetMarkWidth = Math.max(120, Math.round(width * 0.21));
-    const resizedMark = await sharp(cleanMark)
-      .resize({ width: targetMarkWidth, kernel: 'lanczos3', withoutEnlargement: false })
-      .png()
-      .toBuffer();
-
-    const top = Math.max(12, Math.round(height * 0.036));
-    const left = Math.max(14, Math.round(width * 0.042));
-
-    return await sharp(sketchBytes)
-      .composite([{ input: resizedMark, top, left, blend: 'over' }])
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-  } catch {
-    return sketchBytes;
+  if (!Buffer.isBuffer(sketchBytes) || sketchBytes.length === 0) {
+    throw new Error('Failed to stamp official NOVORA letterhead onto empty sketch buffer.');
   }
+  const sharp = (await import('sharp')).default;
+  const baseMeta = await sharp(sketchBytes).metadata();
+  const width = baseMeta.width ?? 0;
+  const height = baseMeta.height ?? 0;
+  if (width < 256 || height < 256) {
+    throw new Error('Failed to stamp official NOVORA letterhead: invalid sketch dimensions.');
+  }
+
+  const cleanMark = await loadCleanTransparentWordmark();
+  const targetMarkWidth = Math.max(120, Math.round(width * 0.21));
+  const resizedMark = await sharp(cleanMark)
+    .resize({ width: targetMarkWidth, kernel: 'lanczos3', withoutEnlargement: false })
+    .png()
+    .toBuffer();
+
+  const top = Math.max(12, Math.round(height * 0.036));
+  const left = Math.max(14, Math.round(width * 0.042));
+
+  const stamped = await sharp(sketchBytes)
+    .composite([{ input: resizedMark, top, left, blend: 'over' }])
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+
+  const outMeta = await sharp(stamped).metadata();
+  if (!outMeta.width || outMeta.width < 256 || !outMeta.height || outMeta.height < 256 || stamped.equals(sketchBytes)) {
+    throw new Error('Failed to verify official NOVORA letterhead stamp on sketch output.');
+  }
+  return stamped;
 }

@@ -10,6 +10,7 @@ registerHooks({
         specifier === './style-archetypes' ||
         specifier === './sketch-guardrails' ||
         specifier === './i18n' ||
+        specifier === './pricing' ||
         specifier === './trial-policy') &&
       context.parentURL?.includes('/lib/studio/')
     ) {
@@ -360,7 +361,8 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   const layoutSrc = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
   assert.ok(layoutSrc.includes('Marck_Script') && layoutSrc.includes('Klee_One'), 'layout.tsx must load Marck_Script and Klee_One for Option B');
   const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
-  assert.ok(studioSrc.includes('pendingAuthResume: true'), 'StudioWorkspace must mark auth-gated drafts for resume');
+  assert.ok(studioSrc.includes('buildDraftSnapshot(true)'), 'StudioWorkspace must mark auth-gated drafts for resume');
+  assert.ok(studioSrc.includes('saveReferenceDraftImage(guestDraftKey,'), 'StudioWorkspace must preserve reference image in IndexedDB across auth redirect');
   assert.ok(studioSrc.includes('window.sessionStorage.removeItem(draftStorageKey)'), 'StudioWorkspace must clear draft after drawing or new mood');
   const membershipSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
   assert.ok(membershipSrc.includes('?resume=1'), 'membership page must link back to studio with ?resume=1 when draft exists');
@@ -683,7 +685,7 @@ test('pre-draw checklist sits above clearly badged studio sample and guest CTA p
 test('all remaining public pages share unified NOVORA atelier styling and localized links', () => {
   const proCadSrc = readFileSync(new URL('../app/design/pro-cad/page.tsx', import.meta.url), 'utf8');
   assert.ok(proCadSrc.includes('pro-cad.module.css') && proCadSrc.includes('data-locale={locale}'));
-  assert.ok(proCadSrc.includes('$39 USD') && proCadSrc.includes("localizePath('/studio', locale)"));
+  assert.ok(proCadSrc.includes('getStudioPricing(') && proCadSrc.includes('pricing.cadPrice') && proCadSrc.includes("localizePath('/studio', locale)"));
   for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
     assert.equal(proCadSrc.includes(word), false, `Found Simplified-only token "${word}" in app/design/pro-cad/page.tsx`);
   }

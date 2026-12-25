@@ -57,6 +57,7 @@ export default async function StudioPage({
   ]);
 
   let authenticated = false;
+  let memberId: string | null = null;
   let dailyFreeAvailable: boolean | null = null;
   let trialStatus: StudioFreeTrialStatus | null = null;
   let memberEmail: string | null = null;
@@ -83,6 +84,7 @@ export default async function StudioPage({
       const member = await verifyMemberToken(token);
       if (member && membershipEmailAllowed(member.email)) {
         authenticated = true;
+        memberId = member.id;
         memberEmail = member.email;
         unlimitedTest = isStudioOwnerTestMember(member.email);
         const [status, paidCredits, saved] = await Promise.all([
@@ -154,6 +156,7 @@ export default async function StudioPage({
     <StudioWorkspace
       locale={locale === 'zh-TW' ? 'zh-TW' : 'en'}
       initialAuthenticated={authenticated}
+      initialMemberId={memberId}
       initialDailyFreeAvailable={dailyFreeAvailable}
       initialTrialStatus={trialStatus}
       initialPaidCreditsAvailable={initialPaidCreditsAvailable}

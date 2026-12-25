@@ -8,6 +8,8 @@ export type SketchQaDefectCode =
   | 'MIXED_FRONT_BACK_STRIP'
   | 'LOGO_ON_GEM_FACE'
   | 'BROKEN_STONE_UNIFORMITY'
+  | 'MULTIVIEW_CONTRADICTION'
+  | 'BROKEN_STRUCTURE_OR_CLASP'
   | 'KARAT_OR_CALLOUT_CONTRADICTION'
   | 'LOCALE_LANGUAGE_MISMATCH'
   | 'OTHER_STRUCTURAL';
@@ -38,8 +40,9 @@ export type SketchReleaseDecision =
 
 export function evaluateSketchReleaseGate(
   qa: SketchVisionQaResult,
-  opts?: { failOpenWhenUnaudited?: boolean },
+  opts?: { failOpenWhenUnaudited?: boolean; isProduction?: boolean },
 ): SketchReleaseDecision {
+  const isProd = opts?.isProduction ?? process.env.NODE_ENV === 'production';
   if (qa.audited) {
     const hasCritical = qa.defects.some((d) => d.severity === 'critical');
     if (qa.passed && !hasCritical) {
@@ -51,7 +54,7 @@ export function evaluateSketchReleaseGate(
       defectSummaries: qa.defects.map((d) => d.summary),
     };
   }
-  if (qa.skipReason === 'disabled_by_env' || opts?.failOpenWhenUnaudited === true) {
+  if (!isProd && (qa.skipReason === 'disabled_by_env' || opts?.failOpenWhenUnaudited === true)) {
     return { allowRelease: true, qaVerified: false };
   }
   return { allowRelease: false, reason: 'qa_unavailable', defectSummaries: [] };
@@ -65,6 +68,8 @@ const VALID_CODES = new Set<SketchQaDefectCode>([
   'MIXED_FRONT_BACK_STRIP',
   'LOGO_ON_GEM_FACE',
   'BROKEN_STONE_UNIFORMITY',
+  'MULTIVIEW_CONTRADICTION',
+  'BROKEN_STRUCTURE_OR_CLASP',
   'KARAT_OR_CALLOUT_CONTRADICTION',
   'LOCALE_LANGUAGE_MISMATCH',
   'OTHER_STRUCTURAL',
@@ -116,7 +121,7 @@ export async function auditSketchImageStructure(input: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<SketchVisionQaResult> {
-  if (process.env.NOVORA_SKETCH_VISION_QA?.trim() === '0') {
+  if (process.env.NODE_ENV !== 'production' && process.env.NOVORA_SKETCH_VISION_QA?.trim() === '0') {
     return { audited: false, passed: true, defects: [], durationMs: 0, skipReason: 'disabled_by_env' };
   }
   const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -150,12 +155,14 @@ export async function auditSketchImageStructure(input: {
       ? '3b. UNREQUESTED_HALLMARK_STAMP (CRITICAL): The client did NOT request any hallmark, logo, or engraving on the jewelry. Is "NOVORA", a karat stamp ("14K"/"18K"), or any engraved text/logo stamped onto the jewelry clasp or metal body? (Ignore the subtle paper corner watermark; ONLY inspect the jewelry metal itself.) If yes, mark critical with fixInstruction: "Erase all engraved text, NOVORA logo, and karat stamps from the jewelry clasp and metal surfaces; keep the metal completely smooth and unengraved."'
       : '3b. UNREQUESTED_HALLMARK_STAMP: Client requested hallmark/engraving, so properly placed inner-face engraving is allowed.',
     '4. BROKEN_STONE_UNIFORMITY (CRITICAL): If uniform stone continuity over a hidden diamond clasp was requested, are clasp stones conspicuously tiny dots, missing, or replaced by plain gold?',
+    '4b. MULTIVIEW_CONTRADICTION (CRITICAL): Do multiple views or inset close-ups on the same sheet contradict the hero view in silhouette, stone shape, stone count, or setting architecture?',
+    '4c. BROKEN_STRUCTURE_OR_CLASP (CRITICAL): Are prongs, bails, clasps, jump rings, ear posts, or ring shanks floating, severed, disconnected, or physically unwearable?',
     '5. KARAT_OR_CALLOUT_CONTRADICTION: Does a callout arrow contradict what is drawn at its tip, show a wrong karat label, or include any price / dollar amount?',
     input.locale === 'en'
       ? '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are there ANY Chinese characters anywhere on this English sketch sheet?'
       : '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are handwritten detail annotations written in English prose instead of Traditional Chinese (繁體中文), OR do they contain Simplified Chinese characters instead of Traditional Chinese?',
     'Respond with ONLY valid JSON (no markdown):',
-    '{"passed": boolean, "defects": [{"code": "WRONG_PIECE_TYPE_OR_MIXED_JEWELRY"|"STYLE_DNA_MISSING"|"UNREQUESTED_HALLMARK_STAMP"|"INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
+    '{"passed": boolean, "defects": [{"code": "WRONG_PIECE_TYPE_OR_MIXED_JEWELRY"|"STYLE_DNA_MISSING"|"UNREQUESTED_HALLMARK_STAMP"|"INNER_ARC_GEMS"|"MIXED_FRONT_BACK_STRIP"|"LOGO_ON_GEM_FACE"|"BROKEN_STONE_UNIFORMITY"|"MULTIVIEW_CONTRADICTION"|"BROKEN_STRUCTURE_OR_CLASP"|"KARAT_OR_CALLOUT_CONTRADICTION"|"LOCALE_LANGUAGE_MISMATCH"|"OTHER_STRUCTURAL", "severity": "critical"|"minor", "summary": "...", "fixInstruction": "..."}]}',
   ].join('\n');
 
   try {

@@ -70,6 +70,19 @@ export async function deleteStudioAssetBestEffort(storagePath: string): Promise<
   }
 }
 
+export async function deleteStudioSketchBestEffort(sketchId: string): Promise<void> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    devStore().sketches.delete(sketchId);
+    return;
+  }
+  try {
+    await db.from('novora_studio_sketches').delete().eq('sketch_id', sketchId);
+  } catch {
+    // Best-effort cleanup of orphaned sketch metadata rows.
+  }
+}
+
 export type VerifiedStudioMember = {
   id: string;
   email: string;
@@ -784,7 +797,7 @@ export async function recordStudioSketch(input: {
 
 export async function recordStudioInquiry(
   input: Omit<StudioInquiryRecord, 'inquiryId' | 'createdAt'>,
-): Promise<StudioInquiryRecord> {
+): Promise<{ inquiry: StudioInquiryRecord; persisted: boolean }> {
   const record: StudioInquiryRecord = {
     ...input,
     inquiryId: `INQ-${randomBytes(5).toString('hex').toUpperCase()}`,
@@ -794,11 +807,12 @@ export async function recordStudioInquiry(
   if (!db) {
     if (process.env.NODE_ENV !== 'production') {
       devStore().inquiries.set(record.inquiryId, record);
+      return { inquiry: record, persisted: true };
     }
-    return record;
+    return { inquiry: record, persisted: false };
   }
   try {
-    await db.from('novora_studio_inquiries').insert({
+    const { error } = await db.from('novora_studio_inquiries').insert({
       inquiry_id: record.inquiryId,
       member_id: record.memberId,
       sketch_id: record.sketchId,
@@ -813,10 +827,15 @@ export async function recordStudioInquiry(
       email_status: record.emailStatus,
       resend_message_id: record.resendMessageId,
     });
-  } catch {
-    // Keep email dispatch resilient even if additive migration is pending.
+    if (error) {
+      console.error('[novora] recordStudioInquiry insert failed:', error.code ?? error.message);
+      return { inquiry: record, persisted: false };
+    }
+    return { inquiry: record, persisted: true };
+  } catch (err) {
+    console.error('[novora] recordStudioInquiry exception:', err instanceof Error ? err.message : err);
+    return { inquiry: record, persisted: false };
   }
-  return record;
 }
 
 export async function createStudioShare(input: {

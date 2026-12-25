@@ -24,14 +24,40 @@ const TONE_OPTIONS: ReadonlyArray<{ id: StudioSpecTone; labelEn: string; labelTw
   { id: 'color_gem', labelEn: 'Color Gem Accent', labelTw: '彩寶撞色' },
 ];
 
+const QUICK_DETAIL_CHIPS: Partial<Record<StudioSpecCategory, ReadonlyArray<{ en: string; tw: string }>>> = {
+  ring: [
+    { en: 'Solitaire center', tw: '單顆主石' },
+    { en: 'Pavé band', tw: '排鑽戒圈' },
+    { en: 'Sculptural metal', tw: '雕塑素金' },
+  ],
+  bracelet: [
+    { en: 'Full diamond line', tw: '全圈鑲鑽' },
+    { en: 'Hidden clasp', tw: '隱藏式扣頭' },
+    { en: 'Minimal cuff', tw: '簡約手環' },
+  ],
+  pendant: [
+    { en: 'Single focal stone', tw: '單墜聚焦' },
+    { en: 'Symbolic motif', tw: '圖騰造型' },
+    { en: 'Fine everyday chain', tw: '細鍊日常' },
+  ],
+  earring: [
+    { en: 'Close stud', tw: '貼耳耳釘' },
+    { en: 'Fluid drop', tw: '垂墜流線' },
+    { en: 'Hoop silhouette', tw: '耳圈輪廓' },
+  ],
+};
+
 export function StudioPreDrawCard({
   locale,
   authenticated = true,
   spec,
   readiness,
   generating,
+  generatingLabel,
+  selectedQuickDetails = [],
   onSelectCategory,
   onSelectTone,
+  onToggleQuickDetail,
   onRemoveStyle,
   onClearCustomStyle,
   onOpenStyles,
@@ -42,8 +68,11 @@ export function StudioPreDrawCard({
   spec: StudioDesignSpec;
   readiness: SpecReadiness;
   generating: boolean;
+  generatingLabel?: string;
+  selectedQuickDetails?: string[];
   onSelectCategory: (category: StudioSpecCategory) => void;
   onSelectTone: (tone: StudioSpecTone) => void;
+  onToggleQuickDetail?: (label: string) => void;
   onRemoveStyle: (styleId: string) => void;
   onClearCustomStyle: () => void;
   onOpenStyles: () => void;
@@ -52,12 +81,14 @@ export function StudioPreDrawCard({
   const isTw = locale === 'zh-TW';
   const activeStyles = resolveSelectedStyles(spec.selectedStyles);
   const customStyle = spec.customStyle.trim();
-  const detailSummary = [
+  const lockedDetailSummary = [
     spec.metalPurity,
     spec.stoneOrMotif,
     spec.specialDetails,
-    spec.hasReferenceImage ? (isTw ? '已附參考圖（將依所選品類轉化）' : 'Reference photo attached') : '',
+    ...selectedQuickDetails,
+    spec.hasReferenceImage ? (isTw ? '已附參考圖（依所選品類轉化）' : 'Reference photo attached') : '',
   ].filter(Boolean).join(' · ');
+  const categoryQuickChips = spec.category ? QUICK_DETAIL_CHIPS[spec.category] ?? [] : [];
 
   return (
     <div className={styles.detailCard} style={{ gap: '0.78rem' }}>
@@ -150,12 +181,35 @@ export function StudioPreDrawCard({
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
         <span className={styles.preDrawSectionLabel} style={{ color: 'var(--nv-muted)' }}>
-          {isTw ? '4. 靈感與細節' : '4. Motifs & Details'}
+          {isTw ? '4. 已鎖定客戶要求（選填）' : '4. Locked Client Requirements (Optional)'}
         </span>
+        {categoryQuickChips.length > 0 && onToggleQuickDetail ? (
+          <div className={styles.chipsRow} style={{ gap: '0.35rem' }}>
+            {categoryQuickChips.map((chip) => {
+              const label = isTw ? chip.tw : chip.en;
+              const active = selectedQuickDetails.includes(label);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={`${styles.chip} ${styles.preDrawChip} ${active ? styles.chipSelected : ''}`}
+                  onClick={() => onToggleQuickDetail(label)}
+                >
+                  {active ? '✓ ' : '+ '}{label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <span className={styles.detailRow}>
-          {detailSummary || (isTw ? '可在左側補充寶石、成色、扣頭或刻字要求' : 'Add optional stone, karat, clasp, or engraving details on the left')}
+          {lockedDetailSummary || (isTw ? '尚未指定額外細節（完全由您自由決定）' : 'None locked yet — completely optional')}
+        </span>
+        <span className={styles.muted} style={{ lineHeight: 1.48 }}>
+          {isTw
+            ? '設計師工藝建議（可微調）：未提及的鑲口、排列與比例將由工作室依配戴舒適度先行提案，不會視為您的硬性要求。'
+            : 'Designer Craft Defaults (Adjustable): Unspecified setting, layout, and proportions are proposed by the studio for wearability — never assumed as fixed client instructions.'}
         </span>
       </div>
 
@@ -178,7 +232,7 @@ export function StudioPreDrawCard({
           style={{ width: '100%' }}
         >
           {generating
-            ? (isTw ? '正在親手繪製專屬手稿…' : 'Illustrating your hand sketch…')
+            ? (generatingLabel || (isTw ? '正在親手繪製專屬手稿…' : 'Illustrating your hand sketch…'))
             : !authenticated
               ? (isTw ? '確認要素，登入後免費繪製手繪稿' : 'Confirm & Sign In to Draw Free Sketch')
               : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}

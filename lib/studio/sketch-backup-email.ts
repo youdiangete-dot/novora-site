@@ -1,4 +1,5 @@
 import type { LocalizedDetailCard } from './sketch-guardrails';
+import { getStudioPricing } from './pricing';
 import { NOVORA_STUDIO_EMAIL } from './i18n';
 
 export type SketchBackupEmailResult = {
@@ -84,6 +85,7 @@ export function buildSketchBackupEmailContent(input: {
   isRefinement?: boolean;
 }): { subject: string; text: string; html: string; attachmentFilename: string } {
   const isTw = input.locale === 'zh-TW';
+  const pricing = getStudioPricing(input.locale);
   const cleanId = sanitizeIdForFilename(input.sketchId);
   const attachmentFilename = `novora-sketch-${cleanId}.png`;
   const membershipUrl = isTw
@@ -129,7 +131,7 @@ export function buildSketchBackupEmailContent(input: {
         `回到工作室繼續微調：${studioUrl}`,
         `後續繼續下單步驟：`,
         `1. 本信件附件為完整解析度 PNG 手繪稿（含品牌落款），請永久留存。`,
-        `2. 滿意此設計後，點擊下方連結啟動第二階段可噴蠟 3D CAD（$39 USD，日後全額抵扣最終貨款）：${cadOrderUrl}`,
+        `2. 滿意此設計後，點擊下方連結啟動第二階段可噴蠟 3D CAD（${pricing.cadPrice}，日後${pricing.cadCreditNote}）：${cadOrderUrl}`,
         `3. 亦可直接回覆本信並附上編號 ${input.sketchId}，由設計師一對一協助您選石與報價：${NOVORA_STUDIO_EMAIL}`,
         '',
         'NOVORA Custom Jewelry Studio',
@@ -155,7 +157,7 @@ export function buildSketchBackupEmailContent(input: {
         `Open this sketch in Studio: ${studioUrl}`,
         `Continue your custom order:`,
         `1. Your full-resolution NOVORA-stamped PNG is attached directly for permanent safekeeping.`,
-        `2. Ready to craft this piece? Continue to Stage 2 castable 3D CAD ($39 USD, 100% credited toward your final piece): ${cadOrderUrl}`,
+        `2. Ready to craft this piece? Continue to Stage 2 castable 3D CAD (${pricing.cadPrice}, ${pricing.cadCreditNote}): ${cadOrderUrl}`,
         `3. Or reply directly to this email with Sketch ID ${input.sketchId} to work 1-on-1 with our studio at ${NOVORA_STUDIO_EMAIL}.`,
         '',
         'NOVORA Custom Jewelry Studio',
@@ -213,8 +215,8 @@ export function buildSketchBackupEmailContent(input: {
         <div style="margin-top:20px;padding:14px 16px;background-color:#f6f2ea;border-radius:8px;font-size:13px;color:#3d372f;line-height:1.65;">
           <strong style="color:#223c32;display:block;margin-bottom:4px;">${isTw ? '後續繼續下單步驟' : 'Continue Your Custom Order'}</strong>
           ${isTw
-            ? `1. 本信附件為完整解析度 PNG 手繪稿（含品牌落款），方便隨時留存與分享。<br/>2. 隨時點擊下方按鈕重開此手稿，繼續免費微調或啟動可噴蠟 3D CAD（$39 USD，全額抵扣最終貨款）。<br/>3. 亦可直接回覆此信並附上編號 <code>${escapeHtml(input.sketchId)}</code>，由工作室為您對接選石與報價。`
-            : `1. Your full-resolution NOVORA-stamped PNG is attached directly for safekeeping.<br/>2. Click below anytime to reopen this exact sketch for free refinements or Stage 2 castable 3D CAD ($39 USD, 100% credited toward your final piece).<br/>3. Or reply directly to this email with Sketch ID <code>${escapeHtml(input.sketchId)}</code> for 1-on-1 stone selection and quoting.`}
+            ? `1. 本信附件為完整解析度 PNG 手繪稿（含品牌落款），方便隨時留存與分享。<br/>2. 隨時點擊下方按鈕重開此手稿，繼續免費微調或啟動可噴蠟 3D CAD（${pricing.cadPrice}，${pricing.cadCreditNote}）。<br/>3. 亦可直接回覆此信並附上編號 <code>${escapeHtml(input.sketchId)}</code>，由工作室為您對接選石與報價。`
+            : `1. Your full-resolution NOVORA-stamped PNG is attached directly for safekeeping.<br/>2. Click below anytime to reopen this exact sketch for free refinements or Stage 2 castable 3D CAD (${pricing.cadPrice}, ${pricing.cadCreditNote}).<br/>3. Or reply directly to this email with Sketch ID <code>${escapeHtml(input.sketchId)}</code> for 1-on-1 stone selection and quoting.`}
         </div>
         <div style="margin-top:22px;">
           <a href="${escapeHtml(cadOrderUrl)}" style="display:inline-block;padding:11px 20px;background-color:#223c32;color:#faf9f7;text-decoration:none;border-radius:8px;font-size:14px;margin-right:10px;">${isTw ? '繼續微調或啟動 CAD 下單' : 'Continue to CAD &amp; Order'}</a>

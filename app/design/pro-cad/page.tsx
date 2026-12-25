@@ -3,16 +3,18 @@ import Link from 'next/link';
 import { getRequestLocale } from '../../../lib/i18n/request';
 import { localizePath } from '../../../lib/i18n/routing';
 import { NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
+import { getStudioPricing } from '../../../lib/studio/pricing';
 import styles from './pro-cad.module.css';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getRequestLocale();
   const isTw = locale === 'zh-TW';
+  const pricing = getStudioPricing(isTw ? 'zh-TW' : 'en');
   return {
     title: isTw ? 'CAD 建模與製作流程 | NOVORA' : 'CAD & Casting Process | NOVORA',
     description: isTw
-      ? '從免費手繪概念稿到 $39 USD 可噴蠟 3D CAD（100% 抵扣最終貨款）、實石甄選、3D 噴蠟樣模試戴與保價快遞。'
-      : 'Move calmly from a complimentary hand sketch to a $39 USD castable 3D CAD (100% credited), stone sourcing, optional wax try-on, and insured dispatch.',
+      ? `從免費手繪概念稿到 ${pricing.cadPrice} 可噴蠟 3D CAD（${pricing.cadCreditNote}）、實石甄選、3D 噴蠟樣模試戴與保價快遞。`
+      : `Move calmly from a complimentary hand sketch to a ${pricing.cadPrice} castable 3D CAD (${pricing.cadCreditNote}), stone sourcing, optional wax try-on, and insured dispatch.`,
     alternates: {
       canonical: isTw ? 'https://www.novora.design/zh-TW/design/pro-cad' : 'https://www.novora.design/design/pro-cad',
       languages: {
@@ -26,6 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ProCadPage() {
   const locale = await getRequestLocale();
   const isTw = locale === 'zh-TW';
+  const pricing = getStudioPricing(isTw ? 'zh-TW' : 'en');
   const studioHref = localizePath('/studio', locale);
   const termsHref = localizePath('/terms', locale);
   const membershipHref = localizePath('/membership', locale);
@@ -34,8 +37,8 @@ export default async function ProCadPage() {
     ? [
         {
           num: '01 · STAGE TWO',
-          title: '$39 USD 可噴蠟 3D CAD 建模（100% 抵扣貨款）',
-          body: '當您確定喜歡第一階段的免費手繪概念稿後，才需支付 $39 USD 啟動精密可噴蠟 3D CAD 建模。日後確認製作時，這筆費用全額抵扣最終珠寶貨款。',
+          title: `${pricing.cadPrice} 可噴蠟 3D CAD 建模（${pricing.cadCreditNote}）`,
+          body: `當您確定喜歡第一階段的免費手繪概念稿後，才需支付 ${pricing.cadPrice} 啟動精密可噴蠟 3D CAD 建模。日後確認製作時，這筆費用${pricing.cadCreditNote}。`,
         },
         {
           num: '02 · STONE & QUOTE',
@@ -56,8 +59,8 @@ export default async function ProCadPage() {
     : [
         {
           num: '01 · STAGE TWO',
-          title: '$39 USD Castable 3D CAD (100% Credited)',
-          body: 'Only after you fall in love with your complimentary Stage 1 hand sketch do we begin precision castable 3D CAD modeling for $39 USD — fully credited toward your final piece when you proceed.',
+          title: `${pricing.cadPrice} Castable 3D CAD (100% Credited)`,
+          body: `Only after you fall in love with your complimentary Stage 1 hand sketch do we begin precision castable 3D CAD modeling for ${pricing.cadPrice} — ${pricing.cadCreditNote} when you proceed.`,
         },
         {
           num: '02 · STONE & QUOTE',
@@ -145,8 +148,8 @@ export default async function ProCadPage() {
             </li>
             <li>
               {isTw
-                ? '若後續需要額外手繪加購包，以新臺幣計價（NT$130 / NT$390 / NT$650，線上加購即將開放）；正式 CAD 服務固定為 $39 USD。'
-                : 'Optional extra sketch packs are billed in TWD (NT$130 / NT$390 / NT$650; opening soon). Castable 3D CAD is $39 USD, 100% credited toward your piece.'}
+                ? `若後續需要額外手繪加購包，以${pricing.currencyLabel}計價（${pricing.packsInline}，線上加購即將開放）；正式 CAD 服務為 ${pricing.cadPrice}（${pricing.cadCreditNote}）。`
+                : `Optional extra sketch packs are billed in ${pricing.currencyLabel} (${pricing.packsInline}; opening soon). Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}).`}
             </li>
           </ul>
         </section>

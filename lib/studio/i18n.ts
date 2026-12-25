@@ -1,3 +1,4 @@
+import { getStudioPricing } from './pricing';
 import type { StudioLocale } from './style-archetypes';
 
 export const NOVORA_STUDIO_EMAIL =
@@ -150,6 +151,9 @@ export type StudioCopy = {
   };
 };
 
+const EN_PRICING = getStudioPricing('en');
+const TW_PRICING = getStudioPricing('zh-TW');
+
 const EN_STUDIO_COPY: StudioCopy = {
   stages: ['01 Hand Sketch', '02 CAD & Stone', '03 Craft & QC', '04 Delivery'],
   greeting: 'Welcome to the sketchbook. Tell me about the piece you are imagining — or explore our 18 design worlds and write in your own style.',
@@ -233,11 +237,11 @@ const EN_STUDIO_COPY: StudioCopy = {
   authPromptBody: 'NOVORA uses your existing member account to protect your sketches and grant up to 3 free sketches within 7 days (1/day, 3 free refinements each).',
   authPromptCta: 'Go to Member Sign-In →',
   quotaPromptTitle: 'Today’s free sketch is used',
-  quotaPromptBody: 'You can return tomorrow for your next trial sketch, or visit Membership to view your allowance and pick a sketch pack.',
+  quotaPromptBody: `You can return tomorrow for your next trial sketch, or visit Membership to view your allowance and pick a one-time sketch pack (${EN_PRICING.packsInline}).`,
   trialCapPromptTitle: 'All 3 free trial sketches used',
-  trialCapPromptBody: 'Your complimentary new-member trial allowance is complete. Visit Membership to choose a one-time sketch pack with no subscription.',
+  trialCapPromptBody: `Your complimentary new-member trial allowance is complete. Visit Membership to choose a one-time sketch pack (${EN_PRICING.packsInline}, no subscription).`,
   trialExpiredPromptTitle: 'Your 7-day free trial has ended',
-  trialExpiredPromptBody: 'Your new-member 7-day trial window has closed. Visit Membership to choose a one-time sketch pack with no subscription.',
+  trialExpiredPromptBody: `Your new-member 7-day trial window has closed. Visit Membership to choose a one-time sketch pack (${EN_PRICING.packsInline}, no subscription).`,
   quotaPromptCta: 'Open Membership →',
   resetConversation: 'Start fresh',
   uploadErrorType: 'Please attach a PNG, JPEG, or WebP image.',
@@ -347,11 +351,11 @@ const ZH_TW_STUDIO_COPY: StudioCopy = {
   authPromptBody: 'NOVORA 使用您原有的會員帳號保護您的手稿；新會員註冊 7 天內可享最多 3 份免費手繪（每日 1 份，每張含 3 次免費微調）。',
   authPromptCta: '前往會員登入 →',
   quotaPromptTitle: '今日免費額度已用畢',
-  quotaPromptBody: '您可於明日繼續使用剩餘的試用額度，或前往會員中心選購設計套餐（維持既有藍新 NT$130 / 390 / 650 結構）。',
+  quotaPromptBody: `您可於明日繼續使用剩餘的試用額度，或前往會員中心選購單次設計套餐（${TW_PRICING.packsInline}，無自動續約）。`,
   trialCapPromptTitle: '新會員 3 份免費試用已用畢',
-  trialCapPromptBody: '您已完成全部 3 份新會員免費試用手繪；歡迎前往會員中心選購單次設計套餐（維持既有藍新 NT$130 / 390 / 650 結構，無自動續約）。',
+  trialCapPromptBody: `您已完成全部 3 份新會員免費試用手繪；歡迎前往會員中心選購單次設計套餐（${TW_PRICING.packsInline}，無自動續約）。`,
   trialExpiredPromptTitle: '新會員 7 天免費試用期已結束',
-  trialExpiredPromptBody: '您的 7 天新會員試用期已屆滿；歡迎前往會員中心選購單次設計套餐（維持既有藍新 NT$130 / 390 / 650 結構，無自動續約）。',
+  trialExpiredPromptBody: `您的 7 天新會員試用期已屆滿；歡迎前往會員中心選購單次設計套餐（${TW_PRICING.packsInline}，無自動續約）。`,
   quotaPromptCta: '前往會員中心 →',
   resetConversation: '重新開始',
   uploadErrorType: '請上傳 PNG、JPEG 或 WebP 格式的圖片。',

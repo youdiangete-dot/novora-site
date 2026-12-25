@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const inquiry = await recordStudioInquiry({
+  const { inquiry, persisted } = await recordStudioInquiry({
     memberId: member?.id ?? null,
     sketchId,
     assetId,
@@ -132,8 +132,23 @@ export async function POST(request: NextRequest) {
     note: message,
   });
 
+  if (!persisted && emailStatus !== 'sent') {
+    return NextResponse.json(
+      {
+        error: locale === 'zh-TW'
+          ? `目前暫時無法將諮詢寫入工作室系統或寄出通知，請直接點擊「開啟郵件程式寄信」寄至 ${NOVORA_STUDIO_EMAIL}。`
+          : `We could not save your inquiry or deliver the studio notification right now. Please email us directly at ${NOVORA_STUDIO_EMAIL}.`,
+        code: 'INQUIRY_UNAVAILABLE',
+        studioEmail: NOVORA_STUDIO_EMAIL,
+        mailtoUrl,
+        persisted: false,
+      },
+      { status: 502, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
   return NextResponse.json(
-    { inquiry, studioEmail: NOVORA_STUDIO_EMAIL, mailtoUrl },
+    { inquiry, persisted, studioEmail: NOVORA_STUDIO_EMAIL, mailtoUrl },
     { status: 201, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
