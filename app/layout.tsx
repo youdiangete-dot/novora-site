@@ -1,5 +1,26 @@
 import type { Metadata } from 'next';
+import { Cormorant_Garamond, LXGW_WenKai_TC, Noto_Serif_TC } from 'next/font/google';
 import SiteHeader from '../components/SiteHeader';
+
+const cormorant = Cormorant_Garamond({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  style: ['normal', 'italic'],
+  variable: '--font-atelier-serif',
+  display: 'swap',
+});
+const notoSerifTc = Noto_Serif_TC({
+  weight: ['400', '500', '600'],
+  preload: false,
+  variable: '--font-tc-serif',
+  display: 'swap',
+});
+const lxgwWenKaiTc = LXGW_WenKai_TC({
+  weight: ['400', '700'],
+  preload: false,
+  variable: '--font-hand-script',
+  display: 'swap',
+});
 import { I18nProvider } from '../lib/i18n/client';
 import {
   getOpenGraphAlternateLocales,
@@ -35,7 +56,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const dictionary = getDictionary(locale);
 
   return (
-    <html lang={locale}>
+    <html lang={locale} className={`${cormorant.variable} ${notoSerifTc.variable} ${lxgwWenKaiTc.variable}`}>
       <body>
         <I18nProvider locale={locale} dictionary={dictionary}>
           <SiteHeader />

@@ -347,9 +347,11 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
     assert.ok(novoraHomeCss.includes(token), `novora-home.module.css missing 3D page-turn token ${token}`);
   }
   const studioCss = readFileSync(new URL('../components/studio-workspace.module.css', import.meta.url), 'utf8');
-  for (const token of ['border-radius: 16px', 'border-radius: 999px', 'resize: none', 'data:image/svg+xml']) {
-    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing A+B style token ${token}`);
+  for (const token of ['--font-atelier-serif', '--font-hand-script', 'resize: none', 'data:image/svg+xml']) {
+    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing hand-drawn style token ${token}`);
   }
+  const pencilSrc = readFileSync(new URL('../components/PencilFrame.tsx', import.meta.url), 'utf8');
+  assert.ok(pencilSrc.includes('non-scaling-stroke'), 'PencilFrame must use non-scaling-stroke');
   const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
   assert.ok(studioSrc.includes('pendingAuthResume: true'), 'StudioWorkspace must mark auth-gated drafts for resume');
   assert.ok(studioSrc.includes('window.sessionStorage.removeItem(draftStorageKey)'), 'StudioWorkspace must clear draft after drawing or new mood');

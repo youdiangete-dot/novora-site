@@ -7,6 +7,7 @@ import type {
   StudioSpecTone,
 } from '../lib/studio/design-spec';
 import { resolveSelectedStyles, type StudioLocale } from '../lib/studio/style-archetypes';
+import { PencilFrame } from './PencilFrame';
 import styles from './studio-workspace.module.css';
 
 const CATEGORY_OPTIONS: ReadonlyArray<{ id: StudioSpecCategory; labelEn: string; labelTw: string }> = [
@@ -59,6 +60,7 @@ export function StudioPreDrawCard({
 
   return (
     <div className={styles.detailCard} style={{ gap: '0.72rem' }}>
+      <PencilFrame variant="card" />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
         <strong className={styles.detailHeading} style={{ color: 'var(--nv-ink)' }}>
           {isTw ? '出圖前靈感要素確認' : 'Pre-Draw Design Elements'}

@@ -13,6 +13,7 @@ import {
 } from '../lib/studio/design-spec';
 import { type SketchPlate } from '../lib/studio/sketchbook';
 import { StudioPreDrawCard } from './StudioPreDrawCard';
+import { PencilFrame } from './PencilFrame';
 import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
 import {
   buildStyleStarterMessage,
@@ -649,6 +650,7 @@ export default function StudioWorkspace({
 
             {isOpeningTurn && restorableDraft && !generated ? (
               <div className={styles.notice} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem' }}>
+                <PencilFrame variant="notice" />
                 <span style={{ fontSize: '0.84rem' }}>
                   {locale === 'zh-TW' ? '發現上次未繪製的靈感草稿' : 'You have an unfinished sketch draft from earlier'}
                 </span>
@@ -677,6 +679,7 @@ export default function StudioWorkspace({
 
             {proposedBrief && !generated ? (
               <div className={styles.notice} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem' }}>
+                <PencilFrame variant="notice" />
                 <div>
                   <strong style={{ display: 'block', marginBottom: '0.2rem' }}>{copy.briefReadyLead}</strong>
                   <span style={{ display: 'block' }}>{proposedBrief.title}</span>
@@ -741,6 +744,7 @@ export default function StudioWorkspace({
 
             {showStyles && !generated ? (
               <div className={styles.calloutBox}>
+                <PencilFrame variant="card" />
                 <div>
                   <h3 style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, margin: '0 0 0.2rem', fontSize: '1.2rem' }}>
                     {copy.styleLibraryTitle}
@@ -822,6 +826,7 @@ export default function StudioWorkspace({
 
             {gate === 'auth' ? (
               <div className={styles.calloutBox}>
+                <PencilFrame variant="card" />
                 <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>{copy.authPromptTitle}</strong>
                 <p className={styles.muted}>{copy.authPromptBody}</p>
                 <Link href={localizePath('/membership', locale)} className={styles.btnPrimary} style={{ alignSelf: 'flex-start' }}>
@@ -832,6 +837,7 @@ export default function StudioWorkspace({
 
             {gate === 'quota' ? (
               <div className={styles.calloutBox}>
+                <PencilFrame variant="card" />
                 <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>
                   {quotaCode === 'TRIAL_CAP_REACHED'
                     ? copy.trialCapPromptTitle
@@ -856,6 +862,7 @@ export default function StudioWorkspace({
           </div>
 
           <div className={styles.composer}>
+            <PencilFrame variant="composer" />
             {refImageDataUrl ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
                 <img src={refImageDataUrl} alt={copy.inspirationLabel} style={{ width: '48px', height: '48px', objectFit: 'cover', border: '1px solid var(--nv-rule)' }} />
@@ -895,8 +902,11 @@ export default function StudioWorkspace({
 
         <aside className={styles.canvasCol}>
           <div className={styles.frame} onClick={() => dialogRef.current?.showModal()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialogRef.current?.showModal(); } }}>
-            <img src={displaySrc} alt={displayTitle} />
-            {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+            <div className={styles.frameInner}>
+              <img src={displaySrc} alt={displayTitle} />
+              {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+            </div>
+            <PencilFrame variant="frame" />
           </div>
 
           <div className={styles.caption}>
@@ -934,6 +944,7 @@ export default function StudioWorkspace({
 
           {generated?.detailNotes?.items?.length ? (
             <div className={styles.detailCard}>
+              <PencilFrame variant="card" />
               <strong className={styles.detailHeading}>{generated.detailNotes.heading}</strong>
               {generated.detailNotes.items.map((row) => (
                 <div key={row.label} className={styles.detailRow}>
@@ -992,6 +1003,7 @@ export default function StudioWorkspace({
 
               {showRefine ? (
                 <div className={styles.calloutBox}>
+                  <PencilFrame variant="card" />
                   <textarea rows={3} className={styles.input} placeholder={copy.refinePlaceholder} value={refineText} onChange={(e) => setRefineText(e.target.value)} />
                   <p className={styles.muted}>
                     {generated.refinementsRemaining > 0
@@ -1006,6 +1018,7 @@ export default function StudioWorkspace({
 
               {shareUrl ? (
                 <div className={styles.notice} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <PencilFrame variant="notice" />
                   <strong>{copy.shareReadyTitle}</strong>
                   <input type="text" readOnly value={shareUrl} className={styles.input} />
                   <div className={styles.row}>
@@ -1023,6 +1036,7 @@ export default function StudioWorkspace({
 
               {showContact ? (
                 <div ref={contactSectionRef} className={styles.calloutBox}>
+                  <PencilFrame variant="card" />
                   <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.08rem' }}>{copy.contactStudioTitle}</strong>
                   <p className={styles.muted}>{copy.contactStudioSub}</p>
                   <p style={{ margin: 0, fontSize: '0.8rem' }}>{copy.contactDirectHint(NOVORA_STUDIO_EMAIL)}</p>
@@ -1039,6 +1053,7 @@ export default function StudioWorkspace({
                   </div>
                   {contactDone ? (
                     <div className={styles.notice} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <PencilFrame variant="notice" />
                       <span>{contactDone.emailStatus === 'sent' ? copy.contactSuccessSent(contactDone.inquiryId, contactDone.studioEmail) : copy.contactSuccessRecorded(contactDone.inquiryId, contactDone.studioEmail)}</span>
                       <a href={contactDone.mailtoUrl} className={styles.linkBtn} style={{ alignSelf: 'flex-start' }}>{copy.contactOpenMailApp} →</a>
                     </div>
@@ -1060,6 +1075,7 @@ export default function StudioWorkspace({
 
           {recentSketches.length > 0 ? (
             <div className={styles.detailCard} style={{ gap: '0.45rem' }}>
+              <PencilFrame variant="card" />
               <strong className={styles.detailHeading}>
                 {locale === 'zh-TW' ? '近期手繪紀錄' : 'Recent Sketches'}
               </strong>

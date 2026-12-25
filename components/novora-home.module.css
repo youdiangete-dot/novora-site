@@ -8,8 +8,8 @@
   --nv-green: #223c32;
   --nv-green-hover: #345647;
   --nv-hover: #f0ece4;
-  --nv-serif: Georgia, "Times New Roman", "Noto Serif TC", "Songti TC", "PMingLiU", serif;
-  --nv-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+  --nv-serif: var(--font-atelier-serif), var(--font-tc-serif), Georgia, "Times New Roman", "Noto Serif TC", "Songti TC", serif;
+  --nv-sans: var(--font-hand-script), var(--font-tc-serif), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
   --nv-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   min-height: 100vh;
