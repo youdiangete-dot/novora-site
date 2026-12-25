@@ -344,6 +344,10 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   for (const token of ['preserve-3d', 'backface-visibility', 'spineGutter', 'prefers-reduced-motion']) {
     assert.ok(novoraHomeCss.includes(token), `novora-home.module.css missing 3D page-turn token ${token}`);
   }
+  const studioCss = readFileSync(new URL('../components/studio-workspace.module.css', import.meta.url), 'utf8');
+  for (const token of ['border-radius: 16px', 'border-radius: 999px', 'resize: none', 'data:image/svg+xml']) {
+    assert.ok(studioCss.includes(token), `studio-workspace.module.css missing A+B style token ${token}`);
+  }
   const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
   assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
 });

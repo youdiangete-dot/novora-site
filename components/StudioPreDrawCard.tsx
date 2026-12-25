@@ -58,7 +58,7 @@ export function StudioPreDrawCard({
   ].filter(Boolean).join(' · ');
 
   return (
-    <div className={styles.detailCard} style={{ gap: '0.72rem', borderColor: 'var(--nv-rule-strong)' }}>
+    <div className={styles.detailCard} style={{ gap: '0.72rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
         <strong className={styles.detailHeading} style={{ color: 'var(--nv-ink)' }}>
           {isTw ? '出圖前靈感要素確認' : 'Pre-Draw Design Elements'}
