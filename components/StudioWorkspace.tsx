@@ -150,6 +150,8 @@ export default function StudioWorkspace({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const contactSectionRef = useRef<HTMLDivElement | null>(null);
+  const canvasFrameRef = useRef<HTMLDivElement | null>(null);
+  const authGateRef = useRef<HTMLDivElement | null>(null);
   const isOpeningTurn = messages.length === 1;
 
   const clearSavedDraft = () => {
@@ -244,7 +246,9 @@ export default function StudioWorkspace({
   const quotaLine = !initialAuthenticated
     ? copy.guestNote
     : initialUnlimitedTest || trialStatus?.reason === 'owner_unlimited'
-      ? copy.signedInFreeReady
+      ? (locale === 'zh-TW'
+          ? '專屬測試帳號（不限次）· 每張含 3 次免費微調'
+          : 'Owner test account (unlimited) · 3 free refinements each')
       : trialStatus
         ? trialStatus.reason === 'trial_expired'
           ? copy.signedInTrialExpired(trialStatus.trialDaysTotal)
@@ -371,6 +375,29 @@ export default function StudioWorkspace({
       );
       return;
     }
+    if (!opts.isRefine && !initialAuthenticated) {
+      try {
+        window.sessionStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            messages,
+            chips,
+            moodPlate,
+            proposedBrief,
+            selectedStyleIds,
+            customStyleText,
+            pendingAuthResume: true,
+          }),
+        );
+      } catch {
+        // Ignore storage errors cleanly.
+      }
+      setGate('auth');
+      window.setTimeout(() => {
+        authGateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 40);
+      return;
+    }
     const brief: SketchBriefForGuard = opts.isRefine && generated
       ? generated.brief
       : buildBriefFromDesignSpec({
@@ -476,6 +503,9 @@ export default function StudioWorkspace({
       setGenerated(nextSketch);
       setBackupNotice(null);
       setBackupError(null);
+      window.setTimeout(() => {
+        canvasFrameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
       setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
       setSketchVersions((prev) => {
         if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
@@ -886,7 +916,7 @@ export default function StudioWorkspace({
             ) : null}
 
             {gate === 'auth' ? (
-              <div className={styles.calloutBox}>
+              <div ref={authGateRef} className={styles.calloutBox}>
                 <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>{copy.authPromptTitle}</strong>
                 <p className={styles.muted}>{copy.authPromptBody}</p>
                 <Link href={localizePath('/membership', locale)} className={styles.btnPrimary} style={{ alignSelf: 'flex-start' }}>
@@ -965,39 +995,69 @@ export default function StudioWorkspace({
         </section>
 
         <aside className={styles.canvasCol}>
-          <div className={styles.frame} onClick={() => dialogRef.current?.showModal()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialogRef.current?.showModal(); } }}>
-            <div className={styles.frameInner}>
-              <img src={displaySrc} alt={displayTitle} />
-              {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
-            </div>
-          </div>
-
-          <div className={styles.caption}>
-            <span>{generated ? copy.bespokeLabel : copy.ambientLabel}</span>
-            <span>{copy.enlargeHint}</span>
-          </div>
-          <p className={styles.plateTitle}>{displayTitle}</p>
-
           {!generated ? (
-            <StudioPreDrawCard
-              locale={locale}
-              spec={currentSpec}
-              readiness={specReadiness}
-              generating={generating}
-              onSelectCategory={(cat) => setLockedCategory(cat)}
-              onSelectTone={(tone) => setLockedTone(tone)}
-              onRemoveStyle={(styleId) => {
-                setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId));
-                setDismissedStyleIds((prev) => (prev.includes(styleId) ? prev : [...prev, styleId]));
-              }}
-              onClearCustomStyle={() => {
-                setCustomStyleText('');
-                setDismissedCustomStyle(true);
-              }}
-              onOpenStyles={() => setShowStyles(true)}
-              onDraw={() => void runGenerateSketch()}
-            />
-          ) : null}
+            <>
+              <StudioPreDrawCard
+                locale={locale}
+                authenticated={initialAuthenticated}
+                spec={currentSpec}
+                readiness={specReadiness}
+                generating={generating}
+                onSelectCategory={(cat) => setLockedCategory(cat)}
+                onSelectTone={(tone) => setLockedTone(tone)}
+                onRemoveStyle={(styleId) => {
+                  setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId));
+                  setDismissedStyleIds((prev) => (prev.includes(styleId) ? prev : [...prev, styleId]));
+                }}
+                onClearCustomStyle={() => {
+                  setCustomStyleText('');
+                  setDismissedCustomStyle(true);
+                }}
+                onOpenStyles={() => setShowStyles(true)}
+                onDraw={() => void runGenerateSketch()}
+              />
+
+              <div className={styles.sampleCard}>
+                <div className={styles.frameSample} onClick={() => dialogRef.current?.showModal()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialogRef.current?.showModal(); } }}>
+                  <span className={styles.frameBadgeSample}>
+                    {locale === 'zh-TW' ? '參考樣本 · 非您的專屬手繪稿' : 'Studio Sample · Not Your Sketch'}
+                  </span>
+                  <div className={styles.frameInner}>
+                    <img src={displaySrc} alt={displayTitle} />
+                    {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+                  </div>
+                </div>
+                <div className={styles.caption}>
+                  <span>{copy.ambientLabel}</span>
+                  <span>{copy.enlargeHint}</span>
+                </div>
+                <p className={styles.plateTitle} style={{ fontSize: '1.08rem' }}>{displayTitle}</p>
+                <p className={styles.sampleHelper}>
+                  {locale === 'zh-TW'
+                    ? '此圖僅為畫室既有風格示意；確認上方「出圖前靈感要素」並登入後，點擊按鈕才會為您繪製專屬手繪稿。'
+                    : 'Existing studio sample for mood only — confirm the elements above and sign in to generate your bespoke sketch.'}
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div ref={canvasFrameRef} className={styles.frame} onClick={() => dialogRef.current?.showModal()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialogRef.current?.showModal(); } }}>
+                <span className={styles.frameBadgeBespoke}>
+                  {locale === 'zh-TW' ? '✓ 您的專屬手繪稿' : '✓ Your Bespoke Sketch'}
+                </span>
+                <div className={styles.frameInner}>
+                  <img src={displaySrc} alt={displayTitle} />
+                  {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+                </div>
+              </div>
+
+              <div className={styles.caption}>
+                <span>{copy.bespokeLabel}</span>
+                <span>{copy.enlargeHint}</span>
+              </div>
+              <p className={styles.plateTitle}>{displayTitle}</p>
+            </>
+          )}
 
           {generated?.qaSummary?.passed ? (
             <p className={styles.verified}>
