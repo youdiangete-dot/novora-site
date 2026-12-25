@@ -550,7 +550,7 @@
   .leafRoot,
   .castShadow,
   .cornerPeel {
-    display: none !important;
+    will-change: auto;
   }
 }
 
