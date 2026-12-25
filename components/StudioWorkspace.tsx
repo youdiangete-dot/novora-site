@@ -90,7 +90,9 @@ export default function StudioWorkspace({
   const [showStyles, setShowStyles] = useState(false);
   const [styleGroup, setStyleGroup] = useState<'all' | StyleGroup>('all');
   const [selectedStyleIds, setSelectedStyleIds] = useState<string[]>(initialStyleId ? [initialStyleId] : []);
+  const [dismissedStyleIds, setDismissedStyleIds] = useState<string[]>([]);
   const [customStyleText, setCustomStyleText] = useState('');
+  const [dismissedCustomStyle, setDismissedCustomStyle] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<GeneratedSketch | null>(null);
   const [recentSketches, setRecentSketches] = useState<GeneratedSketch[]>(initialRecentSketches);
@@ -215,6 +217,9 @@ export default function StudioWorkspace({
     hasReferenceImage: Boolean(refImageDataUrl),
     lockedCategory,
     lockedTone,
+    locale,
+    dismissedStyles: dismissedStyleIds,
+    dismissedCustomStyle,
     proposedBrief,
   });
   const specReadiness = evaluateSpecReadiness(currentSpec, userTexts.length);
@@ -239,6 +244,9 @@ export default function StudioWorkspace({
       hasReferenceImage: Boolean(refImageDataUrl),
       lockedCategory,
       lockedTone,
+      locale,
+      dismissedStyles: dismissedStyleIds,
+      dismissedCustomStyle,
       proposedBrief,
     });
     const sendRefImgNow = Boolean(refImageDataUrl && !refImageSentToChat);
@@ -255,8 +263,8 @@ export default function StudioWorkspace({
           hasReferenceImage: Boolean(refImageDataUrl),
           currentSpec: nextSpec,
           ...(sendRefImgNow && refImageDataUrl ? { referenceImage: refImageDataUrl } : {}),
-          ...(activeStyleIds.length ? { selectedStyles: activeStyleIds } : {}),
-          ...(activeCustom ? { customStyle: activeCustom } : {}),
+          ...(nextSpec.selectedStyles.length ? { selectedStyles: nextSpec.selectedStyles } : {}),
+          ...(nextSpec.customStyle ? { customStyle: nextSpec.customStyle } : {}),
         }),
       });
       const json = await res.json();
@@ -321,7 +329,7 @@ export default function StudioWorkspace({
     setShareUrl(null);
     setCopiedShare(false);
     try {
-      const activeCustomStyle = customStyleText.trim();
+      const activeCustomStyle = currentSpec.customStyle || customStyleText.trim();
       const res = await fetch('/api/studio-sketch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -471,6 +479,7 @@ export default function StudioWorkspace({
   };
 
   const toggleStyle = (styleId: string) => {
+    setDismissedStyleIds((prev) => prev.filter((id) => id !== styleId));
     setSelectedStyleIds((prev) => {
       if (prev.includes(styleId)) return prev.filter((id) => id !== styleId);
       if (prev.length >= 2) return [prev[1], styleId];
@@ -484,6 +493,8 @@ export default function StudioWorkspace({
     const picked = resolveSelectedStyles(selectedStyleIds);
     const trimmedCustom = customStyleText.trim();
     if (!picked.length && !trimmedCustom) return;
+    setDismissedStyleIds((prev) => prev.filter((id) => !selectedStyleIds.includes(id)));
+    if (trimmedCustom) setDismissedCustomStyle(false);
     setShowStyles(false);
     void sendMessage(buildStyleStarterMessage(picked, locale, trimmedCustom), picked.map((s) => s.id), trimmedCustom);
   };
@@ -542,7 +553,9 @@ export default function StudioWorkspace({
     setShowStyles(false);
     setStyleGroup('all');
     setSelectedStyleIds([]);
+    setDismissedStyleIds([]);
     setCustomStyleText('');
+    setDismissedCustomStyle(false);
     setShareUrl(null);
     setShowContact(false);
     setContactNote('');
@@ -698,7 +711,10 @@ export default function StudioWorkspace({
                     maxLength={120}
                     placeholder={copy.customStylePlaceholder}
                     value={customStyleText}
-                    onChange={(e) => setCustomStyleText(e.target.value)}
+                    onChange={(e) => {
+                      setCustomStyleText(e.target.value);
+                      if (e.target.value.trim()) setDismissedCustomStyle(false);
+                    }}
                   />
                 </label>
 
@@ -819,8 +835,14 @@ export default function StudioWorkspace({
               generating={generating}
               onSelectCategory={(cat) => setLockedCategory(cat)}
               onSelectTone={(tone) => setLockedTone(tone)}
-              onRemoveStyle={(styleId) => setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId))}
-              onClearCustomStyle={() => setCustomStyleText('')}
+              onRemoveStyle={(styleId) => {
+                setSelectedStyleIds((prev) => prev.filter((id) => id !== styleId));
+                setDismissedStyleIds((prev) => (prev.includes(styleId) ? prev : [...prev, styleId]));
+              }}
+              onClearCustomStyle={() => {
+                setCustomStyleText('');
+                setDismissedCustomStyle(true);
+              }}
               onOpenStyles={() => setShowStyles(true)}
               onDraw={() => void runGenerateSketch()}
             />

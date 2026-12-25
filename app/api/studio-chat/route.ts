@@ -100,6 +100,7 @@ function buildSystemPrompt(
     detectedCategory && (activeStyles.length > 0 || trimmedCustom)
       ? `LOCKED CLIENT INTENT: Piece category is explicitly "${detectedCategory}" AND style DNA is already selected above. Always honor BOTH "${detectedCategory}" and ALL selected/custom styles together. You may ask 1 brief clarifying question OR call \`propose_sketch_brief\` right away — NEVER suggest a different jewelry category.`
       : '',
+    '- Always write your warm 1–2 sentence reply in assistant message content alongside any tool calls.',
     '- Always call `sync_sketch_mood` on every turn with 2–4 plain-language quickChips.',
     '- As soon as you know piece type + vibe + tone/motif (or the client asks to draw), ALSO call `propose_sketch_brief`.',
     'BRIEF PRECISION RULE for `propose_sketch_brief`:',
@@ -349,7 +350,7 @@ export async function POST(request: NextRequest) {
               ...msg.tool_calls.map((tc, idx) => ({
                 role: 'tool',
                 tool_call_id: tc.id ?? `call_${idx}`,
-                content: '{"ok":true}',
+                content: '{"ok":true,"next":"Now write your warm 1-2 sentence reply directly to the client in the requested language."}',
               })),
             ],
             tool_choice: 'none',

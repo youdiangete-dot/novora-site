@@ -387,3 +387,53 @@ test('cost control: 7-day / 3-sketch free trial cap and gpt-4.1-mini chat routin
     }
   }
 });
+
+test('live QA regression: single-turn prompt respects hallmark negation and auto-locks free-text preset + custom styles', () => {
+  const prompt = '我想訂製一枚西式信仰結合廢土風的冷銀色戒指，不要任何字印';
+  const spec = extractDesignSpecFromConversation({
+    userMessages: [prompt],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+  });
+  assert.equal(spec.category, 'ring');
+  assert.equal(spec.tone, 'cool_white');
+  assert.ok(spec.selectedStyles.includes('western_sacred'));
+  assert.equal(spec.customStyle, '廢土風');
+  assert.ok(spec.specialDetails.includes('無字印 / 無刻字'));
+  assert.equal(spec.specialDetails.includes('刻字 / 字印'), false);
+
+  const readiness = evaluateSpecReadiness(spec, 1);
+  assert.equal(readiness.ready, true);
+  assert.equal(readiness.completedCount, 4);
+
+  // User dismissing auto-detected style removes it cleanly
+  const dismissedSpec = extractDesignSpecFromConversation({
+    userMessages: [prompt],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+    dismissedStyles: ['western_sacred'],
+    dismissedCustomStyle: true,
+  });
+  assert.equal(dismissedSpec.selectedStyles.includes('western_sacred'), false);
+  assert.equal(dismissedSpec.customStyle, '');
+
+  // Positive engraving request still records engraving
+  const engraveSpec = extractDesignSpecFromConversation({
+    userMessages: ['14K 黃金戒指，背面刻字印'],
+    selectedStyles: [],
+    customStyle: '',
+    hasReferenceImage: false,
+    lockedCategory: null,
+    lockedTone: null,
+    locale: 'zh-TW',
+  });
+  assert.equal(engraveSpec.specialDetails, '刻字 / 字印');
+});

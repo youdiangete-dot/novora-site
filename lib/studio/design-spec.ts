@@ -105,11 +105,84 @@ export function detectExplicitToneFromText(text: string, customStyle?: string): 
   return null;
 }
 
-function extractSpecialDetails(text: string): string {
+const HALLMARK_REJECT_REGEX =
+  /(?:不要|別刻|别刻|無|无|不刻|不用|去除|移除|免刻|不需|不需要|no\s+|without\s+)(?:任何|加|印|刻|帶|带)?(?:的)?(?:字印|刻印|刻字|logo|品牌印記|品牌印记|hallmark|engrav|stamp)/i;
+
+const STYLE_TEXT_PATTERNS: ReadonlyArray<{ id: string; pattern: RegExp }> = [
+  { id: 'western_sacred', pattern: /西式信仰|聖殿|圣殿|教堂風格|教堂风格|western\s*sacred|cathedral\s*faith/i },
+  { id: 'japanese_zen', pattern: /日式禪意|日式禅意|侘寂|禪意|禅意|wabi[- ]?sabi|japanese\s*zen/i },
+  { id: 'biker_gothic_silver', pattern: /克羅心|克罗心|重工銀|重工银|搖滾十字|摇滚十字|騎士銀|骑士银|chrome\s*hearts?|biker\s*silver|rock\s*gothic/i },
+  { id: 'dark_gothic', pattern: /暗黑哥德|暗黑|哥德|哥特|dark\s*gothic|\bgothic\b/i },
+  { id: 'y2k_liquid_chrome', pattern: /y2k|液態金屬|液态金属|千禧甜酷|liquid\s*chrome/i },
+  { id: 'hiphop_iced', pattern: /滿鑽|满钻|街頭潮奢|街头潮奢|嘻哈|iced\s*out|hip[- ]?hop/i },
+  { id: 'raw_metal', pattern: /金屬工業|金属工业|工業風|工业风|raw\s*metal|industrial/i },
+  { id: 'mecha_armor', pattern: /機甲|机甲|裝甲|装甲|戰甲|战甲|mecha|armor/i },
+  { id: 'cyberpunk_future', pattern: /賽博龐克|赛博朋克|賽博|赛博|未來科技|未来科技|cyberpunk|neo[- ]?tech/i },
+  { id: 'sculptural_fluid', pattern: /流動雕塑|流动雕塑|融金|liquid\s*sculptural|molten/i },
+  { id: 'quiet_minimal', pattern: /極簡|极简|留白|minimalist|quiet\s*minimal/i },
+  { id: 'botanical_nature', pattern: /自然植藝|自然植艺|植藝|植艺|自然風|自然风|botanical/i },
+  { id: 'heirloom_vintage', pattern: /復古傳世|复古传世|復古|复古|古董風|古董风|vintage|heirloom/i },
+  { id: 'art_deco', pattern: /裝飾藝術|装饰艺术|art\s*deco/i },
+  { id: 'old_money_quiet', pattern: /老錢風|老钱风|法式優雅|法式优雅|old\s*money|parisian\s*chic/i },
+  { id: 'celestial_cosmic', pattern: /星月|宇宙風|宇宙风|星空|celestial|starlight/i },
+  { id: 'baroque_pearl', pattern: /巴洛克珍珠|仙氣|仙气|fairycore|baroque\s*pearl/i },
+  { id: 'totem_pet', pattern: /圖騰|图腾|萌寵|萌宠|毛孩|寵物|宠物|狼牙|totem/i },
+];
+
+const CUSTOM_STYLE_PATTERNS: ReadonlyArray<{ labelTw: string; labelEn: string; pattern: RegExp }> = [
+  { labelTw: '廢土風', labelEn: 'Wasteland', pattern: /廢土風|废土风|廢土|废土|wasteland|post[- ]?apocalyptic/i },
+  { labelTw: '蒸氣龐克', labelEn: 'Steampunk', pattern: /蒸氣龐克|蒸汽朋克|steampunk/i },
+  { labelTw: '北歐盧恩符文', labelEn: 'Norse Runes', pattern: /北歐符文|北欧符文|盧恩|卢恩|norse\s*rune|viking/i },
+  { labelTw: '古埃及圖騰', labelEn: 'Ancient Egyptian', pattern: /古埃及|ancient\s*egypt|egyptian/i },
+  { labelTw: '芭蕾甜酷', labelEn: 'Balletcore', pattern: /芭蕾甜酷|balletcore/i },
+  { labelTw: '新藝術風格', labelEn: 'Art Nouveau', pattern: /新藝術|新艺术|art\s*nouveau/i },
+];
+
+function isPrecededByNegation(text: string, index: number): boolean {
+  const prefix = text.slice(Math.max(0, index - 10), index);
+  return /(?:不要|別|别|不是|無|无|不|no\s+|without\s+)$/i.test(prefix);
+}
+
+export function detectPresetStylesFromText(text: string): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
   const hits: string[] = [];
-  if (/隱藏式|隐藏式|暗扣|隱形扣|隐形扣|hidden\s*clasp|concealed\s*clasp/i.test(text)) hits.push('隱藏式扣頭');
-  if (/扣頭鑲鑽|扣头镶钻|扣鑲鑽|扣镶钻|diamond[- ]set\s*clasp/i.test(text)) hits.push('扣頭鑲鑽');
-  if (/字印|刻印|刻字|logo|hallmark|engrav/i.test(text)) hits.push('刻字 / 字印');
+  for (const item of STYLE_TEXT_PATTERNS) {
+    const m = item.pattern.exec(clean);
+    if (!m || isPrecededByNegation(clean, m.index)) continue;
+    if (!hits.includes(item.id)) hits.push(item.id);
+    if (hits.length >= 2) break;
+  }
+  return hits;
+}
+
+export function detectCustomStyleFromText(text: string, locale: 'en' | 'zh-TW' = 'zh-TW'): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  const hits: string[] = [];
+  for (const item of CUSTOM_STYLE_PATTERNS) {
+    const m = item.pattern.exec(clean);
+    if (!m || isPrecededByNegation(clean, m.index)) continue;
+    const label = locale === 'en' ? item.labelEn : item.labelTw;
+    if (!hits.includes(label)) hits.push(label);
+    if (hits.length >= 2) break;
+  }
+  return hits.join(' · ');
+}
+
+function extractSpecialDetails(text: string, locale: 'en' | 'zh-TW' = 'zh-TW'): string {
+  const hits: string[] = [];
+  if (/隱藏式|隐藏式|暗扣|隱形扣|隐形扣|hidden\s*clasp|concealed\s*clasp/i.test(text)) {
+    hits.push(locale === 'en' ? 'Hidden clasp' : '隱藏式扣頭');
+  }
+  if (/扣頭鑲鑽|扣头镶钻|扣鑲鑽|扣镶钻|diamond[- ]set\s*clasp/i.test(text)) {
+    hits.push(locale === 'en' ? 'Diamond-set clasp' : '扣頭鑲鑽');
+  }
+  if (HALLMARK_REJECT_REGEX.test(text)) {
+    hits.push(locale === 'en' ? 'No hallmark / unengraved' : '無字印 / 無刻字');
+  } else if (/字印|刻印|刻字|logo|hallmark|engrav/i.test(text)) {
+    hits.push(locale === 'en' ? 'Engraving / hallmark' : '刻字 / 字印');
+  }
   const lenMatch = /(\d{1,2}(?:\.\d{1,2})?\s*(?:cm|公分|inch|in|吋))/i.exec(text);
   if (lenMatch) hits.push(lenMatch[1].replace(/\s+/g, ''));
   return hits.join(' · ');
@@ -141,6 +214,9 @@ export function extractDesignSpecFromConversation(input: {
   hasReferenceImage: boolean;
   lockedCategory: StudioSpecCategory | null;
   lockedTone: StudioSpecTone | null;
+  locale?: 'en' | 'zh-TW';
+  dismissedStyles?: string[];
+  dismissedCustomStyle?: boolean;
   proposedBrief?: {
     category?: StudioSpecCategory;
     tone?: StudioSpecTone;
@@ -148,9 +224,21 @@ export function extractDesignSpecFromConversation(input: {
     storySummary?: string;
   } | null;
 }): StudioDesignSpec {
+  const locale = input.locale ?? 'zh-TW';
   const joinedUser = input.userMessages.join(' | ');
-  const activeStyles = resolveSelectedStyles(input.selectedStyles);
-  const customStyle = input.customStyle.trim();
+  const dismissed = new Set(input.dismissedStyles ?? []);
+  const explicitIds = input.selectedStyles;
+  const inferredIds = detectPresetStylesFromText(joinedUser).filter((id) => !dismissed.has(id));
+  const mergedStyleIds: string[] = [];
+  for (const id of [...explicitIds, ...inferredIds]) {
+    if (!mergedStyleIds.includes(id)) mergedStyleIds.push(id);
+    if (mergedStyleIds.length >= 2) break;
+  }
+  const activeStyles = resolveSelectedStyles(mergedStyleIds);
+  const explicitCustom = input.customStyle.trim();
+  const customStyle = explicitCustom
+    ? explicitCustom
+    : (!input.dismissedCustomStyle ? detectCustomStyleFromText(joinedUser, locale) : '');
 
   const textCategory = detectExplicitCategorySmart(joinedUser);
   const category: StudioSpecCategory | null = input.lockedCategory
@@ -165,7 +253,7 @@ export function extractDesignSpecFromConversation(input: {
 
   const metalPurity = detectMetalPurityFromText(joinedUser);
   const stoneOrMotif = extractStoneOrMotif(joinedUser);
-  const specialDetails = extractSpecialDetails(joinedUser);
+  const specialDetails = extractSpecialDetails(joinedUser, locale);
 
   return {
     category,
