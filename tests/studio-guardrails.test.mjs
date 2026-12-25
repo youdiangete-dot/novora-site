@@ -662,3 +662,20 @@ test('reference photo without required piece category blocks draw and every sket
   });
   assert.ok(emailEn.html.includes('action=cad') && emailEn.text.includes('action=cad'));
 });
+
+test('pre-draw checklist sits above clearly badged studio sample and guest CTA prompts sign-in', () => {
+  const studioSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  const preDrawIdx = studioSrc.indexOf('<StudioPreDrawCard');
+  const sampleBadgeIdx = studioSrc.indexOf('參考樣本 · 非您的專屬手繪稿');
+  assert.ok(preDrawIdx > 0 && sampleBadgeIdx > preDrawIdx, 'StudioPreDrawCard must render before the static studio sample card');
+  assert.ok(studioSrc.includes('Studio Sample · Not Your Sketch'));
+  assert.ok(studioSrc.includes('✓ 您的專屬手繪稿'));
+  assert.ok(studioSrc.includes('專屬測試帳號（不限次）'));
+  for (const word of ['参考样本', '专属', '测试账号', '确认', '免费']) {
+    assert.equal(studioSrc.includes(word), false, `Found Simplified-only token "${word}" in StudioWorkspace.tsx`);
+  }
+
+  const cardSrc = readFileSync(new URL('../components/StudioPreDrawCard.tsx', import.meta.url), 'utf8');
+  assert.ok(cardSrc.includes('確認要素，登入後免費繪製手繪稿'));
+  assert.ok(cardSrc.includes('Confirm & Sign In to Draw Free Sketch'));
+});

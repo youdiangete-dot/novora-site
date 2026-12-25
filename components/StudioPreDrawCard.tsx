@@ -26,6 +26,7 @@ const TONE_OPTIONS: ReadonlyArray<{ id: StudioSpecTone; labelEn: string; labelTw
 
 export function StudioPreDrawCard({
   locale,
+  authenticated = true,
   spec,
   readiness,
   generating,
@@ -37,6 +38,7 @@ export function StudioPreDrawCard({
   onDraw,
 }: {
   locale: StudioLocale;
+  authenticated?: boolean;
   spec: StudioDesignSpec;
   readiness: SpecReadiness;
   generating: boolean;
@@ -177,7 +179,9 @@ export function StudioPreDrawCard({
         >
           {generating
             ? (isTw ? '正在親手繪製專屬手稿…' : 'Illustrating your hand sketch…')
-            : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}
+            : !authenticated
+              ? (isTw ? '確認要素，登入後免費繪製手繪稿' : 'Confirm & Sign In to Draw Free Sketch')
+              : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}
         </button>
         <span className={styles.muted} style={{ textAlign: 'center' }}>
           {isTw ? '已啟用品類鎖定、風格鎖定與雙面結構預檢' : 'Piece lock, style DNA lock & geometry check active'}
