@@ -1,7 +1,7 @@
 import type { StudioLocale } from './style-archetypes';
 
 export const NOVORA_STUDIO_EMAIL =
-  process.env.NEXT_PUBLIC_NOVORA_STUDIO_EMAIL?.trim() || 'studio@novora.design';
+  process.env.NEXT_PUBLIC_NOVORA_STUDIO_EMAIL?.trim() || 'privacy@novora.design';
 
 export function buildStudioMailtoUrl(opts: {
   to?: string;

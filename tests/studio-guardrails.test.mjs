@@ -40,7 +40,7 @@ const {
   toTraditionalChinese,
 } = await import('../lib/studio/sketch-guardrails.ts');
 const { parseVisionQaJson, shouldAutoRepairSketch } = await import('../lib/studio/sketch-qa.ts');
-const { buildStudioMailtoUrl } = await import('../lib/studio/i18n.ts');
+const { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } = await import('../lib/studio/i18n.ts');
 
 test('all 18 style archetypes map to real 59-plate assets, support custom fusion, and have zero Simplified-only tokens', () => {
   assert.equal(STYLE_ARCHETYPES.length, 18);
@@ -297,4 +297,21 @@ test('commercial readiness: rate-limit window, POST endpoint guards, icon.svg, a
   for (const blockedPath of ['/admin/', '/api/', '/share/', '/zh-TW/share/', '/design/preview/']) {
     assert.ok(robotsSrc.includes(blockedPath), `robots.ts missing disallow for ${blockedPath}`);
   }
+
+  // Email, terms, and primary CTA alignment checks
+  assert.equal(NOVORA_STUDIO_EMAIL, 'privacy@novora.design');
+  const defaultMailto = buildStudioMailtoUrl({ locale: 'en', sketchId: 'SKT-1234', title: 'Tennis Bracelet' });
+  assert.ok(defaultMailto.startsWith('mailto:privacy%40novora.design?'));
+
+  const termsSrc = readFileSync(new URL('../app/terms/page.tsx', import.meta.url), 'utf8');
+  assert.ok(termsSrc.includes('privacy@novora.design'));
+  assert.ok(termsSrc.includes('三次免費微調'));
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '订单']) {
+    assert.equal(termsSrc.includes(word), false, `Found Simplified-only token "${word}" in app/terms/page.tsx`);
+  }
+
+  const homeSrc = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.ok(homeSrc.includes("localizePath('/studio', locale)"), 'app/page.tsx primary CTA must point to /studio');
+  const headerSrc = readFileSync(new URL('../components/SiteHeader.tsx', import.meta.url), 'utf8');
+  assert.ok(headerSrc.includes("className=\"btn\"") && headerSrc.includes("localizePath('/studio', locale)"), 'SiteHeader.tsx primary CTA must point to /studio');
 });

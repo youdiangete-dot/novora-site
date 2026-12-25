@@ -88,7 +88,7 @@ export default async function HomePage() {
           <p className={styles.lead}>
             {copy.home019}</p>
           <div className={styles.ctaRow}>
-            <Link href={localizePath('/design/start', locale)} className={styles.primaryCta}>
+            <Link href={localizePath('/studio', locale)} className={styles.primaryCta}>
               {copy.home020}</Link>
           </div>
           <div className={styles.proofStrip}>

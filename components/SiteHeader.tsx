@@ -35,7 +35,7 @@ export default async function SiteHeader() {
           {process.env.NOVORA_MEMBERSHIP_ENABLED === 'true' && (
             <MemberNav href={localizePath('/membership', locale)} traditional={locale === 'zh-TW'} />
           )}
-          <Link href={localizePath('/design/start', locale)} className="btn" aria-label={copy.nav007}>
+          <Link href={localizePath('/studio', locale)} className="btn" aria-label={copy.nav007}>
             {copy.nav007}</Link>
         </div>
       </div>
