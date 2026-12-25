@@ -181,9 +181,14 @@ export default function StudioWorkspace({
     try {
       const params = new URLSearchParams(window.location.search);
       const hasMoodOrStyle = Boolean(initialStyleId || params.has('mood') || params.has('style'));
+      const hasExplicitSketch = Boolean(initialActiveSketchId || params.has('sketch'));
       const wantsResume = params.get('resume') === '1';
       if (hasMoodOrStyle) {
         window.sessionStorage.removeItem(draftStorageKey);
+        setRestorableDraft(null);
+        return;
+      }
+      if (hasExplicitSketch) {
         setRestorableDraft(null);
         return;
       }
@@ -208,7 +213,7 @@ export default function StudioWorkspace({
       setDraftHydrated(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStorageKey, initialStyleId]);
+  }, [draftStorageKey, initialStyleId, initialActiveSketchId]);
 
   useEffect(() => {
     if (!draftHydrated || generated || messages.length <= 1) return;
@@ -1155,12 +1160,13 @@ export default function StudioWorkspace({
                   <button
                     key={item.sketchId}
                     type="button"
-                    className={`${styles.chip} ${generated?.sketchId === item.sketchId ? styles.chipSelected : ''}`}
-                    style={{ padding: '0.28rem 0.6rem', fontSize: '0.76rem' }}
+                    className={`${styles.chip} ${styles.preDrawChip} ${generated?.sketchId === item.sketchId ? styles.chipSelected : ''}`}
                     onClick={() => {
                       setGenerated(item);
                       setSketchVersions([item]);
                       setShareUrl(null);
+                      setBackupNotice(null);
+                      setBackupError(null);
                       setContactDone(null);
                       setContactErr(null);
                     }}
