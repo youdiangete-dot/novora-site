@@ -8,6 +8,7 @@ import {
   type SketchBriefForGuard,
 } from '../../../lib/studio/sketch-guardrails';
 import { auditSketchImageStructure, shouldAutoRepairSketch } from '../../../lib/studio/sketch-qa';
+import { stampNovoraLetterheadOnSketch } from '../../../lib/studio/brand-stamp';
 import { OPENAI_FIRST_PREVIEW_MODEL } from '../../../lib/server/ai-sketch/openai-first-preview-provider';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import {
@@ -310,6 +311,10 @@ export async function POST(request: NextRequest) {
         // Keep attempt #1 if silent retry errors.
       }
     }
+
+    // Deterministically composite the official NOVORA letterhead onto the top-left paper margin
+    // AFTER Vision QA so QA inspects pure jewelry anatomy without confusing paper branding for hallmarks.
+    finalBytes = await stampNovoraLetterheadOnSketch(finalBytes);
 
     const assetId = randomUUID();
     const storagePath = await saveStudioAssetBytes({

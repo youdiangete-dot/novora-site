@@ -800,9 +800,8 @@ export function buildGuardedSketchPrompt(input: {
     : `${METAL_COLOR_BY_TONE[input.brief.tone]} tones`;
 
   const purityExample = input.blueprint.lockedKaratToken ?? 'karat hallmark';
-  const paperMarkClause = input.blueprint.flags.hasHallmarkOrLogo
-    ? 'Place ONE refined signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper only, completely separate from any jewelry hallmark.'
-    : 'Place ONE subtle signature "NOVORA" wordmark cleanly in one quiet corner margin of the paper sheet only (ZERO text or logo stamped on the jewelry metal itself).';
+  const paperMarkClause =
+    'PAPER MARGIN FOR STUDIO LETTERHEAD: Leave the top-left paper margin (roughly top 12% × left 26%) clean warm blank paper with no text or drawn jewelry, because our print studio stamps the official NOVORA letterhead mark there after illustration. Do NOT hand-letter or draw your own "NOVORA" corner watermark.';
   const langNote = input.locale === 'zh-TW'
     ? `STRICT LANGUAGE LOCK (TRADITIONAL CHINESE ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in Traditional Chinese (繁體中文). ZERO Simplified Chinese characters and ZERO English descriptive sentences (only the "NOVORA" brand mark, metal purity code like ${purityExample}, and units like ct/cm may use Latin characters). ${paperMarkClause}`
     : `STRICT LANGUAGE LOCK (ENGLISH ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in English. ZERO Chinese characters anywhere on the paper. ${paperMarkClause}`;

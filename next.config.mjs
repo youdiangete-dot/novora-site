@@ -8,6 +8,7 @@ const config = {
   outputFileTracingIncludes: {
     '/api/member-visual-review/once': sharpRuntime,
     '/api/queues/first-preview-generation': sharpRuntime,
+    '/api/studio-sketch': [...sharpRuntime, './public/novora/novora-wordmark.png'],
   },
 };
 export default config;

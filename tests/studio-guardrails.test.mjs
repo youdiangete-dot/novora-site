@@ -44,6 +44,8 @@ const {
 } = await import('../lib/studio/sketch-guardrails.ts');
 const { parseVisionQaJson, shouldAutoRepairSketch } = await import('../lib/studio/sketch-qa.ts');
 const { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } = await import('../lib/studio/i18n.ts');
+const { stampNovoraLetterheadOnSketch } = await import('../lib/studio/brand-stamp.ts');
+const { default: sharp } = await import('sharp');
 const {
   DEFAULT_SKETCH_QA_MODEL,
   DEFAULT_STUDIO_CHAT_MODEL,
@@ -468,4 +470,37 @@ test('live QA regression: single-turn prompt respects hallmark negation and auto
     locale: 'zh-TW',
   });
   assert.equal(engraveSpec.specialDetails, '刻字 / 字印');
+});
+
+test('deterministic brand stamp applies transparent NOVORA wordmark onto top-left sketch margin with zero box', async () => {
+  const blankParchment = await sharp({
+    create: { width: 1024, height: 1024, channels: 4, background: { r: 250, g: 246, b: 238, alpha: 1 } },
+  }).png().toBuffer();
+
+  const stamped = await stampNovoraLetterheadOnSketch(blankParchment);
+  const { data, info } = await sharp(stamped).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 1024);
+  assert.equal(info.height, 1024);
+
+  // Check top-left letterhead band (x=43..258, y=37..100) has visibly stamped non-paper pixels
+  let inkPixels = 0;
+  for (let y = 37; y < 100; y++) {
+    for (let x = 43; x < 258; x++) {
+      const idx = (y * 1024 + x) * 4;
+      const diff = Math.abs(data[idx] - 250) + Math.abs(data[idx + 1] - 246) + Math.abs(data[idx + 2] - 238);
+      if (diff > 35) inkPixels += 1;
+    }
+  }
+  assert.ok(inkPixels > 250, `Expected >250 wordmark ink pixels in top-left margin, got ${inkPixels}`);
+
+  // Check far top-left corner (x=20, y=20) stays exact cream parchment (no grey rectangular box)
+  const cornerIdx = (20 * 1024 + 20) * 4;
+  assert.equal(data[cornerIdx], 250);
+  assert.equal(data[cornerIdx + 1], 246);
+  assert.equal(data[cornerIdx + 2], 238);
+
+  const routeSrc = readFileSync(new URL('../app/api/studio-sketch/route.ts', import.meta.url), 'utf8');
+  assert.ok(routeSrc.includes('stampNovoraLetterheadOnSketch(finalBytes)'));
+  const nextCfg = readFileSync(new URL('../next.config.mjs', import.meta.url), 'utf8');
+  assert.ok(nextCfg.includes("'/api/studio-sketch'") && nextCfg.includes('novora-wordmark.png'));
 });
