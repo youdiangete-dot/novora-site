@@ -6,6 +6,7 @@ import { localizePath } from '../../lib/i18n/routing';
 import { MEMBER_SESSION, membershipEmailAllowed, verifyMemberToken } from '../../lib/server/membership-session';
 import { findSketchPlateById, loadSketchbookPlates, type SketchPlate } from '../../lib/studio/sketchbook';
 import {
+  findStudioSketchByAsset,
   isStudioOwnerTestMember,
   listMemberStudioSketches,
   readStudioMemberTrialStatus,
@@ -46,9 +47,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function StudioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mood?: string; style?: string }>;
+  searchParams: Promise<{ mood?: string; style?: string; sketch?: string }>;
 }) {
-  const [{ mood, style }, locale, cookieStore] = await Promise.all([
+  const [{ mood, style, sketch }, locale, cookieStore] = await Promise.all([
     searchParams,
     getRequestLocale(),
     cookies(),
@@ -71,6 +72,8 @@ export default async function StudioPage({
     refinementsUsed: number;
     refinementsRemaining: number;
   }> = [];
+  let initialActiveSketchId: string | null = null;
+  const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const token = cookieStore.get(MEMBER_SESSION)?.value;
   if (token) {
     try {
@@ -97,6 +100,32 @@ export default async function StudioPage({
           refinementsUsed: item.freeRefinementsUsed,
           refinementsRemaining: Math.max(0, item.freeRefinementsTotal - item.freeRefinementsUsed),
         }));
+        if (sketch && UUID_PATTERN.test(sketch)) {
+          const existing = initialRecentSketches.find((item) => item.assetId.toLowerCase() === sketch.toLowerCase());
+          if (existing) {
+            initialActiveSketchId = existing.assetId;
+          } else {
+            const older = await findStudioSketchByAsset(member.id, sketch);
+            if (older) {
+              initialRecentSketches = [
+                {
+                  sketchId: older.sketchId,
+                  rootSketchId: older.rootSketchId,
+                  assetId: older.assetId,
+                  assetUrl: `/api/studio-assets/${older.assetId}`,
+                  title: older.title,
+                  brief: older.brief,
+                  detailNotes: older.detailNotes ?? undefined,
+                  refinementsTotal: older.freeRefinementsTotal,
+                  refinementsUsed: older.freeRefinementsUsed,
+                  refinementsRemaining: Math.max(0, older.freeRefinementsTotal - older.freeRefinementsUsed),
+                },
+                ...initialRecentSketches,
+              ];
+              initialActiveSketchId = older.assetId;
+            }
+          }
+        }
       }
     } catch {
       authenticated = false;
@@ -124,6 +153,7 @@ export default async function StudioPage({
       initialMemberEmail={memberEmail}
       initialUnlimitedTest={unlimitedTest}
       initialRecentSketches={initialRecentSketches}
+      initialActiveSketchId={initialActiveSketchId}
       initialMoodPlate={initialMoodPlate}
       stylePreviewPlates={stylePreviewPlates}
       initialStyleId={initialStyle?.id ?? null}

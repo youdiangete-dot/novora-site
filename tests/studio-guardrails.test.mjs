@@ -9,6 +9,7 @@ registerHooks({
       (specifier === './sketchbook' ||
         specifier === './style-archetypes' ||
         specifier === './sketch-guardrails' ||
+        specifier === './i18n' ||
         specifier === './trial-policy') &&
       context.parentURL?.includes('/lib/studio/')
     ) {
@@ -25,6 +26,11 @@ const {
   evaluateSpecReadiness,
   extractDesignSpecFromConversation,
 } = await import('../lib/studio/design-spec.ts');
+const {
+  buildDownloadContentDisposition,
+  buildSketchBackupEmailContent,
+  maskEmailAddress,
+} = await import('../lib/studio/sketch-backup-email.ts');
 const {
   checkMemoryFixedWindow,
   resetMemoryRateLimitBuckets,
@@ -506,4 +512,60 @@ test('deterministic brand stamp applies transparent NOVORA wordmark onto top-lef
   assert.ok(routeSrc.includes('stampNovoraLetterheadOnSketch(finalBytes)'));
   const nextCfg = readFileSync(new URL('../next.config.mjs', import.meta.url), 'utf8');
   assert.ok(nextCfg.includes("'/api/studio-sketch'") && nextCfg.includes('novora-wordmark.png'));
+});
+
+test('member sketch gallery, PNG download headers, and email backup security invariants', () => {
+  const disp = buildDownloadContentDisposition('SKT-ABCD1234', '聖殿/廢土"戒<script>');
+  assert.ok(disp.startsWith('attachment; filename="novora-sketch-SKT-ABCD1234.png"; filename*=UTF-8\'\''));
+  assert.equal(disp.includes('\r') || disp.includes('\n'), false);
+
+  assert.equal(maskEmailAddress('alice@example.com'), 'al***@example.com');
+  assert.equal(maskEmailAddress('a@example.com'), 'a***@example.com');
+
+  const emailTw = buildSketchBackupEmailContent({
+    locale: 'zh-TW',
+    title: '冰冷聖殿之戒 <script>alert(1)</script>',
+    sketchId: 'SKT-AABB1122',
+    assetId: '11111111-1111-4111-8111-111111111111',
+    createdAt: '2026-12-25T10:00:00.000Z',
+    detailNotes: {
+      heading: '設計要素',
+      items: [{ label: '品類', value: '戒指' }],
+    },
+  });
+  assert.equal(emailTw.html.includes('<script>'), false);
+  assert.ok(emailTw.html.includes('&lt;script&gt;'));
+  assert.ok(emailTw.html.includes('/zh-TW/membership'));
+  assert.ok(emailTw.html.includes('/zh-TW/studio?sketch=11111111-1111-4111-8111-111111111111'));
+  assert.ok(emailTw.text.includes('SKT-AABB1122'));
+  assert.equal(emailTw.attachmentFilename, 'novora-sketch-SKT-AABB1122.png');
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
+    assert.equal(emailTw.subject.includes(word) || emailTw.text.includes(word), false, `Found Simplified-only token "${word}" in zh-TW backup email`);
+  }
+
+  const emailEn = buildSketchBackupEmailContent({
+    locale: 'en',
+    title: 'Temple Ring',
+    sketchId: 'SKT-CCDD3344',
+    assetId: '22222222-2222-4222-8222-222222222222',
+  });
+  assert.ok(emailEn.html.includes('/membership'));
+  assert.ok(emailEn.html.includes('/studio?sketch=22222222-2222-4222-8222-222222222222'));
+
+  const backupRouteSrc = readFileSync(new URL('../app/api/studio-sketches/backup-email/route.ts', import.meta.url), 'utf8');
+  for (const token of ['enforceStudioOrigin', 'enforceJsonContentType', 'enforceStudioRateLimit', 'readStudioMember', 'toEmail: member.email']) {
+    assert.ok(backupRouteSrc.includes(token), `backup-email route missing security guard ${token}`);
+  }
+  assert.equal(/body\.(email|to|recipient)/i.test(backupRouteSrc), false, 'backup-email route must never accept client-supplied recipient email');
+
+  const assetRouteSrc = readFileSync(new URL('../app/api/studio-assets/[assetId]/route.ts', import.meta.url), 'utf8');
+  assert.ok(assetRouteSrc.includes('buildDownloadContentDisposition'));
+
+  const membershipSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+  assert.ok(membershipSrc.includes('MemberStudioGallery'));
+
+  const gallerySrc = readFileSync(new URL('../components/MemberStudioGallery.tsx', import.meta.url), 'utf8');
+  for (const word of ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载']) {
+    assert.equal(gallerySrc.includes(word), false, `Found Simplified-only token "${word}" in MemberStudioGallery.tsx`);
+  }
 });

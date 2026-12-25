@@ -9,6 +9,7 @@ import {
 } from '../../../lib/studio/sketch-guardrails';
 import { auditSketchImageStructure, shouldAutoRepairSketch } from '../../../lib/studio/sketch-qa';
 import { stampNovoraLetterheadOnSketch } from '../../../lib/studio/brand-stamp';
+import { maskEmailAddress, sendStudioSketchBackupEmail } from '../../../lib/studio/sketch-backup-email';
 import { OPENAI_FIRST_PREVIEW_MODEL } from '../../../lib/server/ai-sketch/openai-first-preview-provider';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import {
@@ -344,6 +345,27 @@ export async function POST(request: NextRequest) {
     await finalizeStudioAllowance(member, reservation, true);
     const trialStatus = await readStudioMemberTrialStatus(member);
 
+    let backupEmailStatus: 'sent' | 'skipped' | 'unconfigured' | 'failed' = 'skipped';
+    let backupEmailTo: string | null = null;
+    if (!isRefinement) {
+      const backup = await sendStudioSketchBackupEmail({
+        toEmail: member.email,
+        locale,
+        title: sketch.title,
+        sketchId: sketch.sketchId,
+        assetId,
+        createdAt: sketch.createdAt,
+        detailNotes: blueprint.localizedDetailCard,
+        isRefinement: false,
+        pngBytes: finalBytes,
+        timeoutMs: 8_000,
+      });
+      backupEmailStatus = backup.status;
+      if (backup.status === 'sent') {
+        backupEmailTo = maskEmailAddress(member.email);
+      }
+    }
+
     return NextResponse.json(
       {
         sketchId: sketch.sketchId,
@@ -359,6 +381,8 @@ export async function POST(request: NextRequest) {
         refinementsUsed: reservation.refinementsUsed,
         refinementsRemaining: reservation.refinementsRemaining,
         trialStatus,
+        backupEmailStatus,
+        backupEmailTo,
         qaSummary: {
           topology: blueprint.topology,
           rulesCheckedCount: blueprint.rulesApplied.length,
