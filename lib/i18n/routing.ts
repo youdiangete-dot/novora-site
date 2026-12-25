@@ -6,6 +6,7 @@ import {
 const ZH_TW_PREFIX = "/zh-TW";
 const PHASE_1_STATIC_PATHS = new Set([
   "/",
+  "/studio",
   "/design/start",
   "/design/concept",
   "/design/brief",
@@ -16,6 +17,8 @@ const PHASE_1_STATIC_PATHS = new Set([
 ]);
 const PHASE_1_PREVIEW_PATH =
   /^\/design\/preview\/NOVORA-CB-\d{8}-[A-Z0-9]{4}$/;
+const PHASE_1_SHARE_PATH =
+  /^\/share\/NOVORA-S-[A-F0-9]{16}$/;
 
 export type ParsedLocalePath = {
   locale: SupportedLocale;
@@ -69,7 +72,8 @@ export function removeLocalePrefix(path: string): string {
 export function isPhase1CustomerPath(pathname: string): boolean {
   return (
     PHASE_1_STATIC_PATHS.has(pathname) ||
-    PHASE_1_PREVIEW_PATH.test(pathname)
+    PHASE_1_PREVIEW_PATH.test(pathname) ||
+    PHASE_1_SHARE_PATH.test(pathname)
   );
 }
 

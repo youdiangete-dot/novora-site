@@ -1,0 +1,131 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
+import { readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
+
+export const runtime = 'nodejs';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function POST(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== request.nextUrl.origin) {
+    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
+  }
+
+  let body: {
+    locale?: string;
+    clientEmail?: string;
+    clientName?: string;
+    message?: string;
+    sketchId?: string;
+    assetId?: string;
+    title?: string;
+    briefSummary?: string;
+  };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
+  }
+
+  const locale: 'en' | 'zh-TW' = body.locale === 'zh-TW' ? 'zh-TW' : 'en';
+  const clientEmail = typeof body.clientEmail === 'string' ? body.clientEmail.trim().toLowerCase() : '';
+  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : '';
+  if (!EMAIL_PATTERN.test(clientEmail) || message.length < 3) {
+    return NextResponse.json(
+      { error: 'Please provide a valid email address and message (at least 3 characters).' },
+      { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
+  const member = await readStudioMember(request);
+  const title = typeof body.title === 'string' && body.title.trim()
+    ? body.title.trim().slice(0, 120)
+    : (locale === 'zh-TW' ? '手繪概念稿諮詢' : 'Concept Sketch Inquiry');
+  const sketchId = typeof body.sketchId === 'string' ? body.sketchId.trim().slice(0, 64) : null;
+  const assetId = typeof body.assetId === 'string' && UUID_PATTERN.test(body.assetId) ? body.assetId : null;
+  const clientName = typeof body.clientName === 'string' && body.clientName.trim() ? body.clientName.trim().slice(0, 80) : null;
+  const briefSummary = typeof body.briefSummary === 'string' && body.briefSummary.trim() ? body.briefSummary.trim().slice(0, 600) : null;
+
+  // Reuse novora-site's existing verified Resend production variables.
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const emailFrom = process.env.NOVORA_EMAIL_FROM?.trim();
+  const studioInbox = process.env.NOVORA_ADMIN_NOTIFICATION_EMAIL?.trim() || NOVORA_STUDIO_EMAIL;
+  const emailReplyTo = process.env.NOVORA_EMAIL_REPLY_TO?.trim();
+
+  let emailStatus: 'sent' | 'local_recorded' = 'local_recorded';
+  let resendMessageId: string | null = null;
+
+  if (resendKey && emailFrom && studioInbox) {
+    try {
+      const subject = locale === 'zh-TW'
+        ? `NOVORA 手繪稿諮詢 — ${title}`
+        : `NOVORA Sketch Inquiry — ${title}`;
+      const text = [
+        sketchId ? `Sketch ID: ${sketchId}` : null,
+        assetId ? `Asset ID: ${assetId}` : null,
+        `Piece Title: ${title}`,
+        `Client Email: ${clientEmail}`,
+        clientName ? `Client Name: ${clientName}` : null,
+        briefSummary ? `Design Summary: ${briefSummary}` : null,
+        '',
+        'Client Message:',
+        message,
+      ].filter((line): line is string => line !== null).join('\n');
+
+      const resendRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: emailFrom,
+          to: [studioInbox],
+          reply_to: clientEmail || emailReplyTo,
+          subject,
+          text,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (resendRes.ok) {
+        const resJson = (await resendRes.json()) as { id?: unknown };
+        resendMessageId = typeof resJson.id === 'string' ? resJson.id : null;
+        emailStatus = 'sent';
+      }
+    } catch {
+      // Keep record safely even if outbound email fails transiently.
+    }
+  }
+
+  const inquiry = await recordStudioInquiry({
+    memberId: member?.id ?? null,
+    sketchId,
+    assetId,
+    title,
+    briefSummary,
+    clientName,
+    clientEmail,
+    message,
+    locale,
+    studioEmail: studioInbox,
+    emailStatus,
+    resendMessageId,
+  });
+
+  const mailtoUrl = buildStudioMailtoUrl({
+    to: NOVORA_STUDIO_EMAIL,
+    locale,
+    inquiryRef: inquiry.inquiryId,
+    sketchId: sketchId ?? undefined,
+    title,
+    summary: briefSummary ?? undefined,
+    note: message,
+  });
+
+  return NextResponse.json(
+    { inquiry, studioEmail: NOVORA_STUDIO_EMAIL, mailtoUrl },
+    { status: 201, headers: { 'Cache-Control': 'private, no-store' } },
+  );
+}

@@ -1,0 +1,722 @@
+import 'server-only';
+
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { LocalizedDetailCard, SketchBriefForGuard } from './sketch-guardrails';
+import {
+  MEMBER_SESSION,
+  membershipEmailAllowed,
+  verifyMemberToken,
+} from '../server/membership-session';
+import { reserveMemberSketch, settleMemberSketch } from '../server/member-daily-sketch';
+import { createSupabaseAdminClientOrNull } from '../server/supabase';
+
+export const FREE_REFINEMENTS_PER_SKETCH = 3;
+
+export function isStudioOwnerTestMember(email: string): boolean {
+  return process.env.VERCEL_ENV === 'production' && email.trim().toLowerCase() === 'youdiangete@gmail.com';
+}
+
+export async function checkStudioSchemaReady(): Promise<
+  { ok: true } | { ok: false; code: 'STUDIO_SCHEMA_PENDING' | 'STORAGE_UNAVAILABLE' }
+> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    return process.env.NODE_ENV !== 'production'
+      ? { ok: true }
+      : { ok: false, code: 'STORAGE_UNAVAILABLE' };
+  }
+  const { error } = await db.from('novora_studio_sketches').select('sketch_id').limit(1);
+  if (error) {
+    const code = typeof error.code === 'string' ? error.code : '';
+    const msg = typeof error.message === 'string' ? error.message : '';
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      /does not exist|could not find the table/i.test(msg)
+    ) {
+      return { ok: false, code: 'STUDIO_SCHEMA_PENDING' };
+    }
+    return { ok: false, code: 'STORAGE_UNAVAILABLE' };
+  }
+  return { ok: true };
+}
+
+export async function deleteStudioAssetBestEffort(storagePath: string): Promise<void> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    for (const [id] of devStore().assets) {
+      if (storagePath.endsWith(`/${id}.png`)) {
+        devStore().assets.delete(id);
+        break;
+      }
+    }
+    return;
+  }
+  try {
+    await db.storage.from(sketchesBucket()).remove([storagePath]);
+  } catch {
+    // Best-effort cleanup of orphaned uploads.
+  }
+}
+
+export type VerifiedStudioMember = {
+  id: string;
+  email: string;
+};
+
+export type StudioSketchRecord = {
+  sketchId: string;
+  rootSketchId: string;
+  memberId: string;
+  assetId: string;
+  storagePath: string;
+  title: string;
+  locale: 'en' | 'zh-TW';
+  brief: SketchBriefForGuard;
+  detailNotes: LocalizedDetailCard | null;
+  usedFreeToday: boolean;
+  isFreeRefinement: boolean;
+  freeRefinementsTotal: number;
+  freeRefinementsUsed: number;
+  parentAssetId: string | null;
+  createdAt: string;
+};
+
+export type StudioShareVote = {
+  voterName: string;
+  verdict: 'love' | 'tweak' | 'question';
+  comment: string | null;
+  createdAt: string;
+};
+
+export type StudioShareRecord = {
+  shareId: string;
+  ownerMemberId: string;
+  assetId: string;
+  storagePath: string;
+  title: string;
+  storyNote: string | null;
+  locale: 'en' | 'zh-TW';
+  showPricing: false;
+  createdAt: string;
+  votes: StudioShareVote[];
+};
+
+export type StudioInquiryRecord = {
+  inquiryId: string;
+  memberId: string | null;
+  sketchId: string | null;
+  assetId: string | null;
+  title: string;
+  briefSummary: string | null;
+  clientName: string | null;
+  clientEmail: string;
+  message: string;
+  locale: 'en' | 'zh-TW';
+  studioEmail: string;
+  emailStatus: 'sent' | 'local_recorded';
+  resendMessageId: string | null;
+  createdAt: string;
+};
+
+export type StudioAllowanceReservation =
+  | {
+      kind: 'free_refinement';
+      rootSketchId: string;
+      refinementsTotal: number;
+      refinementsUsed: number;
+      refinementsRemaining: number;
+      attemptId: null;
+      usedFreeToday: false;
+    }
+  | {
+      kind: 'daily_free';
+      rootSketchId: null;
+      refinementsTotal: number;
+      refinementsUsed: 0;
+      refinementsRemaining: number;
+      attemptId: string;
+      usedFreeToday: true;
+    };
+
+export class StudioQuotaError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(message: string, status = 402, code = 'QUOTA_EXCEEDED') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type DevMemoryStore = {
+  sketches: Map<string, StudioSketchRecord>;
+  assets: Map<string, { bytes: Buffer; mimeType: string; ownerMemberId: string }>;
+  shares: Map<string, StudioShareRecord>;
+  inquiries: Map<string, StudioInquiryRecord>;
+  dailyUsed: Set<string>;
+};
+
+const globalStore = globalThis as typeof globalThis & { __novoraStudioDevStore?: DevMemoryStore };
+function devStore(): DevMemoryStore {
+  if (!globalStore.__novoraStudioDevStore) {
+    globalStore.__novoraStudioDevStore = {
+      sketches: new Map(),
+      assets: new Map(),
+      shares: new Map(),
+      inquiries: new Map(),
+      dailyUsed: new Set(),
+    };
+  }
+  return globalStore.__novoraStudioDevStore;
+}
+
+function sketchesBucket(): string {
+  return process.env.SUPABASE_STORAGE_BUCKET_AI_SKETCHES?.trim() || 'novora-ai-sketches';
+}
+
+function taipeiDateKey(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function parseCookieHeader(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() !== name) continue;
+    const raw = part.slice(idx + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return null;
+}
+
+export async function readStudioMember(request: Request): Promise<VerifiedStudioMember | null> {
+  const token = parseCookieHeader(request.headers.get('cookie'), MEMBER_SESSION);
+  if (!token) return null;
+  try {
+    const member = await verifyMemberToken(token);
+    if (!member || !membershipEmailAllowed(member.email)) return null;
+    return member;
+  } catch {
+    return null;
+  }
+}
+
+export async function readStudioMemberDailyFreeAvailable(memberId: string): Promise<boolean | null> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    return !devStore().dailyUsed.has(`${memberId}:${taipeiDateKey()}`);
+  }
+  const today = taipeiDateKey();
+  const { data, error } = await db
+    .from('novora_member_daily_sketch')
+    .select('state')
+    .eq('member_id', memberId)
+    .eq('business_day', today)
+    .eq('is_test', false)
+    .in('state', ['reserved', 'delivered'])
+    .maybeSingle();
+  if (error) return null;
+  return !data;
+}
+
+export async function findStudioSketchByAsset(
+  memberId: string,
+  assetId: string,
+): Promise<StudioSketchRecord | null> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    for (const sk of devStore().sketches.values()) {
+      if (sk.memberId === memberId && sk.assetId === assetId) return sk;
+    }
+    return null;
+  }
+  const { data, error } = await db
+    .from('novora_studio_sketches')
+    .select('*')
+    .eq('member_id', memberId)
+    .eq('asset_id', assetId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapSketchRow(data);
+}
+
+function mapSketchRow(row: Record<string, unknown>): StudioSketchRecord {
+  return {
+    sketchId: String(row.sketch_id),
+    rootSketchId: String(row.root_sketch_id),
+    memberId: String(row.member_id),
+    assetId: String(row.asset_id),
+    storagePath: String(row.storage_path),
+    title: String(row.title),
+    locale: row.locale === 'zh-TW' ? 'zh-TW' : 'en',
+    brief: (row.brief_json as SketchBriefForGuard) ?? ({} as SketchBriefForGuard),
+    detailNotes: (row.detail_notes_json as LocalizedDetailCard | null) ?? null,
+    usedFreeToday: Boolean(row.used_free_today),
+    isFreeRefinement: Boolean(row.is_free_refinement),
+    freeRefinementsTotal: Number(row.free_refinements_total ?? FREE_REFINEMENTS_PER_SKETCH),
+    freeRefinementsUsed: Number(row.free_refinements_used ?? 0),
+    parentAssetId: row.parent_asset_id ? String(row.parent_asset_id) : null,
+    createdAt: String(row.created_at),
+  };
+}
+
+export async function reserveStudioAllowance(
+  member: VerifiedStudioMember,
+  opts: { isRefinement: boolean; parentAssetId?: string | null },
+): Promise<StudioAllowanceReservation> {
+  const db = createSupabaseAdminClientOrNull();
+
+  // Check if this qualifies for one of the 3 free refinements on the root sketch.
+  if (opts.isRefinement && opts.parentAssetId) {
+    const parent = await findStudioSketchByAsset(member.id, opts.parentAssetId);
+    if (parent) {
+      const rootId = parent.rootSketchId || parent.sketchId;
+      if (!db) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new StudioQuotaError('Studio storage unavailable.', 503, 'STORAGE_UNAVAILABLE');
+        }
+        const root = devStore().sketches.get(rootId) ?? parent;
+        if (root.freeRefinementsUsed < root.freeRefinementsTotal) {
+          root.freeRefinementsUsed += 1;
+          devStore().sketches.set(root.sketchId, root);
+          return {
+            kind: 'free_refinement',
+            rootSketchId: root.sketchId,
+            refinementsTotal: root.freeRefinementsTotal,
+            refinementsUsed: root.freeRefinementsUsed,
+            refinementsRemaining: root.freeRefinementsTotal - root.freeRefinementsUsed,
+            attemptId: null,
+            usedFreeToday: false,
+          };
+        }
+      } else {
+        const { data: rootRow, error: rootErr } = await db
+          .from('novora_studio_sketches')
+          .select('sketch_id, free_refinements_total, free_refinements_used')
+          .eq('sketch_id', rootId)
+          .eq('member_id', member.id)
+          .maybeSingle();
+        if (!rootErr && rootRow) {
+          const total = Number(rootRow.free_refinements_total ?? FREE_REFINEMENTS_PER_SKETCH);
+          const used = Number(rootRow.free_refinements_used ?? 0);
+          if (used < total) {
+            const nextUsed = used + 1;
+            const { data: updated, error: updErr } = await db
+              .from('novora_studio_sketches')
+              .update({ free_refinements_used: nextUsed })
+              .eq('sketch_id', rootId)
+              .eq('member_id', member.id)
+              .eq('free_refinements_used', used)
+              .select('sketch_id')
+              .maybeSingle();
+            if (!updErr && updated?.sketch_id) {
+              return {
+                kind: 'free_refinement',
+                rootSketchId: rootId,
+                refinementsTotal: total,
+                refinementsUsed: nextUsed,
+                refinementsRemaining: total - nextUsed,
+                attemptId: null,
+                usedFreeToday: false,
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Otherwise consume today's daily free sketch via novora-site's authoritative RPC.
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new StudioQuotaError('Studio storage unavailable.', 503, 'STORAGE_UNAVAILABLE');
+    }
+    const key = `${member.id}:${taipeiDateKey()}`;
+    if (devStore().dailyUsed.has(key)) {
+      throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+    }
+    devStore().dailyUsed.add(key);
+    return {
+      kind: 'daily_free',
+      rootSketchId: null,
+      refinementsTotal: FREE_REFINEMENTS_PER_SKETCH,
+      refinementsUsed: 0,
+      refinementsRemaining: FREE_REFINEMENTS_PER_SKETCH,
+      attemptId: `dev-${randomUUID()}`,
+      usedFreeToday: true,
+    };
+  }
+
+  const ownerTest = isStudioOwnerTestMember(member.email);
+  const attemptId = await reserveMemberSketch(member.id, ownerTest);
+  if (!attemptId) {
+    throw new StudioQuotaError('Today’s free sketch has been used.', 402, 'QUOTA_EXCEEDED');
+  }
+  return {
+    kind: 'daily_free',
+    rootSketchId: null,
+    refinementsTotal: FREE_REFINEMENTS_PER_SKETCH,
+    refinementsUsed: 0,
+    refinementsRemaining: FREE_REFINEMENTS_PER_SKETCH,
+    attemptId,
+    usedFreeToday: true,
+  };
+}
+
+export async function finalizeStudioAllowance(
+  member: VerifiedStudioMember,
+  reservation: StudioAllowanceReservation,
+  ok: boolean,
+): Promise<void> {
+  const db = createSupabaseAdminClientOrNull();
+  if (reservation.kind === 'free_refinement') {
+    if (ok) return;
+    if (!db) {
+      const root = devStore().sketches.get(reservation.rootSketchId);
+      if (root) root.freeRefinementsUsed = Math.max(0, root.freeRefinementsUsed - 1);
+      return;
+    }
+    const { data } = await db
+      .from('novora_studio_sketches')
+      .select('free_refinements_used')
+      .eq('sketch_id', reservation.rootSketchId)
+      .eq('member_id', member.id)
+      .maybeSingle();
+    if (data) {
+      await db
+        .from('novora_studio_sketches')
+        .update({ free_refinements_used: Math.max(0, Number(data.free_refinements_used ?? 1) - 1) })
+        .eq('sketch_id', reservation.rootSketchId)
+        .eq('member_id', member.id);
+    }
+    return;
+  }
+
+  if (!db) {
+    if (!ok) devStore().dailyUsed.delete(`${member.id}:${taipeiDateKey()}`);
+    return;
+  }
+  await settleMemberSketch({ attemptId: reservation.attemptId }, ok ? 'delivered' : 'returned');
+}
+
+export async function saveStudioAssetBytes(input: {
+  memberId: string;
+  assetId: string;
+  bytes: Buffer;
+  mimeType: string;
+}): Promise<string> {
+  const storagePath = `studio-sketches/${input.memberId}/${input.assetId}.png`;
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Storage unavailable.');
+    devStore().assets.set(input.assetId, {
+      bytes: input.bytes,
+      mimeType: input.mimeType,
+      ownerMemberId: input.memberId,
+    });
+    return storagePath;
+  }
+  const { error } = await db.storage
+    .from(sketchesBucket())
+    .upload(storagePath, input.bytes, { contentType: input.mimeType, upsert: false });
+  if (error) throw new Error('Unable to store sketch image securely.');
+  return storagePath;
+}
+
+export async function readStudioAssetBytes(input: {
+  assetId: string;
+  memberId?: string | null;
+  shareId?: string | null;
+}): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    const item = devStore().assets.get(input.assetId);
+    if (!item) return null;
+    if (input.shareId) {
+      const share = devStore().shares.get(input.shareId);
+      if (share && share.assetId === input.assetId) return { bytes: item.bytes, mimeType: item.mimeType };
+      return null;
+    }
+    if (input.memberId && item.ownerMemberId === input.memberId) {
+      return { bytes: item.bytes, mimeType: item.mimeType };
+    }
+    return null;
+  }
+
+  let storagePath: string | null = null;
+  if (input.shareId) {
+    const { data } = await db
+      .from('novora_studio_shares')
+      .select('storage_path, asset_id')
+      .eq('share_id', input.shareId)
+      .eq('asset_id', input.assetId)
+      .maybeSingle();
+    if (data?.storage_path) storagePath = String(data.storage_path);
+  } else if (input.memberId) {
+    const { data } = await db
+      .from('novora_studio_sketches')
+      .select('storage_path')
+      .eq('member_id', input.memberId)
+      .eq('asset_id', input.assetId)
+      .maybeSingle();
+    if (data?.storage_path) storagePath = String(data.storage_path);
+  }
+  if (!storagePath) return null;
+  const { data: blob, error } = await db.storage.from(sketchesBucket()).download(storagePath);
+  if (error || !blob) return null;
+  return { bytes: Buffer.from(await blob.arrayBuffer()), mimeType: 'image/png' };
+}
+
+export async function recordStudioSketch(input: {
+  memberId: string;
+  assetId: string;
+  storagePath: string;
+  title: string;
+  locale: 'en' | 'zh-TW';
+  brief: SketchBriefForGuard;
+  detailNotes: LocalizedDetailCard;
+  usedFreeToday: boolean;
+  isFreeRefinement: boolean;
+  rootSketchId?: string | null;
+  freeRefinementsTotal: number;
+  freeRefinementsUsed: number;
+  parentAssetId: string | null;
+}): Promise<StudioSketchRecord> {
+  const sketchId = `SKT-${randomBytes(8).toString('hex').toUpperCase()}`;
+  const rootSketchId = input.isFreeRefinement && input.rootSketchId ? input.rootSketchId : sketchId;
+  const createdAt = new Date().toISOString();
+  const record: StudioSketchRecord = {
+    sketchId,
+    rootSketchId,
+    memberId: input.memberId,
+    assetId: input.assetId,
+    storagePath: input.storagePath,
+    title: input.title,
+    locale: input.locale,
+    brief: input.brief,
+    detailNotes: input.detailNotes,
+    usedFreeToday: input.usedFreeToday,
+    isFreeRefinement: input.isFreeRefinement,
+    freeRefinementsTotal: input.freeRefinementsTotal,
+    freeRefinementsUsed: input.isFreeRefinement ? input.freeRefinementsUsed : 0,
+    parentAssetId: input.parentAssetId,
+    createdAt,
+  };
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV !== 'production') {
+      devStore().sketches.set(sketchId, record);
+    }
+    return record;
+  }
+  const { error } = await db.from('novora_studio_sketches').insert({
+    sketch_id: record.sketchId,
+    root_sketch_id: record.rootSketchId,
+    member_id: record.memberId,
+    asset_id: record.assetId,
+    storage_path: record.storagePath,
+    title: record.title,
+    locale: record.locale,
+    brief_json: record.brief,
+    detail_notes_json: record.detailNotes,
+    used_free_today: record.usedFreeToday,
+    is_free_refinement: record.isFreeRefinement,
+    free_refinements_total: record.freeRefinementsTotal,
+    free_refinements_used: record.freeRefinementsUsed,
+    parent_asset_id: record.parentAssetId,
+  });
+  if (error) {
+    throw new Error('Unable to record sketch metadata.');
+  }
+  return record;
+}
+
+export async function recordStudioInquiry(
+  input: Omit<StudioInquiryRecord, 'inquiryId' | 'createdAt'>,
+): Promise<StudioInquiryRecord> {
+  const record: StudioInquiryRecord = {
+    ...input,
+    inquiryId: `INQ-${randomBytes(5).toString('hex').toUpperCase()}`,
+    createdAt: new Date().toISOString(),
+  };
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV !== 'production') {
+      devStore().inquiries.set(record.inquiryId, record);
+    }
+    return record;
+  }
+  try {
+    await db.from('novora_studio_inquiries').insert({
+      inquiry_id: record.inquiryId,
+      member_id: record.memberId,
+      sketch_id: record.sketchId,
+      asset_id: record.assetId,
+      title: record.title,
+      brief_summary: record.briefSummary,
+      client_name: record.clientName,
+      client_email: record.clientEmail,
+      message: record.message,
+      locale: record.locale,
+      studio_email: record.studioEmail,
+      email_status: record.emailStatus,
+      resend_message_id: record.resendMessageId,
+    });
+  } catch {
+    // Keep email dispatch resilient even if additive migration is pending.
+  }
+  return record;
+}
+
+export async function createStudioShare(input: {
+  ownerMemberId: string;
+  assetId: string;
+  title: string;
+  storyNote?: string;
+  locale: 'en' | 'zh-TW';
+}): Promise<StudioShareRecord | null> {
+  const sketch = await findStudioSketchByAsset(input.ownerMemberId, input.assetId);
+  if (!sketch) return null;
+  const record: StudioShareRecord = {
+    shareId: `NOVORA-S-${randomBytes(8).toString('hex').toUpperCase()}`,
+    ownerMemberId: input.ownerMemberId,
+    assetId: input.assetId,
+    storagePath: sketch.storagePath,
+    title: input.title,
+    storyNote: input.storyNote ?? null,
+    locale: input.locale,
+    showPricing: false,
+    createdAt: new Date().toISOString(),
+    votes: [],
+  };
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    devStore().shares.set(record.shareId, record);
+    return record;
+  }
+  const { error } = await db.from('novora_studio_shares').insert({
+    share_id: record.shareId,
+    owner_member_id: record.ownerMemberId,
+    asset_id: record.assetId,
+    storage_path: record.storagePath,
+    title: record.title,
+    story_note: record.storyNote,
+    locale: record.locale,
+    show_pricing: false,
+  });
+  return error ? null : record;
+}
+
+export async function getPublicStudioShare(shareId: string): Promise<{
+  shareId: string;
+  assetId: string;
+  imageUrl: string;
+  title: string;
+  storyNote: string | null;
+  locale: 'en' | 'zh-TW';
+  showPricing: false;
+  tally: { love: number; tweak: number; question: number; total: number };
+  votes: StudioShareVote[];
+} | null> {
+  if (!/^NOVORA-S-[A-F0-9]{16}$/.test(shareId)) return null;
+  const db = createSupabaseAdminClientOrNull();
+  let row: {
+    shareId: string;
+    assetId: string;
+    title: string;
+    storyNote: string | null;
+    locale: 'en' | 'zh-TW';
+    votes: StudioShareVote[];
+  } | null = null;
+
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    const found = devStore().shares.get(shareId);
+    if (!found) return null;
+    row = found;
+  } else {
+    const { data, error } = await db
+      .from('novora_studio_shares')
+      .select('share_id, asset_id, title, story_note, locale')
+      .eq('share_id', shareId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const { data: voteRows } = await db
+      .from('novora_studio_share_votes')
+      .select('voter_name, verdict, comment, created_at')
+      .eq('share_id', shareId)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    row = {
+      shareId: String(data.share_id),
+      assetId: String(data.asset_id),
+      title: String(data.title),
+      storyNote: data.story_note ? String(data.story_note) : null,
+      locale: data.locale === 'zh-TW' ? 'zh-TW' : 'en',
+      votes: (voteRows ?? []).map((v) => ({
+        voterName: String(v.voter_name),
+        verdict: v.verdict === 'tweak' ? 'tweak' : v.verdict === 'question' ? 'question' : 'love',
+        comment: v.comment ? String(v.comment) : null,
+        createdAt: String(v.created_at),
+      })),
+    };
+  }
+
+  const tally = { love: 0, tweak: 0, question: 0, total: row.votes.length };
+  for (const v of row.votes) tally[v.verdict] += 1;
+
+  return {
+    shareId: row.shareId,
+    assetId: row.assetId,
+    imageUrl: `/api/studio-assets/${row.assetId}?share=${row.shareId}`,
+    title: row.title,
+    storyNote: row.storyNote,
+    locale: row.locale,
+    showPricing: false,
+    tally,
+    votes: row.votes,
+  };
+}
+
+export async function addStudioShareVote(
+  shareId: string,
+  input: { voterName: string; verdict: 'love' | 'tweak' | 'question'; comment?: string },
+) {
+  if (!/^NOVORA-S-[A-F0-9]{16}$/.test(shareId)) return null;
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) {
+    if (process.env.NODE_ENV === 'production') return null;
+    const found = devStore().shares.get(shareId);
+    if (!found) return null;
+    found.votes.unshift({
+      voterName: input.voterName,
+      verdict: input.verdict,
+      comment: input.comment ?? null,
+      createdAt: new Date().toISOString(),
+    });
+    return getPublicStudioShare(shareId);
+  }
+  const { error } = await db.from('novora_studio_share_votes').insert({
+    share_id: shareId,
+    voter_name: input.voterName,
+    verdict: input.verdict,
+    comment: input.comment ?? null,
+  });
+  if (error) return null;
+  return getPublicStudioShare(shareId);
+}

@@ -21,6 +21,9 @@ export default async function SiteHeader() {
         <Link href={localizePath('/', locale)} className={styles.brand} aria-label={copy.nav004}>
           {copy.nav005}</Link>
         <nav aria-label={accessibilityCopy.mainNavigation} className={styles.nav}>
+          <Link href={localizePath('/studio', locale)}>
+            {locale === 'zh-TW' ? '手繪工作室' : 'Sketch Studio'}
+          </Link>
           {navItems.map((item) => (
             <Link key={item.href} href={localizePath(item.href, locale)}>
               {copy[item.labelKey]}

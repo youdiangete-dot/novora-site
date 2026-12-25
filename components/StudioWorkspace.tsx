@@ -1,0 +1,854 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { buildStudioMailtoUrl, getStudioCopy, NOVORA_STUDIO_EMAIL } from '../lib/studio/i18n';
+import type { SketchPlate } from '../lib/studio/sketchbook';
+import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
+import {
+  buildStyleStarterMessage,
+  resolveSelectedStyles,
+  STYLE_ARCHETYPES,
+  type StudioLocale,
+  type StyleGroup,
+} from '../lib/studio/style-archetypes';
+import { localizePath } from '../lib/i18n/routing';
+import styles from './studio-workspace.module.css';
+
+type ChatTurn = { id: string; role: 'user' | 'assistant'; content: string };
+
+type GeneratedSketch = {
+  sketchId: string;
+  rootSketchId: string;
+  assetId: string;
+  assetUrl: string;
+  title: string;
+  brief: SketchBriefForGuard;
+  detailNotes?: LocalizedDetailCard;
+  refinementsTotal: number;
+  refinementsUsed: number;
+  refinementsRemaining: number;
+  qaSummary?: {
+    rulesCheckedCount: number;
+    visionAudited: boolean;
+    autoRepaired: boolean;
+    passed: boolean;
+  };
+};
+
+export default function StudioWorkspace({
+  locale,
+  initialAuthenticated,
+  initialDailyFreeAvailable,
+  initialMemberEmail = null,
+  initialUnlimitedTest = false,
+  initialMoodPlate,
+  stylePreviewPlates,
+  initialStyleId = null,
+}: {
+  locale: StudioLocale;
+  initialAuthenticated: boolean;
+  initialDailyFreeAvailable: boolean | null;
+  initialMemberEmail?: string | null;
+  initialUnlimitedTest?: boolean;
+  initialMoodPlate: SketchPlate;
+  stylePreviewPlates: Record<string, SketchPlate>;
+  initialStyleId?: string | null;
+}) {
+  const router = useRouter();
+  const copy = getStudioCopy(locale);
+  const draftStorageKey = `novora_studio_draft_v1:${locale}`;
+  const [dailyFreeAvailable, setDailyFreeAvailable] = useState<boolean | null>(initialDailyFreeAvailable);
+  const [messages, setMessages] = useState<ChatTurn[]>([
+    { id: 'welcome', role: 'assistant', content: copy.greeting },
+  ]);
+  const [input, setInput] = useState('');
+  const [chips, setChips] = useState<string[]>(copy.initialChips);
+  const [moodPlate, setMoodPlate] = useState<SketchPlate>(initialMoodPlate);
+  const [proposedBrief, setProposedBrief] = useState<SketchBriefForGuard | null>(null);
+  const [refImageDataUrl, setRefImageDataUrl] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [showStyles, setShowStyles] = useState(false);
+  const [styleGroup, setStyleGroup] = useState<'all' | StyleGroup>('all');
+  const [selectedStyleIds, setSelectedStyleIds] = useState<string[]>(initialStyleId ? [initialStyleId] : []);
+  const [customStyleText, setCustomStyleText] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [generated, setGenerated] = useState<GeneratedSketch | null>(null);
+  const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>([]);
+  const [showRefine, setShowRefine] = useState(false);
+  const [refineText, setRefineText] = useState('');
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [showContact, setShowContact] = useState(false);
+  const [contactEmail, setContactEmail] = useState(initialMemberEmail ?? '');
+  const [contactName, setContactName] = useState('');
+  const [contactNote, setContactNote] = useState('');
+  const [contactSending, setContactSending] = useState(false);
+  const [contactErr, setContactErr] = useState<string | null>(null);
+  const [contactDone, setContactDone] = useState<{
+    inquiryId: string;
+    emailStatus: 'sent' | 'local_recorded';
+    studioEmail: string;
+    mailtoUrl: string;
+  } | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [gate, setGate] = useState<'none' | 'auth' | 'quota'>('none');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const contactSectionRef = useRef<HTMLDivElement | null>(null);
+  const isOpeningTurn = messages.length === 1;
+
+  useEffect(() => {
+    if (initialStyleId) {
+      setDraftHydrated(true);
+      return;
+    }
+    try {
+      const hasMoodQuery = new URLSearchParams(window.location.search).has('mood');
+      const raw = window.sessionStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          messages?: ChatTurn[];
+          chips?: string[];
+          moodPlate?: SketchPlate;
+          proposedBrief?: SketchBriefForGuard | null;
+          selectedStyleIds?: string[];
+          customStyleText?: string;
+        };
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
+          setMessages(parsed.messages);
+        }
+        if (Array.isArray(parsed.chips) && parsed.chips.length > 0) {
+          setChips(parsed.chips);
+        }
+        if (!hasMoodQuery && parsed.moodPlate?.src) {
+          setMoodPlate(parsed.moodPlate);
+        }
+        if (parsed.proposedBrief) {
+          setProposedBrief(parsed.proposedBrief);
+        }
+        if (Array.isArray(parsed.selectedStyleIds)) {
+          setSelectedStyleIds(parsed.selectedStyleIds);
+        }
+        if (typeof parsed.customStyleText === 'string') {
+          setCustomStyleText(parsed.customStyleText);
+        }
+      }
+    } catch {
+      // Ignore unreadable session drafts.
+    } finally {
+      setDraftHydrated(true);
+    }
+  }, [draftStorageKey, initialStyleId]);
+
+  useEffect(() => {
+    if (!draftHydrated || generated || messages.length <= 1) return;
+    try {
+      window.sessionStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          messages,
+          chips,
+          moodPlate,
+          proposedBrief,
+          selectedStyleIds,
+          customStyleText,
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors cleanly.
+    }
+  }, [draftHydrated, draftStorageKey, generated, messages, chips, moodPlate, proposedBrief, selectedStyleIds, customStyleText]);
+
+  const quotaLine = !initialAuthenticated
+    ? copy.guestNote
+    : (initialUnlimitedTest || dailyFreeAvailable)
+      ? copy.signedInFreeReady
+      : copy.signedInNoFree;
+
+  const initialStyleArchetype = initialStyleId ? resolveSelectedStyles([initialStyleId])[0] ?? null : null;
+
+  const sendMessage = async (
+    textOverride?: string,
+    stylesOverride?: string[],
+    customStyleOverride?: string,
+  ) => {
+    const content = (textOverride ?? input).trim();
+    if (!content || sending) return;
+    setErrorMsg(null);
+    const activeStyleIds = stylesOverride ?? selectedStyleIds;
+    const activeCustom = (customStyleOverride ?? customStyleText).trim();
+    const nextHistory: ChatTurn[] = [...messages, { id: `u-${Date.now()}`, role: 'user', content }];
+    setMessages(nextHistory);
+    setInput('');
+    setSending(true);
+    try {
+      const res = await fetch('/api/studio-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          locale,
+          messages: nextHistory.map(({ role, content: c }) => ({ role, content: c })),
+          hasReferenceImage: Boolean(refImageDataUrl),
+          ...(activeStyleIds.length ? { selectedStyles: activeStyleIds } : {}),
+          ...(activeCustom ? { customStyle: activeCustom } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || copy.genericError);
+      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: json.reply }]);
+      if (json.moodPlate) setMoodPlate(json.moodPlate);
+      if (Array.isArray(json.quickChips) && json.quickChips.length) setChips(json.quickChips);
+      if (json.proposedBrief) setProposedBrief(json.proposedBrief);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : copy.genericError);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleAttach = (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg(null);
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setErrorMsg(copy.uploadErrorType);
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setErrorMsg(copy.uploadErrorSize);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setRefImageDataUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const runGenerateSketch = async (opts: { isRefine?: boolean; note?: string } = {}) => {
+    setErrorMsg(null);
+    setGate('none');
+    const userText = messages.filter((m) => m.role === 'user').map((m) => m.content).join(' | ');
+    const brief: SketchBriefForGuard = proposedBrief ?? {
+      title: locale === 'zh-TW' ? moodPlate.titleTw : moodPlate.titleEn,
+      category: moodPlate.category,
+      vibe: moodPlate.vibe,
+      tone: moodPlate.tone,
+      storySummary: userText.slice(0, 320) || 'A refined bespoke jewelry piece',
+      visualElements: userText.slice(0, 380) || 'Balanced proportions with radiant stone brilliance',
+    };
+
+    setGenerating(true);
+    setShareUrl(null);
+    setCopiedShare(false);
+    try {
+      const res = await fetch('/api/studio-sketch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          locale,
+          brief,
+          ...(opts.isRefine && generated
+            ? { parentAssetId: generated.assetId, refinementNote: opts.note }
+            : refImageDataUrl
+              ? { referenceImage: refImageDataUrl }
+              : {}),
+        }),
+      });
+      const json = await res.json();
+      if (res.status === 401) {
+        setGate('auth');
+        return;
+      }
+      if (res.status === 402) {
+        setGate('quota');
+        return;
+      }
+      if (json.code === 'STUDIO_SCHEMA_PENDING') {
+        throw new Error(copy.schemaPendingHint);
+      }
+      if (!res.ok) throw new Error(json.error || copy.genericError);
+
+      if (json.usedFreeToday === true && !initialUnlimitedTest) {
+        setDailyFreeAvailable(false);
+      }
+
+      const nextSketch: GeneratedSketch = {
+        sketchId: json.sketchId,
+        rootSketchId: json.rootSketchId ?? json.sketchId,
+        assetId: json.assetId,
+        assetUrl: json.assetUrl,
+        title: json.title,
+        brief: json.brief,
+        detailNotes: json.detailNotes,
+        refinementsTotal: typeof json.refinementsTotal === 'number' ? json.refinementsTotal : 3,
+        refinementsUsed: typeof json.refinementsUsed === 'number' ? json.refinementsUsed : 0,
+        refinementsRemaining: typeof json.refinementsRemaining === 'number' ? json.refinementsRemaining : 3,
+        qaSummary: json.qaSummary,
+      };
+      setGenerated(nextSketch);
+      setSketchVersions((prev) => {
+        if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
+        return [
+          ...prev.map((item) => ({
+            ...item,
+            refinementsTotal: nextSketch.refinementsTotal,
+            refinementsUsed: nextSketch.refinementsUsed,
+            refinementsRemaining: nextSketch.refinementsRemaining,
+          })),
+          nextSketch,
+        ];
+      });
+      setShowRefine(false);
+      setRefineText('');
+      setContactDone(null);
+      setContactErr(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : copy.genericError);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!generated || sharing) return;
+    setSharing(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/studio-shares', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetId: generated.assetId,
+          title: generated.title,
+          storyNote: generated.brief.storySummary,
+          locale,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || copy.genericError);
+      setShareUrl(`${window.location.origin}${localizePath(`/share/${json.share.shareId}`, locale)}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : copy.genericError);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleInquiry = async () => {
+    if (!generated || contactSending) return;
+    setContactErr(null);
+    setContactSending(true);
+    try {
+      const res = await fetch('/api/studio-inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          locale,
+          clientEmail: contactEmail.trim(),
+          ...(contactName.trim() ? { clientName: contactName.trim() } : {}),
+          message: contactNote.trim(),
+          sketchId: generated.sketchId,
+          assetId: generated.assetId,
+          title: generated.title,
+          briefSummary: generated.brief.storySummary,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || copy.genericError);
+      setContactDone({
+        inquiryId: json.inquiry.inquiryId,
+        emailStatus: json.inquiry.emailStatus,
+        studioEmail: json.studioEmail,
+        mailtoUrl: json.mailtoUrl,
+      });
+    } catch (err) {
+      setContactErr(err instanceof Error ? err.message : copy.genericError);
+    } finally {
+      setContactSending(false);
+    }
+  };
+
+  const toggleStyle = (styleId: string) => {
+    setSelectedStyleIds((prev) => {
+      if (prev.includes(styleId)) return prev.filter((id) => id !== styleId);
+      if (prev.length >= 2) return [prev[1], styleId];
+      return [...prev, styleId];
+    });
+    const preview = stylePreviewPlates[styleId];
+    if (preview && !generated) setMoodPlate(preview);
+  };
+
+  const applySelectedStyles = () => {
+    const picked = resolveSelectedStyles(selectedStyleIds);
+    const trimmedCustom = customStyleText.trim();
+    if (!picked.length && !trimmedCustom) return;
+    setShowStyles(false);
+    void sendMessage(buildStyleStarterMessage(picked, locale, trimmedCustom), picked.map((s) => s.id), trimmedCustom);
+  };
+
+  const seedFormalBriefDraft = (sketch: GeneratedSketch) => {
+    const mappedPieceType = sketch.brief.category === 'pendant' ? 'necklace' : sketch.brief.category;
+    const summaryItems = [
+      { label: locale === 'zh-TW' ? '手稿編號' : 'Studio Sketch ID', value: sketch.sketchId },
+      { label: locale === 'zh-TW' ? '作品名稱' : 'Piece Title', value: sketch.title },
+      ...(sketch.detailNotes?.items ?? []),
+    ];
+    try {
+      window.sessionStorage.setItem(
+        'novora_concept_brief',
+        JSON.stringify({
+          pieceType: mappedPieceType,
+          styleDirection: sketch.brief.vibe,
+          metalDirection: sketch.brief.tone,
+          emotionalStory: sketch.brief.storySummary,
+          aiSketchInstruction: [sketch.title, sketch.brief.visualElements, sketch.brief.visualPromptEn].filter(Boolean).join(' | '),
+          summaryItems,
+        }),
+      );
+    } catch {
+      // Proceed cleanly even if sessionStorage is restricted.
+    }
+  };
+
+  const openCadHandoff = () => {
+    if (!generated) return;
+    if (!contactNote.trim()) {
+      setContactNote(copy.cadPrefillMessage(generated.title, generated.sketchId));
+    }
+    setShowContact(true);
+    setContactErr(null);
+    window.setTimeout(() => {
+      contactSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 40);
+  };
+
+  const resetAll = () => {
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors.
+    }
+    setMessages([{ id: 'welcome', role: 'assistant', content: copy.greeting }]);
+    setChips(copy.initialChips);
+    setProposedBrief(null);
+    setGenerated(null);
+    setSketchVersions([]);
+    setRefImageDataUrl(null);
+    setShowStyles(false);
+    setStyleGroup('all');
+    setSelectedStyleIds([]);
+    setCustomStyleText('');
+    setShareUrl(null);
+    setShowContact(false);
+    setContactNote('');
+    setContactDone(null);
+    setContactErr(null);
+    setGate('none');
+    setErrorMsg(null);
+  };
+
+  const displaySrc = generated ? generated.assetUrl : moodPlate.src;
+  const displayTitle = generated ? generated.title : (locale === 'zh-TW' ? moodPlate.titleTw : moodPlate.titleEn);
+
+  return (
+    <div className={styles.page}>
+      <div className={styles.stageBar}>
+        <div className={`${styles.wrap} ${styles.stageBarInner}`}>
+          <div className={styles.stageSteps}>
+            {copy.stages.map((stage, i) => (
+              <span key={stage} className={i === 0 ? styles.stageActive : undefined}>{stage}</span>
+            ))}
+          </div>
+          <span className={styles.quotaText}>{quotaLine}</span>
+        </div>
+      </div>
+
+      <div className={`${styles.wrap} ${styles.layout}`}>
+        <section className={styles.dialogCol}>
+          <div className={styles.messages}>
+            {messages.map((turn) => (
+              turn.role === 'assistant' ? (
+                <p key={turn.id} className={styles.advisorMsg}>
+                  <span className={styles.advisorLabel}>{copy.advisorLabel}</span>
+                  {turn.content}
+                </p>
+              ) : (
+                <p key={turn.id} className={styles.clientMsg}>{turn.content}</p>
+              )
+            ))}
+
+            {sending ? <p className={styles.thinking}>{copy.thinking}</p> : null}
+
+            {proposedBrief && !generated ? (
+              <div className={styles.notice} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem' }}>
+                <div>
+                  <strong style={{ display: 'block', marginBottom: '0.2rem' }}>{copy.briefReadyLead}</strong>
+                  <span style={{ display: 'block' }}>{proposedBrief.title}</span>
+                  <span className={styles.muted}>{copy.preflightGuardNote}</span>
+                </div>
+                <button type="button" className={styles.btnPrimary} disabled={generating} onClick={() => void runGenerateSketch()}>
+                  {generating ? copy.generatingSketch : copy.generateSketchCta}
+                </button>
+              </div>
+            ) : null}
+
+            {!sending && !generated && (isOpeningTurn || chips.length > 0) ? (
+              <div className={styles.chipsRow}>
+                {isOpeningTurn && initialStyleArchetype ? (
+                  <button
+                    type="button"
+                    className={`${styles.chip} ${styles.chipSelected}`}
+                    onClick={() => setShowStyles(true)}
+                  >
+                    {copy.selectedStyleBanner(locale === 'zh-TW' ? initialStyleArchetype.labelTw : initialStyleArchetype.labelEn)}
+                  </button>
+                ) : null}
+                {isOpeningTurn ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`${styles.chip} ${showStyles ? styles.chipSelected : styles.chipPrimary}`}
+                      onClick={() => setShowStyles((s) => !s)}
+                    >
+                      {copy.exploreStylesChip}
+                    </button>
+                    <button type="button" className={styles.chip} onClick={() => fileRef.current?.click()}>
+                      {copy.uploadIdeaChip}
+                    </button>
+                    <button type="button" className={styles.chip} onClick={() => composerRef.current?.focus()}>
+                      {copy.typeFreelyChip}
+                    </button>
+                    {chips.map((chip) => (
+                      <button key={chip} type="button" className={styles.chip} onClick={() => void sendMessage(chip)}>
+                        {chip}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {chips.map((chip) => (
+                      <button key={chip} type="button" className={styles.chip} onClick={() => void sendMessage(chip)}>
+                        {chip}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={`${styles.chip} ${showStyles ? styles.chipSelected : styles.chipPrimary}`}
+                      onClick={() => setShowStyles((s) => !s)}
+                    >
+                      {copy.exploreStylesChip}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {showStyles && !generated ? (
+              <div className={styles.calloutBox}>
+                <div>
+                  <h3 style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, margin: '0 0 0.2rem', fontSize: '1.2rem' }}>
+                    {copy.styleLibraryTitle}
+                  </h3>
+                  <p className={styles.muted}>{copy.styleLibrarySub}</p>
+                </div>
+
+                <div className={styles.tabs}>
+                  {(['all', 'classic', 'trend', 'future', 'culture'] as const).map((grp) => (
+                    <button
+                      key={grp}
+                      type="button"
+                      className={`${styles.tab} ${styleGroup === grp ? styles.tabActive : ''}`}
+                      onClick={() => setStyleGroup(grp)}
+                    >
+                      {copy.styleGroups[grp]}
+                    </button>
+                  ))}
+                </div>
+
+                <div className={styles.styleGrid}>
+                  {STYLE_ARCHETYPES.filter((item) => styleGroup === 'all' || item.group === styleGroup).map((item) => {
+                    const selected = selectedStyleIds.includes(item.id);
+                    const preview = stylePreviewPlates[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`${styles.styleTile} ${selected ? styles.styleTileSelected : ''}`}
+                        onMouseEnter={() => { if (preview && !generated) setMoodPlate(preview); }}
+                        onFocus={() => { if (preview && !generated) setMoodPlate(preview); }}
+                        onClick={() => toggleStyle(item.id)}
+                      >
+                        <span className={styles.styleTitle}>{selected ? '✓ ' : ''}{locale === 'zh-TW' ? item.labelTw : item.labelEn}</span>
+                        <span className={styles.styleSub}>{locale === 'zh-TW' ? item.taglineTw : item.taglineEn}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.82rem' }}>
+                  <span>{copy.customStyleLabel}</span>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    maxLength={120}
+                    placeholder={copy.customStylePlaceholder}
+                    value={customStyleText}
+                    onChange={(e) => setCustomStyleText(e.target.value)}
+                  />
+                </label>
+
+                <div className={styles.row} style={{ justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--nv-rule)', paddingTop: '0.6rem' }}>
+                  <span className={styles.muted}>{copy.styleSelectedCount(selectedStyleIds.length)}</span>
+                  <div className={styles.row}>
+                    {selectedStyleIds.length > 0 || customStyleText.trim().length > 0 ? (
+                      <button type="button" className={styles.btnOutline} onClick={() => { setSelectedStyleIds([]); setCustomStyleText(''); }}>
+                        {copy.styleClearBtn}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      disabled={(selectedStyleIds.length === 0 && !customStyleText.trim()) || sending}
+                      onClick={applySelectedStyles}
+                    >
+                      {copy.styleApplyCta}
+                    </button>
+                    <button type="button" className={styles.btnOutline} onClick={() => setShowStyles(false)}>
+                      {copy.close}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {gate === 'auth' ? (
+              <div className={styles.calloutBox}>
+                <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>{copy.authPromptTitle}</strong>
+                <p className={styles.muted}>{copy.authPromptBody}</p>
+                <Link href={localizePath('/membership', locale)} className={styles.btnPrimary} style={{ alignSelf: 'flex-start' }}>
+                  {copy.authPromptCta}
+                </Link>
+              </div>
+            ) : null}
+
+            {gate === 'quota' ? (
+              <div className={styles.calloutBox}>
+                <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.2rem' }}>{copy.quotaPromptTitle}</strong>
+                <p className={styles.muted}>{copy.quotaPromptBody}</p>
+                <Link href={localizePath('/membership', locale)} className={styles.btnPrimary} style={{ alignSelf: 'flex-start' }}>
+                  {copy.quotaPromptCta}
+                </Link>
+              </div>
+            ) : null}
+
+            {errorMsg ? <p className={styles.error}>{errorMsg}</p> : null}
+          </div>
+
+          <div className={styles.composer}>
+            {refImageDataUrl ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--nv-rule)' }}>
+                <img src={refImageDataUrl} alt={copy.inspirationLabel} style={{ width: '48px', height: '48px', objectFit: 'cover', border: '1px solid var(--nv-rule)' }} />
+                <span className={styles.muted} style={{ flex: 1 }}>{copy.inspirationLabel}</span>
+                <button type="button" className={styles.linkBtn} onClick={() => setRefImageDataUrl(null)}>{copy.removePhoto}</button>
+              </div>
+            ) : null}
+            <textarea
+              ref={composerRef}
+              placeholder={copy.placeholder}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage();
+                }
+              }}
+            />
+            <div className={styles.composerBar}>
+              <div className={styles.row} style={{ gap: '0.9rem' }}>
+                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => handleAttach(e.target.files?.[0])} />
+                <button type="button" className={styles.linkBtn} onClick={() => fileRef.current?.click()}>{copy.attachPhoto}</button>
+                {!generated ? (
+                  <button type="button" className={styles.linkBtn} onClick={() => setShowStyles((s) => !s)}>{copy.styleLibraryLink}</button>
+                ) : null}
+                <button type="button" className={styles.linkBtn} onClick={resetAll}>{copy.resetConversation}</button>
+              </div>
+              <div className={styles.row}>
+                {messages.length >= 3 && !generated ? (
+                  <button type="button" className={styles.btnOutline} disabled={generating} onClick={() => void runGenerateSketch()}>
+                    {generating ? copy.generatingSketch : copy.generateSketchCta}
+                  </button>
+                ) : null}
+                <button type="button" className={styles.btnPrimary} disabled={!input.trim() || sending} onClick={() => void sendMessage()}>
+                  {copy.send}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside className={styles.canvasCol}>
+          <div className={styles.frame} onClick={() => dialogRef.current?.showModal()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialogRef.current?.showModal(); } }}>
+            <img src={displaySrc} alt={displayTitle} />
+            {generating ? <div className={styles.overlay}>{copy.generatingSketch}</div> : null}
+          </div>
+
+          <div className={styles.caption}>
+            <span>{generated ? copy.bespokeLabel : copy.ambientLabel}</span>
+            <span>{copy.enlargeHint}</span>
+          </div>
+          <p className={styles.plateTitle}>{displayTitle}</p>
+
+          {generated?.qaSummary?.passed ? (
+            <p className={styles.verified}>
+              ✓ {generated.qaSummary.autoRepaired ? copy.qaAutoRepairedBadge : copy.qaVerifiedBadge}
+            </p>
+          ) : null}
+
+          {generated?.detailNotes?.items?.length ? (
+            <div className={styles.detailCard}>
+              <strong className={styles.detailHeading}>{generated.detailNotes.heading}</strong>
+              {generated.detailNotes.items.map((row) => (
+                <div key={row.label} className={styles.detailRow}>
+                  <span style={{ color: 'var(--nv-muted)', marginRight: '0.45rem' }}>{row.label} ·</span>
+                  <span>{row.value}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {generated && sketchVersions.length > 1 ? (
+            <div className={styles.chipsRow}>
+              {sketchVersions.map((ver, idx) => (
+                <button
+                  key={ver.sketchId}
+                  type="button"
+                  className={`${styles.chip} ${ver.sketchId === generated.sketchId ? styles.chipSelected : ''}`}
+                  onClick={() => {
+                    setGenerated(ver);
+                    setShareUrl(null);
+                    setContactDone(null);
+                    setContactErr(null);
+                  }}
+                >
+                  {copy.versionLabel(idx + 1)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {generated ? (
+            <div className={styles.actions}>
+              <button type="button" className={styles.btnPrimary} onClick={openCadHandoff}>
+                {copy.proceedCadCta}
+              </button>
+              <p className={styles.muted}>{copy.proceedCadSub}</p>
+              <button
+                type="button"
+                className={styles.btnOutline}
+                onClick={() => {
+                  seedFormalBriefDraft(generated);
+                  router.push(localizePath('/design/brief', locale));
+                }}
+              >
+                {copy.openFormalBriefCta}
+              </button>
+
+              <div className={styles.row}>
+                <button type="button" className={styles.btnOutline} onClick={() => setShowRefine((s) => !s)}>
+                  {generated.refinementsRemaining > 0 ? copy.refineCtaWithFree(generated.refinementsRemaining) : copy.refineCtaPaid}
+                </button>
+                <button type="button" className={styles.btnOutline} disabled={sharing} onClick={() => void handleShare()}>
+                  {sharing ? copy.sharingBusy : copy.shareCta}
+                </button>
+              </div>
+
+              {showRefine ? (
+                <div className={styles.calloutBox}>
+                  <textarea rows={3} className={styles.input} placeholder={copy.refinePlaceholder} value={refineText} onChange={(e) => setRefineText(e.target.value)} />
+                  <p className={styles.muted}>
+                    {generated.refinementsRemaining > 0
+                      ? copy.refineFreeHelper(generated.refinementsRemaining, generated.refinementsTotal)
+                      : copy.refinePaidHelper(generated.refinementsTotal)}
+                  </p>
+                  <button type="button" className={styles.btnPrimary} disabled={!refineText.trim() || generating} onClick={() => void runGenerateSketch({ isRefine: true, note: refineText.trim() })}>
+                    {generating ? copy.generatingSketch : copy.refineSubmit}
+                  </button>
+                </div>
+              ) : null}
+
+              {shareUrl ? (
+                <div className={styles.notice} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <strong>{copy.shareReadyTitle}</strong>
+                  <input type="text" readOnly value={shareUrl} className={styles.input} />
+                  <div className={styles.row}>
+                    <button type="button" className={styles.btnOutline} onClick={() => { void navigator.clipboard?.writeText(shareUrl); setCopiedShare(true); }}>
+                      {copiedShare ? copy.shareCopied : copy.shareCopy}
+                    </button>
+                    <a href={shareUrl} target="_blank" rel="noopener noreferrer" className={styles.btnOutline}>{copy.shareOpen}</a>
+                  </div>
+                </div>
+              ) : null}
+
+              <button type="button" className={styles.btnOutline} onClick={() => { setShowContact((s) => !s); setContactErr(null); }}>
+                {copy.contactStudioCta}
+              </button>
+
+              {showContact ? (
+                <div ref={contactSectionRef} className={styles.calloutBox}>
+                  <strong style={{ fontFamily: 'var(--nv-serif)', fontWeight: 400, fontSize: '1.08rem' }}>{copy.contactStudioTitle}</strong>
+                  <p className={styles.muted}>{copy.contactStudioSub}</p>
+                  <p style={{ margin: 0, fontSize: '0.8rem' }}>{copy.contactDirectHint(NOVORA_STUDIO_EMAIL)}</p>
+                  <div className={styles.row}>
+                    <a
+                      href={buildStudioMailtoUrl({ locale, title: generated.title, sketchId: generated.sketchId, summary: generated.brief.storySummary, note: contactNote.trim() || undefined })}
+                      className={styles.btnOutline}
+                    >
+                      {copy.contactOpenMailApp}
+                    </a>
+                    <button type="button" className={styles.btnOutline} onClick={() => { void navigator.clipboard?.writeText(NOVORA_STUDIO_EMAIL); setCopiedEmail(true); window.setTimeout(() => setCopiedEmail(false), 2000); }}>
+                      {copiedEmail ? copy.contactCopiedEmail : copy.contactCopyEmail}
+                    </button>
+                  </div>
+                  {contactDone ? (
+                    <div className={styles.notice} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <span>{contactDone.emailStatus === 'sent' ? copy.contactSuccessSent(contactDone.inquiryId, contactDone.studioEmail) : copy.contactSuccessRecorded(contactDone.inquiryId, contactDone.studioEmail)}</span>
+                      <a href={contactDone.mailtoUrl} className={styles.linkBtn} style={{ alignSelf: 'flex-start' }}>{copy.contactOpenMailApp} →</a>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', borderTop: '1px solid var(--nv-rule)', paddingTop: '0.5rem' }}>
+                      <input type="email" className={styles.input} placeholder={copy.contactEmailLabel} value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+                      <input type="text" className={styles.input} placeholder={copy.contactNameLabel} value={contactName} onChange={(e) => setContactName(e.target.value)} />
+                      <textarea rows={3} className={styles.input} placeholder={copy.contactMessagePlaceholder} value={contactNote} onChange={(e) => setContactNote(e.target.value)} />
+                      {contactErr ? <p className={styles.error}>{contactErr}</p> : null}
+                      <button type="button" className={styles.btnPrimary} disabled={contactSending || !contactEmail.trim() || contactNote.trim().length < 3} onClick={() => void handleInquiry()}>
+                        {contactSending ? copy.contactSending : copy.contactSendBtn}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </aside>
+      </div>
+
+      <dialog ref={dialogRef} className={styles.dialog} onCancel={() => dialogRef.current?.close()}>
+        <div className={styles.dialogHead}>
+          <span style={{ fontFamily: 'var(--nv-serif)' }}>{displayTitle}</span>
+          <button type="button" className={styles.btnOutline} onClick={() => dialogRef.current?.close()}>{copy.close}</button>
+        </div>
+        <div style={{ padding: '1rem' }}>
+          <img src={displaySrc} alt={displayTitle} />
+        </div>
+      </dialog>
+    </div>
+  );
+}

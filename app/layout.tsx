@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const copy = getDictionary(locale).metadata.root;
 
   return {
-    metadataBase: new URL('https://novora.design'),
+    metadataBase: new URL('https://www.novora.design'),
     title: {
       default: copy.titleDefault,
       template: copy.titleTemplate,

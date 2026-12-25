@@ -1,0 +1,326 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { loadSketchbookPlates, matchSketchPlate } from '../../../lib/studio/sketchbook';
+import { toTraditionalChinese } from '../../../lib/studio/sketch-guardrails';
+import { resolveSelectedStyles, type StyleArchetype, type StudioLocale } from '../../../lib/studio/style-archetypes';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
+type ChatMessage = { role: 'user' | 'assistant'; content: string };
+
+type ProposedBrief = {
+  title: string;
+  category: 'ring' | 'pendant' | 'earring' | 'bracelet' | 'custom';
+  vibe: 'minimal' | 'romantic' | 'architectural' | 'heirloom' | 'sculptural';
+  tone: 'warm_gold' | 'cool_white' | 'rose_gold' | 'color_gem';
+  recipient?: string;
+  storySummary: string;
+  visualElements: string;
+  visualPromptEn?: string;
+  sketchCallouts?: string[];
+};
+
+function buildSystemPrompt(
+  locale: StudioLocale,
+  activeStyles: readonly StyleArchetype[],
+  customStyle?: string,
+): string {
+  const langRule = locale === 'zh-TW'
+    ? 'ALWAYS respond strictly in Traditional Chinese (繁體中文). Never output Simplified Chinese characters even if the user writes in Simplified Chinese.'
+    : 'ALWAYS respond strictly in warm, natural English.';
+
+  const trimmedCustom = customStyle?.trim() ?? '';
+  const styleBlock = activeStyles.length > 0 || trimmedCustom
+    ? [
+        'SELECTED STYLE DNA (weave into guidance and propose_sketch_brief):',
+        ...activeStyles.map((s) => `- ${s.labelEn} (${s.labelTw}): ${s.promptEn}`),
+        trimmedCustom ? `- CLIENT-DEFINED CUSTOM STYLE: "${trimmedCustom}" — honor authentically.` : '',
+        activeStyles.length + (trimmedCustom ? 1 : 0) > 1
+          ? 'Gracefully fuse ALL selected visual languages into one cohesive, wearable fine jewelry concept.'
+          : '',
+      ].filter(Boolean).join('\n')
+    : '';
+
+  return [
+    'You are the calm, attentive bespoke jewelry designer at NOVORA Custom Jewelry Studio.',
+    langRule,
+    'Your goal in Stage 1 is to warmly gather enough feeling and visual direction to illustrate a free hand-drawn concept sketch (2–4 short turns).',
+    'STRICT RULES:',
+    '- Reply in 2 short sentences maximum. Ask only ONE gentle, everyday question at a time.',
+    '- ZERO technical jewelry jargon (no mm wall thickness, Mohs hardness, prong stock, ring size charts, or casting tolerances).',
+    '- NEVER quote prices or dollar amounts in Stage 1 (accurate quotes happen strictly in Stage 2 after CAD).',
+    '- Welcome ANY piece type and creative world (Japanese Zen wabi-sabi, Western sacred cross/faith, heavyweight rock-gothic silver, dark gothic, Y2K liquid chrome, mecha armor, cyberpunk, old-money chic, baroque pearl, totem/pet).',
+    '- If a client references a famous luxury/biker-silver brand aesthetic (such as Chrome Hearts-inspired carved cross or fleur-de-lis relief), design a 100% original bespoke oxidized heavy-silver interpretation without copying trademarked brand stamps.',
+    '- When a client has no idea yet, warmly reassure them and offer 3–4 contrasting aesthetic directions in sync_sketch_mood.quickChips.',
+    styleBlock,
+    '- Always call `sync_sketch_mood` on every turn with 2–4 plain-language quickChips.',
+    '- As soon as you know piece type + vibe + tone/motif (or the client asks to draw), ALSO call `propose_sketch_brief`.',
+    'BRIEF PRECISION RULE for `propose_sketch_brief`:',
+    '- NEVER omit or alter exact metal purity (e.g. 14K vs 18K), stone carat/point size, length, uniform stone sizing, clasp style, or hallmark/logo location.',
+    '- Separate TWO opposite surfaces in `visualPromptEn`: OUTER / GEM-SETTING FACE (all uniform full-size diamonds including over a hidden clasp; ZERO logo/hallmark plaque) vs INNER / WEARING FACE (metal basket undersides / hollow culet back-holes + flat metal clasp back where any hallmark is engraved; ZERO inward-facing diamonds).',
+    '- Any hallmark close-up MUST flip the ENTIRE detail strip 180° onto its back wearing face — never mix front diamonds beside a back-side logo plate.',
+    locale === 'en'
+      ? '- Write title, storySummary, visualElements, AND sketchCallouts (2–4 short labels) strictly in English.'
+      : '- Write title, storySummary, visualElements, AND sketchCallouts (2–4 short labels) strictly in Traditional Chinese (繁體中文) with ZERO Simplified characters.',
+  ].filter(Boolean).join('\n');
+}
+
+const TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'sync_sketch_mood',
+      description: 'Synchronize the right-side sketchbook mood plate and propose 2-4 concise quick-reply chips.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['category', 'vibe', 'tone', 'quickChips'],
+        properties: {
+          category: { type: 'string', enum: ['ring', 'pendant', 'earring', 'bracelet', 'custom'] },
+          vibe: { type: 'string', enum: ['minimal', 'romantic', 'architectural', 'heirloom', 'sculptural'] },
+          tone: { type: 'string', enum: ['warm_gold', 'cool_white', 'rose_gold', 'color_gem'] },
+          quickChips: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_sketch_brief',
+      description: 'Call once piece type, mood, and color/motif direction are clear so the client can draw their free sketch.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'category', 'vibe', 'tone', 'storySummary', 'visualElements'],
+        properties: {
+          title: { type: 'string' },
+          category: { type: 'string', enum: ['ring', 'pendant', 'earring', 'bracelet', 'custom'] },
+          vibe: { type: 'string', enum: ['minimal', 'romantic', 'architectural', 'heirloom', 'sculptural'] },
+          tone: { type: 'string', enum: ['warm_gold', 'cool_white', 'rose_gold', 'color_gem'] },
+          recipient: { type: 'string' },
+          storySummary: { type: 'string' },
+          visualElements: { type: 'string' },
+          visualPromptEn: { type: 'string' },
+          sketchCallouts: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
+        },
+      },
+    },
+  },
+];
+
+export async function POST(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== request.nextUrl.origin) {
+    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
+  }
+
+  let body: {
+    locale?: string;
+    messages?: ChatMessage[];
+    hasReferenceImage?: boolean;
+    selectedStyles?: string[];
+    customStyle?: string;
+  };
+  try {
+    const raw = await request.text();
+    if (raw.length > 32_768) {
+      return NextResponse.json({ error: 'Payload too large.' }, { status: 413 });
+    }
+    body = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
+  }
+
+  const locale: StudioLocale = body.locale === 'zh-TW' ? 'zh-TW' : 'en';
+  const messages = Array.isArray(body.messages)
+    ? body.messages
+        .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+        .slice(-24)
+        .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 2000) }))
+    : [];
+  if (!messages.length) {
+    return NextResponse.json({ error: 'Missing conversation.' }, { status: 400 });
+  }
+
+  const activeStyles = resolveSelectedStyles(
+    Array.isArray(body.selectedStyles) ? body.selectedStyles.slice(0, 3) : undefined,
+  );
+  const customStyle = typeof body.customStyle === 'string' ? body.customStyle.trim().slice(0, 120) : '';
+  const plates = loadSketchbookPlates();
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+
+  if (!apiKey) {
+    const fallbackPlate = matchSketchPlate({
+      vibe: activeStyles[0]?.studioVibe,
+      tone: activeStyles[0]?.defaultTone,
+      queryText: `${lastUser} ${activeStyles.map((s) => s.labelEn).join(' ')} ${customStyle}`,
+      plates,
+    });
+    const ready = messages.filter((m) => m.role === 'user').length >= 3;
+    return NextResponse.json(
+      {
+        reply: locale === 'zh-TW'
+          ? '我記下這個方向了！接下來您比較喜歡暖金色、冷銀白還是柔和玫瑰金？'
+          : 'That direction feels lovely. Do you picture it in warm gold, cool silver-white, or soft rose tones?',
+        moodPlate: fallbackPlate,
+        quickChips: locale === 'zh-TW'
+          ? ['暖金色', '冷銀白', '玫瑰金', '加上彩色寶石']
+          : ['Warm yellow gold', 'Cool platinum / white', 'Soft rose gold', 'A pop of colored stone'],
+        briefReady: ready,
+        proposedBrief: ready
+          ? {
+              title: locale === 'zh-TW' ? '專屬手繪概念稿' : 'Bespoke Concept Sketch',
+              category: fallbackPlate.category,
+              vibe: fallbackPlate.vibe,
+              tone: fallbackPlate.tone,
+              storySummary: lastUser.slice(0, 240),
+              visualElements: lastUser.slice(0, 240),
+            }
+          : null,
+        offlineFallback: true,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  try {
+    const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const model = process.env.NOVORA_STUDIO_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1';
+    const openaiMessages = [
+      { role: 'system', content: buildSystemPrompt(locale, activeStyles, customStyle) },
+      ...messages.map((m, idx) =>
+        idx === messages.length - 1 && m.role === 'user' && body.hasReferenceImage
+          ? { role: m.role, content: `${m.content}\n[Note: The client attached a reference photo on the canvas.]` }
+          : m,
+      ),
+    ];
+
+    const upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: openaiMessages,
+        tools: TOOLS,
+        tool_choice: 'auto',
+        max_tokens: 700,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!upstream.ok) {
+      throw new Error(`OpenAI HTTP ${upstream.status}`);
+    }
+
+    const json = (await upstream.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
+    };
+
+    const msg = json.choices?.[0]?.message;
+    let moodState: { category?: string; vibe?: string; tone?: string; quickChips?: string[] } = {};
+    let proposedBrief: ProposedBrief | null = null;
+
+    for (const call of msg?.tool_calls ?? []) {
+      const fnName = call.function?.name;
+      const rawArgs = call.function?.arguments ?? '{}';
+      try {
+        const args = JSON.parse(rawArgs) as Record<string, unknown>;
+        if (fnName === 'sync_sketch_mood') {
+          moodState = {
+            category: typeof args.category === 'string' ? args.category : undefined,
+            vibe: typeof args.vibe === 'string' ? args.vibe : undefined,
+            tone: typeof args.tone === 'string' ? args.tone : undefined,
+            quickChips: Array.isArray(args.quickChips)
+              ? args.quickChips.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 4)
+              : undefined,
+          };
+        } else if (fnName === 'propose_sketch_brief' && typeof args.title === 'string') {
+          proposedBrief = {
+            title: args.title.slice(0, 90),
+            category: (['ring', 'pendant', 'earring', 'bracelet', 'custom'].includes(String(args.category))
+              ? String(args.category)
+              : 'custom') as ProposedBrief['category'],
+            vibe: (['minimal', 'romantic', 'architectural', 'heirloom', 'sculptural'].includes(String(args.vibe))
+              ? String(args.vibe)
+              : 'minimal') as ProposedBrief['vibe'],
+            tone: (['warm_gold', 'cool_white', 'rose_gold', 'color_gem'].includes(String(args.tone))
+              ? String(args.tone)
+              : 'warm_gold') as ProposedBrief['tone'],
+            recipient: typeof args.recipient === 'string' ? args.recipient.slice(0, 80) : undefined,
+            storySummary: String(args.storySummary ?? lastUser).slice(0, 400),
+            visualElements: String(args.visualElements ?? lastUser).slice(0, 500),
+            visualPromptEn: typeof args.visualPromptEn === 'string' ? args.visualPromptEn.slice(0, 700) : undefined,
+            sketchCallouts: Array.isArray(args.sketchCallouts)
+              ? args.sketchCallouts.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 4)
+              : undefined,
+          };
+        }
+      } catch {
+        // Ignore malformed tool JSON cleanly.
+      }
+    }
+
+    const matchedPlate = matchSketchPlate({
+      category: moodState.category ?? proposedBrief?.category,
+      vibe: moodState.vibe ?? proposedBrief?.vibe ?? activeStyles[0]?.studioVibe,
+      tone: moodState.tone ?? proposedBrief?.tone ?? activeStyles[0]?.defaultTone,
+      queryText: [
+        ...messages.filter((m) => m.role === 'user').map((m) => m.content),
+        ...activeStyles.map((s) => s.labelEn),
+        customStyle,
+      ].join(' '),
+      plates,
+    });
+
+    const rawReplyText = (msg?.content ?? '').trim() || (
+      locale === 'zh-TW'
+        ? '很迷人的靈感方向，您已經可以點擊按鈕繪製第一張專屬手繪稿了。'
+        : 'What a lovely direction — whenever you feel ready, we can draw your complimentary hand sketch.'
+    );
+    const replyText = locale === 'zh-TW' ? toTraditionalChinese(rawReplyText) : rawReplyText;
+
+    const defaultChips = locale === 'zh-TW'
+      ? ['偏纖細低調', '希望更閃耀一點', '暖金色調', '隨時可以畫草圖']
+      : ['Delicate and understated', 'A little more sparkle', 'Warm gold tone', 'Ready to see my sketch'];
+    const rawChips = moodState.quickChips?.length ? moodState.quickChips : defaultChips;
+    const quickChips = locale === 'zh-TW' ? rawChips.map((chip) => toTraditionalChinese(chip)) : rawChips;
+
+    const localizedBrief = proposedBrief && locale === 'zh-TW'
+      ? {
+          ...proposedBrief,
+          title: toTraditionalChinese(proposedBrief.title),
+          storySummary: toTraditionalChinese(proposedBrief.storySummary),
+          visualElements: toTraditionalChinese(proposedBrief.visualElements),
+          sketchCallouts: proposedBrief.sketchCallouts?.map((c) => toTraditionalChinese(c)),
+        }
+      : proposedBrief;
+
+    return NextResponse.json(
+      {
+        reply: replyText,
+        moodPlate: matchedPlate,
+        quickChips,
+        briefReady: Boolean(localizedBrief),
+        proposedBrief: localizedBrief,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch {
+    return NextResponse.json(
+      { error: locale === 'zh-TW' ? '顧問暫時忙碌，請再試一次。' : 'Our studio note is momentarily unavailable. Please try again.' },
+      { status: 502, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
