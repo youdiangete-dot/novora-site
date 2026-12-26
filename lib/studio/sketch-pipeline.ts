@@ -77,7 +77,7 @@ export type SketchGenerationOutcome =
       code: 'SKETCH_QA_REJECTED' | 'GENERATION_FAILED' | 'IMAGE_UNCONFIGURED';
       reason?: string;
       error: string;
-      refunded: true;
+      refunded: boolean;
     };
 
 export function decodeSketchDataUrl(url: string): Blob | null {
@@ -158,6 +158,8 @@ export async function runGuardedSketchGeneration(input: {
   payload: SketchGenerationPayload;
   editBlob?: Blob | null;
   signal?: AbortSignal;
+  preallocatedAssetId?: string;
+  onBeforeSave?: (assetId: string) => Promise<void> | void;
   onStageChange?: (stage: 'generating' | 'qa' | 'stamping', stageIndex: number) => Promise<void> | void;
   skipFinalizeOnFailure?: boolean;
 }): Promise<SketchGenerationOutcome> {
@@ -166,15 +168,21 @@ export async function runGuardedSketchGeneration(input: {
 
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
+    let refunded = false;
     if (!input.skipFinalizeOnFailure) {
-      await finalizeStudioAllowance(member, reservation, false);
+      try {
+        await finalizeStudioAllowance(member, reservation, false);
+        refunded = true;
+      } catch {
+        refunded = false;
+      }
     }
     return {
       ok: false,
       status: 503,
       code: 'IMAGE_UNCONFIGURED',
       error: 'Image studio service is not configured yet.',
-      refunded: true,
+      refunded,
     };
   }
 
@@ -284,25 +292,36 @@ export async function runGuardedSketchGeneration(input: {
     });
     if (releaseDecision.allowRelease === false) {
       const rejectReason = 'reason' in releaseDecision ? releaseDecision.reason : 'qa_failed';
+      let refunded = false;
       if (!input.skipFinalizeOnFailure) {
-        await finalizeStudioAllowance(member, reservation, false);
+        try {
+          await finalizeStudioAllowance(member, reservation, false);
+          refunded = true;
+        } catch {
+          refunded = false;
+        }
       }
       return {
         ok: false,
         status: 422,
         code: 'SKETCH_QA_REJECTED',
         reason: rejectReason,
-        refunded: true,
+        refunded,
         error: locale === 'zh-TW'
-          ? '本次手繪稿未通過結構邏輯審稿，系統未保存或寄出不合格圖檔，並已自動退回您的額度。請微調描述後重新繪製。'
-          : 'This sketch did not pass structural quality inspection. Nothing was saved or emailed, and your credit was refunded — please adjust your description slightly and try again.',
+          ? (refunded
+              ? '本次手繪稿未通過結構邏輯審稿，系統未保存或寄出不合格圖檔，並已自動退回您的額度。請微調描述後重新繪製。'
+              : '本次手繪稿未通過結構邏輯審稿，系統未保存或寄出不合格圖檔；額度退回正在背景重試中，請稍候再查看。')
+          : (refunded
+              ? 'This sketch did not pass structural quality inspection. Nothing was saved or emailed, and your credit was refunded — please adjust your description slightly and try again.'
+              : 'This sketch did not pass structural quality inspection. Nothing was saved or emailed; your credit refund is being retried automatically.'),
       };
     }
 
     await input.onStageChange?.('stamping', 3);
     finalBytes = await stampNovoraLetterheadOnSketch(finalBytes);
 
-    const assetId = randomUUID();
+    const assetId = input.preallocatedAssetId || randomUUID();
+    await input.onBeforeSave?.(assetId);
     const storagePath = await saveStudioAssetBytes({
       memberId: member.id,
       assetId,
@@ -391,23 +410,33 @@ export async function runGuardedSketchGeneration(input: {
       },
     };
   } catch {
+    let refunded = false;
     if (!allowanceSettled && !input.skipFinalizeOnFailure) {
-      await finalizeStudioAllowance(member, reservation, false);
+      try {
+        await finalizeStudioAllowance(member, reservation, false);
+        refunded = true;
+      } catch {
+        refunded = false;
+      }
     }
-    if (recordedSketchId) {
+    if (!allowanceSettled && recordedSketchId) {
       await deleteStudioSketchBestEffort(recordedSketchId);
     }
-    if (uploadedStoragePath) {
+    if (!allowanceSettled && uploadedStoragePath) {
       await deleteStudioAssetBestEffort(uploadedStoragePath);
     }
     return {
       ok: false,
       status: 502,
       code: 'GENERATION_FAILED',
-      refunded: true,
+      refunded,
       error: locale === 'zh-TW'
-        ? '手繪稿繪製失敗，額度已自動退回，請稍後再試。'
-        : 'Could not illustrate your sketch right now. Your allowance has been refunded — please try again.',
+        ? (refunded
+            ? '手繪稿繪製失敗，額度已自動退回，請稍後再試。'
+            : '手繪稿繪製失敗；額度退回正在背景重試中，請稍候再查看餘額。')
+        : (refunded
+            ? 'Could not illustrate your sketch right now. Your allowance has been refunded — please try again.'
+            : 'Could not illustrate your sketch right now; your credit refund is being retried automatically.'),
     };
   }
 }

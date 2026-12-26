@@ -11,6 +11,8 @@ import {
   insertStudioSketchJob,
   readTempJobReferenceBlob,
   reconcileStaleStudioJobsForMember,
+  recordJobPreparedAssetId,
+  recoverCompletedSketchForJob,
   saveTempJobReferenceBlob,
   serializeJobForClient,
   updateStudioSketchJobStage,
@@ -266,22 +268,31 @@ export async function POST(request: NextRequest) {
         payload,
         editBlob,
         skipFinalizeOnFailure: true,
+        onBeforeSave: async (assetId) => {
+          await recordJobPreparedAssetId(jobId, assetId);
+        },
         onStageChange: async (stage, stageIndex) => {
           await updateStudioSketchJobStage(jobId, stage, stageIndex);
         },
       });
       if (outcome.ok === true) {
-        await completeStudioSketchJob(jobId, outcome.data);
+        const savedOk = await completeStudioSketchJob(jobId, outcome.data);
+        if (!savedOk) {
+          console.error('[novora] job completed image save but status update deferred for recovery:', jobId, outcome.data.assetId);
+        }
       } else {
         const errCode = 'code' in outcome ? outcome.code : 'GENERATION_FAILED';
         const errMsg = 'error' in outcome ? outcome.error : 'Sketch generation failed.';
         await failStudioSketchJobAndRefundOnce(member, jobId, errCode, errMsg);
       }
     } catch {
-      const fallbackMsg = locale === 'zh-TW'
-        ? '背景繪製中斷，系統已自動退回額度，請重新嘗試。'
-        : 'Background sketch generation was interrupted. Your credit has been refunded automatically.';
-      await failStudioSketchJobAndRefundOnce(member, jobId, 'JOB_EXCEPTION', fallbackMsg);
+      const recovered = await recoverCompletedSketchForJob(member, inserted.job).catch(() => null);
+      if (!recovered) {
+        const fallbackMsg = locale === 'zh-TW'
+          ? '背景繪製中斷，系統已自動退回額度，請重新嘗試。'
+          : 'Background sketch generation was interrupted. Your credit has been refunded automatically.';
+        await failStudioSketchJobAndRefundOnce(member, jobId, 'JOB_EXCEPTION', fallbackMsg);
+      }
     } finally {
       await deleteTempJobReferenceBlob(tempRefStoragePath);
     }

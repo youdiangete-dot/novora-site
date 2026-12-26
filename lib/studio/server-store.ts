@@ -675,18 +675,24 @@ export async function finalizeStudioAllowance(
       if (root) root.freeRefinementsUsed = Math.max(0, root.freeRefinementsUsed - 1);
       return;
     }
-    const { data } = await db
+    const { data, error: readErr } = await db
       .from('novora_studio_sketches')
       .select('free_refinements_used')
       .eq('sketch_id', reservation.rootSketchId)
       .eq('member_id', member.id)
       .maybeSingle();
+    if (readErr) {
+      throw new Error('Unable to inspect refinement allowance for refund.');
+    }
     if (data) {
-      await db
+      const { error: updErr } = await db
         .from('novora_studio_sketches')
         .update({ free_refinements_used: Math.max(0, Number(data.free_refinements_used ?? 1) - 1) })
         .eq('sketch_id', reservation.rootSketchId)
         .eq('member_id', member.id);
+      if (updErr) {
+        throw new Error('Unable to refund free refinement allowance.');
+      }
     }
     return;
   }
