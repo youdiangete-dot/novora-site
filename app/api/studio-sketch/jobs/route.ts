@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, NextRequest, NextResponse } from 'next/server';
 import type { SketchBriefForGuard } from '../../../../lib/studio/sketch-guardrails';
 import {
@@ -11,7 +11,6 @@ import {
   insertStudioSketchJob,
   readTempJobReferenceBlob,
   reconcileStaleStudioJobsForMember,
-  recordJobPreparedAssetId,
   recoverCompletedSketchForJob,
   saveTempJobReferenceBlob,
   serializeJobForClient,
@@ -217,6 +216,7 @@ export async function POST(request: NextRequest) {
   };
 
   const jobId = `JOB-${randomBytes(8).toString('hex').toUpperCase()}`;
+  const preparedAssetId = randomUUID();
   const inlineRefBlob = !parentAssetId && typeof body.referenceImage === 'string'
     ? decodeSketchDataUrl(body.referenceImage)
     : null;
@@ -227,6 +227,7 @@ export async function POST(request: NextRequest) {
 
   const inserted = await insertStudioSketchJob({
     jobId,
+    preparedAssetId,
     memberId: member.id,
     idempotencyKey,
     locale,
@@ -268,9 +269,7 @@ export async function POST(request: NextRequest) {
         payload,
         editBlob,
         skipFinalizeOnFailure: true,
-        onBeforeSave: async (assetId) => {
-          await recordJobPreparedAssetId(jobId, assetId);
-        },
+        preallocatedAssetId: preparedAssetId,
         onStageChange: async (stage, stageIndex) => {
           await updateStudioSketchJobStage(jobId, stage, stageIndex);
         },

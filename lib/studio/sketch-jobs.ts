@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createSupabaseAdminClientOrNull } from '../server/supabase';
 import { isStudioPackSchemaMissingError } from './pack-store';
 import {
@@ -34,6 +34,7 @@ export type StudioSketchJobRecord = {
 };
 
 const STALE_JOB_TIMEOUT_MS = 210_000;
+const STAMPING_RECOVERY_DELAY_MS = 15_000;
 const ACTIVE_STATUSES: StudioSketchJobStatus[] = ['queued', 'generating', 'qa', 'stamping'];
 
 function sketchesBucket(): string {
@@ -66,6 +67,7 @@ export function createInMemorySketchJobStore(opts?: {
       reservation: StudioAllowanceReservation;
       requestPayload: SketchGenerationPayload;
       tempRefStoragePath?: string | null;
+      preparedAssetId?: string;
     }): { job: StudioSketchJobRecord; reused: boolean } {
       for (const existing of jobs.values()) {
         if (
@@ -77,6 +79,7 @@ export function createInMemorySketchJobStore(opts?: {
         }
       }
       const iso = new Date(nowFn()).toISOString();
+      const resultAssetId = input.preparedAssetId ?? randomUUID();
       const job: StudioSketchJobRecord = {
         jobId: makeJobId(),
         memberId: input.memberId,
@@ -87,7 +90,7 @@ export function createInMemorySketchJobStore(opts?: {
         reservation: input.reservation,
         requestPayload: input.requestPayload,
         tempRefStoragePath: input.tempRefStoragePath ?? null,
-        resultAssetId: null,
+        resultAssetId,
         result: null,
         errorCode: null,
         errorMessage: null,
@@ -130,6 +133,10 @@ export function createInMemorySketchJobStore(opts?: {
     async failAndRefundOnce(jobId: string, errorCode: string, errorMessage: string): Promise<boolean> {
       const job = jobs.get(jobId);
       if (!job || !isActiveJobStatus(job.status)) return false;
+      // Never fail or refund a job whose preallocated sketch was already saved.
+      if (job.resultAssetId && (await this.tryRecoverSavedSketch(job))) {
+        return false;
+      }
       const iso = new Date(nowFn()).toISOString();
       // Two-phase refund: persist failed with refunded=false FIRST, flip refunded=true ONLY if onRefund succeeds.
       job.status = 'failed';
@@ -171,7 +178,12 @@ export function createInMemorySketchJobStore(opts?: {
     async getForMember(memberId: string, jobId: string): Promise<StudioSketchJobRecord | null> {
       const job = jobs.get(jobId);
       if (!job || job.memberId !== memberId) return null;
-      if (isActiveJobStatus(job.status) && nowFn() - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
+      const ageMs = nowFn() - Date.parse(job.updatedAt);
+      if (job.status === 'stamping' && ageMs > STAMPING_RECOVERY_DELAY_MS) {
+        const recovered = await this.tryRecoverSavedSketch(job);
+        if (recovered) return { ...job };
+      }
+      if (isActiveJobStatus(job.status) && ageMs > STALE_JOB_TIMEOUT_MS) {
         const recovered = await this.tryRecoverSavedSketch(job);
         if (!recovered) {
           await this.failAndRefundOnce(
@@ -279,6 +291,7 @@ export async function findExistingStudioJobByKey(
 
 export async function insertStudioSketchJob(input: {
   jobId?: string;
+  preparedAssetId?: string;
   memberId: string;
   idempotencyKey: string;
   locale: 'en' | 'zh-TW';
@@ -291,6 +304,7 @@ export async function insertStudioSketchJob(input: {
     return { code: 'STUDIO_JOBS_SCHEMA_PENDING' };
   }
   const jobId = input.jobId ?? makeJobId();
+  const resultAssetId = input.preparedAssetId ?? randomUUID();
   const { data, error } = await db
     .from('novora_studio_sketch_jobs')
     .insert({
@@ -304,6 +318,7 @@ export async function insertStudioSketchJob(input: {
       reservation_json: input.reservation,
       request_payload_json: input.requestPayload,
       temp_ref_storage_path: input.tempRefStoragePath ?? null,
+      result_asset_id: resultAssetId,
     })
     .select('*')
     .single();
@@ -453,6 +468,20 @@ export async function failStudioSketchJobAndRefundOnce(
 ): Promise<boolean> {
   const db = createSupabaseAdminClientOrNull();
   if (!db) return false;
+  // Never fail or refund a job whose preallocated sketch was already saved.
+  const { data: currentRow } = await db
+    .from('novora_studio_sketch_jobs')
+    .select('*')
+    .eq('job_id', jobId)
+    .eq('member_id', member.id)
+    .in('status', ACTIVE_STATUSES)
+    .maybeSingle();
+  if (!currentRow) return false;
+  const currentJob = mapJobRow(currentRow as Record<string, unknown>);
+  if (currentJob.resultAssetId) {
+    const recovered = await recoverCompletedSketchForJob(member, currentJob);
+    if (recovered) return false;
+  }
   const iso = new Date().toISOString();
   // Two-phase honest refund: mark failed with refunded=false FIRST; only set refunded=true after refund succeeds!
   const { data, error } = await db
@@ -533,7 +562,12 @@ export async function getStudioSketchJobForMember(
     .maybeSingle();
   if (error || !data) return null;
   const job = mapJobRow(data as Record<string, unknown>);
-  if (isActiveJobStatus(job.status) && Date.now() - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
+  const ageMs = Date.now() - Date.parse(job.updatedAt);
+  if (job.status === 'stamping' && ageMs > STAMPING_RECOVERY_DELAY_MS) {
+    const recovered = await recoverCompletedSketchForJob(member, job);
+    if (recovered) return recovered;
+  }
+  if (isActiveJobStatus(job.status) && ageMs > STALE_JOB_TIMEOUT_MS) {
     const recovered = await recoverCompletedSketchForJob(member, job);
     if (recovered) return recovered;
     const msg = job.locale === 'zh-TW'
