@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { SketchBriefForGuard } from '../../../lib/studio/sketch-guardrails';
 import { decodeSketchDataUrl, runGuardedSketchGeneration } from '../../../lib/studio/sketch-pipeline';
+import { reconcileStaleStudioJobsForMember } from '../../../lib/studio/sketch-jobs';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import {
   checkStudioSchemaReady,
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
 
   let reservation;
   try {
+    await reconcileStaleStudioJobsForMember(member).catch(() => 0);
     reservation = await reserveStudioAllowance(member, { isRefinement, parentAssetId });
   } catch (err) {
     if (err instanceof StudioQuotaError) {

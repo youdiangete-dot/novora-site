@@ -137,6 +137,26 @@ export function createInMemorySketchJobStore(opts?: {
       }
       return { ...job };
     },
+
+    async reconcileAllStale(): Promise<{ scanned: number; refunded: number }> {
+      let scanned = 0;
+      let refunded = 0;
+      const now = nowFn();
+      for (const job of jobs.values()) {
+        if (isActiveJobStatus(job.status) && now - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
+          scanned += 1;
+          const ok = await this.failAndRefundOnce(
+            job.jobId,
+            'JOB_TIMEOUT',
+            job.locale === 'zh-TW'
+              ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
+              : 'Sketch generation timed out. Your credit has been refunded automatically.',
+          );
+          if (ok) refunded += 1;
+        }
+      }
+      return { scanned, refunded };
+    },
   };
 }
 
@@ -362,6 +382,76 @@ export async function findLatestActiveStudioSketchJob(
   if (error || !data) return null;
   const job = mapJobRow(data as Record<string, unknown>);
   return getStudioSketchJobForMember(member, job.jobId);
+}
+
+export async function reconcileStaleStudioJobsForMember(
+  member: VerifiedStudioMember,
+  limit = 10,
+): Promise<number> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return 0;
+  const cutoff = new Date(Date.now() - STALE_JOB_TIMEOUT_MS).toISOString();
+  try {
+    const { data, error } = await db
+      .from('novora_studio_sketch_jobs')
+      .select('job_id, locale, temp_ref_storage_path')
+      .eq('member_id', member.id)
+      .in('status', ACTIVE_STATUSES)
+      .lt('updated_at', cutoff)
+      .limit(Math.max(1, Math.min(25, limit)));
+    if (error || !data?.length) return 0;
+    let refunded = 0;
+    for (const row of data) {
+      const msg = row.locale === 'zh-TW'
+        ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
+        : 'Sketch generation timed out. Your credit has been refunded automatically.';
+      const changed = await failStudioSketchJobAndRefundOnce(member, String(row.job_id), 'JOB_TIMEOUT', msg);
+      if (changed) {
+        refunded += 1;
+        await deleteTempJobReferenceBlob(row.temp_ref_storage_path ? String(row.temp_ref_storage_path) : null);
+      }
+    }
+    return refunded;
+  } catch {
+    return 0;
+  }
+}
+
+export async function reconcileAllStaleStudioJobs(
+  limit = 50,
+): Promise<{ scanned: number; refunded: number }> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return { scanned: 0, refunded: 0 };
+  const cutoff = new Date(Date.now() - STALE_JOB_TIMEOUT_MS).toISOString();
+  try {
+    const { data, error } = await db
+      .from('novora_studio_sketch_jobs')
+      .select('job_id, member_id, locale, temp_ref_storage_path')
+      .in('status', ACTIVE_STATUSES)
+      .lt('updated_at', cutoff)
+      .order('updated_at', { ascending: true })
+      .limit(Math.max(1, Math.min(100, limit)));
+    if (error || !data?.length) return { scanned: 0, refunded: 0 };
+    let refunded = 0;
+    for (const row of data) {
+      const msg = row.locale === 'zh-TW'
+        ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
+        : 'Sketch generation timed out. Your credit has been refunded automatically.';
+      const changed = await failStudioSketchJobAndRefundOnce(
+        { id: String(row.member_id), email: '' },
+        String(row.job_id),
+        'JOB_TIMEOUT',
+        msg,
+      );
+      if (changed) {
+        refunded += 1;
+        await deleteTempJobReferenceBlob(row.temp_ref_storage_path ? String(row.temp_ref_storage_path) : null);
+      }
+    }
+    return { scanned: data.length, refunded };
+  } catch {
+    return { scanned: 0, refunded: 0 };
+  }
 }
 
 export async function saveTempJobReferenceBlob(
