@@ -12,6 +12,7 @@ import {
   readStudioMemberPaidCredits,
   readStudioMemberTrialStatus,
 } from '../../lib/studio/server-store';
+import { reconcileStaleStudioJobsForMember } from '../../lib/studio/sketch-jobs';
 import type { StudioFreeTrialStatus } from '../../lib/studio/trial-policy';
 import { findStyleArchetype, STYLE_ARCHETYPES } from '../../lib/studio/style-archetypes';
 
@@ -87,6 +88,7 @@ export default async function StudioPage({
         memberId = member.id;
         memberEmail = member.email;
         unlimitedTest = isStudioOwnerTestMember(member.email);
+        await reconcileStaleStudioJobsForMember(member).catch(() => 0);
         const [status, paidCredits, saved] = await Promise.all([
           readStudioMemberTrialStatus(member),
           readStudioMemberPaidCredits(member.id),

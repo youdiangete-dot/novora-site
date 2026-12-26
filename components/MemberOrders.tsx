@@ -3,7 +3,18 @@ import { useI18n } from "../lib/i18n/client";
 import { localizePath } from "../lib/i18n/routing";
 import { useEffect, useState } from "react";
 
-type Order = { reference: string; designReference?: string; amountMinor: number; currency: string; createdAt: string; state: string };
+type Order = {
+  reference: string;
+  designReference?: string;
+  sku?: string;
+  unitsGranted?: number;
+  unitsRemaining?: number;
+  amountMinor: number;
+  currency: string;
+  createdAt: string;
+  paidAt?: string | null;
+  state: string;
+};
 type Orders = { jewelry: Order[]; credits: Order[] };
 
 export default function MemberOrders() {
@@ -47,11 +58,26 @@ export default function MemberOrders() {
               {credit
                 ? o.state === "credited"
                   ? t("款項與次數已確認", "Payment and credits confirmed")
-                  : t("尚未確認付款，未入帳", "Payment not confirmed; no credits added")
+                  : o.state === "refunded"
+                    ? t("已退款", "Refunded")
+                    : t("尚未確認付款，未入帳", "Payment not confirmed; no credits added")
                 : o.state === "paid"
                   ? t("已確認付款；後續工序請聯絡客服", "Payment confirmed; contact support for next steps")
                   : t("付款狀態待確認", "Payment status pending")}
             </p>
+            {credit && typeof o.unitsGranted === "number" && (
+              <p style={{ margin: "0.2rem 0", fontSize: "0.86rem", color: "#554e45" }}>
+                {typeof o.unitsRemaining === "number"
+                  ? t(
+                      `方案：${o.unitsGranted} 次手繪（剩餘 ${o.unitsRemaining} 次）`,
+                      `Pack: ${o.unitsGranted} ${o.unitsGranted === 1 ? "sketch" : "sketches"} (${o.unitsRemaining} remaining)`,
+                    )
+                  : t(
+                      `方案：${o.unitsGranted} 次手繪`,
+                      `Pack: ${o.unitsGranted} ${o.unitsGranted === 1 ? "sketch" : "sketches"}`,
+                    )}
+              </p>
+            )}
             <p style={{ margin: "0.2rem 0", fontSize: "0.88rem", color: "#4f483e" }}>
               {t("金額：", "Amount: ")}
               {o.currency} {(o.amountMinor / (o.currency === "JPY" ? 1 : o.currency === "KWD" ? 1000 : 100)).toLocaleString(locale, { minimumFractionDigits: 0, maximumFractionDigits: o.currency === "KWD" ? 3 : 2 })}

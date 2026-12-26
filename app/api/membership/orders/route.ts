@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MEMBER_SESSION,membershipEmailAllowed,verifyMemberToken } from "../../../../lib/server/membership-session";
 import { createSupabaseAdminClientOrNull } from "../../../../lib/server/supabase";
+import { listMemberStudioPackOrders } from "../../../../lib/studio/pack-store";
+import { resolveStudioPaidCreditEnvironment } from "../../../../lib/studio/paid-credit";
 
 export const dynamic="force-dynamic";
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store","Vary":"Cookie"}});
@@ -60,8 +62,35 @@ export async function GET(request:NextRequest){
         }
       }
     }
-    // The controlled design-credit ledger is separate from jewelry orders.
-    let credits:object[]=[];
+    // Merge persistent repeatable Studio Pack orders with legacy controlled design-credit orders.
+    type CreditOrderRow = {
+      reference: string;
+      sku?: string;
+      unitsGranted?: number;
+      unitsRemaining?: number;
+      amountMinor: number;
+      currency: string;
+      createdAt: string;
+      paidAt?: string | null;
+      state: string;
+    };
+    const credits: CreditOrderRow[] = [];
+    const env = resolveStudioPaidCreditEnvironment();
+    const packOrders = await listMemberStudioPackOrders(member.id, 100);
+    for (const o of packOrders) {
+      if (o.environment !== env) continue;
+      credits.push({
+        reference: o.merchantOrderRef || o.orderId,
+        sku: o.sku,
+        unitsGranted: o.unitsGranted,
+        unitsRemaining: Math.max(0, o.unitsGranted - o.unitsUsed - o.unitsReserved),
+        amountMinor: o.amountMinor,
+        currency: o.currency,
+        createdAt: o.createdAt,
+        paidAt: o.paidAt,
+        state: o.status === "paid" ? "credited" : o.status === "refunded" ? "refunded" : "unconfirmed",
+      });
+    }
     if(process.env.VERCEL_ENV==="production"&&process.env.NOVORA_DESIGN_CREDIT_CONTROLLED_ENABLED==="true"){
       const orders=await db.from("novora_credit_order").select("id,sku,amount_minor,currency,created_at")
         .eq("member_id",member.id).eq("environment","production").order("created_at",{ascending:false}).limit(100);
@@ -69,9 +98,21 @@ export async function GET(request:NextRequest){
       if(orders.data?.length){
         const grants=await db.from("novora_credit_grant").select("order_id,units").eq("environment","production").in("order_id",orders.data.map(o=>o.id));
         if(grants.error)return reply({error:"Orders unavailable."},503);
-        credits=orders.data.map(o=>({reference:o.id,amountMinor:o.amount_minor,currency:o.currency,createdAt:o.created_at,state:grants.data?.some(g=>g.order_id===o.id&&g.units===1)?"credited":"unconfirmed"}));
+        for(const o of orders.data){
+          const grant=grants.data?.find(g=>g.order_id===o.id&&Number(g.units)>0);
+          credits.push({
+            reference:o.id,
+            sku:typeof o.sku==="string"?o.sku:undefined,
+            unitsGranted:grant?Number(grant.units):undefined,
+            amountMinor:o.amount_minor,
+            currency:o.currency,
+            createdAt:o.created_at,
+            state:grant?"credited":"unconfirmed",
+          });
+        }
       }
     }
+    credits.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
     return reply({jewelry,credits});
   }catch{return reply({error:"Orders unavailable."},503);}
 }

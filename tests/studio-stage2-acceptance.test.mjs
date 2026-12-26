@@ -395,3 +395,63 @@ test('Scenario 3 (Cross-account isolation & concurrency): no cross-member read, 
   assert.ok(sqlSrc.includes('drop index if exists public.novora_credit_attempt_active_order;'));
   assert.ok(sqlSrc.includes('novora_studio_pack_orders') && sqlSrc.includes('novora_studio_sketch_jobs'));
 });
+
+test('GPT audit fixes: persistent studio pack orders in MemberOrders and abandoned-job server-wide refund sweeper', async () => {
+  let clock = 5_000_000;
+  const refundedIds = [];
+  const jobs = createInMemorySketchJobStore({
+    now: () => clock,
+    onRefund: (job) => { refundedIds.push(job.jobId); },
+  });
+  const m1 = randomUUID();
+  const m2 = randomUUID();
+  const j1 = jobs.createOrReuse({
+    memberId: m1,
+    idempotencyKey: 'abandoned-m1',
+    locale: 'zh-TW',
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o1', usageId: 'u1', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Ring 1', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  const j2 = jobs.createOrReuse({
+    memberId: m2,
+    idempotencyKey: 'abandoned-m2',
+    locale: 'en',
+    reservation: { kind: 'daily_free', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, attemptId: 'a2', usedFreeToday: true },
+    requestPayload: { locale: 'en', brief: { title: 'Ring 2', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+
+  // Before timeout: sweeper refunds nothing.
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0 });
+
+  // After crash/abandonment (>210s) with NEITHER member reopening the page: sweeper refunds BOTH strictly once.
+  clock += 220_000;
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 2, refunded: 2 });
+  assert.deepEqual(refundedIds.sort(), [j1.jobId, j2.jobId].sort());
+
+  // Re-running sweeper is strictly idempotent (zero double refund).
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0 });
+  assert.equal(refundedIds.length, 2);
+
+  // Verify source invariants across orders API, MemberOrders UI, entry hooks, and daily Vercel Cron.
+  const ordersApi = readFileSync(new URL('../app/api/membership/orders/route.ts', import.meta.url), 'utf8');
+  assert.ok(ordersApi.includes('listMemberStudioPackOrders') && ordersApi.includes('unitsGranted') && ordersApi.includes('unitsRemaining'));
+  assert.ok(!ordersApi.includes('g.units===1'));
+
+  const ordersUi = readFileSync(new URL('../components/MemberOrders.tsx', import.meta.url), 'utf8');
+  assert.ok(ordersUi.includes('unitsGranted') && ordersUi.includes('unitsRemaining') && ordersUi.includes('refunded'));
+
+  for (const rel of [
+    '../app/api/membership/route.ts',
+    '../app/studio/page.tsx',
+    '../app/api/studio-sketch/route.ts',
+    '../app/api/studio-sketch/jobs/route.ts',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(src.includes('reconcileStaleStudioJobsForMember('), `${rel} must reconcile stale jobs before allowance checks/reservations`);
+  }
+
+  const cronRoute = readFileSync(new URL('../app/api/cron/reconcile-studio-jobs/route.ts', import.meta.url), 'utf8');
+  assert.ok(cronRoute.includes('reconcileAllStaleStudioJobs') && cronRoute.includes('CRON_SECRET'));
+  const vercelCfg = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.ok(Array.isArray(vercelCfg.crons) && vercelCfg.crons.some((c) => c.path === '/api/cron/reconcile-studio-jobs' && c.schedule === '0 4 * * *'));
+});

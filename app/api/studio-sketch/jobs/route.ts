@@ -10,6 +10,7 @@ import {
   findLatestActiveStudioSketchJob,
   insertStudioSketchJob,
   readTempJobReferenceBlob,
+  reconcileStaleStudioJobsForMember,
   saveTempJobReferenceBlob,
   serializeJobForClient,
   updateStudioSketchJobStage,
@@ -164,6 +165,7 @@ export async function POST(request: NextRequest) {
 
   let reservation;
   try {
+    await reconcileStaleStudioJobsForMember(member).catch(() => 0);
     reservation = await reserveStudioAllowance(member, { isRefinement, parentAssetId });
   } catch (err) {
     if (err instanceof StudioQuotaError) {

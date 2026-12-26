@@ -8,6 +8,7 @@ const reply = (body: object, status = 200) =>
 import { readDesignCreditMpgSettings } from "../../../lib/server/design-credit-mpg-config";
 import { createSupabaseAdminClientOrNull } from "../../../lib/server/supabase";
 import { readStudioMemberPaidCredits, readStudioMemberTrialStatus } from "../../../lib/studio/server-store";
+import { reconcileStaleStudioJobsForMember } from "../../../lib/studio/sketch-jobs";
 import { isStudioPackCheckoutEnabled, isStudioPackMemberAllowed } from "../../../lib/studio/pack-catalog";
 import { isStudioPaidCreditConsumeEnabled } from "../../../lib/studio/paid-credit";
 const sessionCookie = { path: "/", secure: true, httpOnly: true, sameSite: "lax" } as const;
@@ -20,6 +21,7 @@ export async function GET(request: NextRequest) {
   try {
     const member = await verifyMemberToken(token);
     if (!member || !membershipEmailAllowed(member.email)) return reply({enabled:true, authenticated:false});
+    await reconcileStaleStudioJobsForMember(member).catch(() => 0);
     const db = createSupabaseAdminClientOrNull();
     const profile: { name?: string; phone?: string; country?: string } = {};
     let unlimitedTest=false;
