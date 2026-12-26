@@ -25,11 +25,6 @@ function isAuthorizedCron(request: Request): boolean {
     return true;
   }
 
-  // Vercel automatically sets x-vercel-cron: 1 on scheduled cron invocations and strips spoofed headers.
-  if (request.headers.get('x-vercel-cron') === '1' && !cronSecret) {
-    return true;
-  }
-
   return false;
 }
 

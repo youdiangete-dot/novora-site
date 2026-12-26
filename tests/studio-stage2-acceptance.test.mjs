@@ -37,7 +37,12 @@ registerHooks({
       if (key === './server-store') {
         return {
           format: 'module',
-          source: 'export async function finalizeStudioAllowance() {}',
+          source: `
+            export async function finalizeStudioAllowance() {}
+            export async function findStudioSketchByAsset() { return null; }
+            export async function readStudioMemberTrialStatus() { return null; }
+            export async function readStudioMemberPaidCredits() { return { available: 0, usable: false }; }
+          `,
           shortCircuit: true,
         };
       }
@@ -48,7 +53,7 @@ registerHooks({
 });
 
 const { findStudioPackSku, isStudioPackMemberAllowed } = await import('../lib/studio/pack-catalog.ts');
-const { createNewebPayPackAdapter } = await import('../lib/studio/newebpay-pack.ts');
+const { createNewebPayPackAdapter, readNewebPayPackSettings } = await import('../lib/studio/newebpay-pack.ts');
 const { createInMemoryStudioPackLedger } = await import('../lib/studio/pack-store.ts');
 const { createInMemorySketchJobStore } = await import('../lib/studio/sketch-jobs.ts');
 
@@ -421,15 +426,15 @@ test('GPT audit fixes: persistent studio pack orders in MemberOrders and abandon
   }).job;
 
   // Before timeout: sweeper refunds nothing.
-  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0 });
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0, recovered: 0 });
 
   // After crash/abandonment (>210s) with NEITHER member reopening the page: sweeper refunds BOTH strictly once.
   clock += 220_000;
-  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 2, refunded: 2 });
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 2, refunded: 2, recovered: 0 });
   assert.deepEqual(refundedIds.sort(), [j1.jobId, j2.jobId].sort());
 
   // Re-running sweeper is strictly idempotent (zero double refund).
-  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0 });
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0, recovered: 0 });
   assert.equal(refundedIds.length, 2);
 
   // Verify source invariants across orders API, MemberOrders UI, entry hooks, and daily Vercel Cron.
@@ -452,6 +457,83 @@ test('GPT audit fixes: persistent studio pack orders in MemberOrders and abandon
 
   const cronRoute = readFileSync(new URL('../app/api/cron/reconcile-studio-jobs/route.ts', import.meta.url), 'utf8');
   assert.ok(cronRoute.includes('reconcileAllStaleStudioJobs') && cronRoute.includes('CRON_SECRET'));
+  assert.ok(!cronRoute.includes('x-vercel-cron'));
   const vercelCfg = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
   assert.ok(Array.isArray(vercelCfg.crons) && vercelCfg.crons.some((c) => c.path === '/api/cron/reconcile-studio-jobs' && c.schedule === '0 4 * * *'));
+});
+
+test('Stage 2 final hardening: two-phase honest refund retry, saved-sketch crash recovery, retry idempotency, notify decouple', async () => {
+  // 1) Two-phase honest refund: transient refund failure keeps refunded=false; next sweeper run completes refund once.
+  let clock = 10_000;
+  let shouldFailRefund = true;
+  let successfulRefunds = 0;
+  const savedSketches = new Map();
+  const jobs = createInMemorySketchJobStore({
+    now: () => clock,
+    onRefund: () => {
+      if (shouldFailRefund) throw new Error('transient DB refund failure');
+      successfulRefunds += 1;
+    },
+    findSavedSketch: (memberId, assetId) => savedSketches.get(`${memberId}:${assetId}`) ?? null,
+  });
+  const member = randomUUID();
+  const jFail = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'refund-retry-key',
+    locale: 'zh-TW',
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o1', usageId: 'u1', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+
+  const firstAttempt = await jobs.failAndRefundOnce(jFail.jobId, 'GEN_FAIL', 'failed');
+  assert.equal(firstAttempt, false);
+  const afterFail = jobs.jobs.get(jFail.jobId);
+  assert.equal(afterFail.status, 'failed');
+  assert.equal(afterFail.refunded, false);
+  assert.equal(successfulRefunds, 0);
+
+  // Refund DB recovers; sweeper retries and marks refunded=true exactly once.
+  shouldFailRefund = false;
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 1, refunded: 1, recovered: 0 });
+  assert.equal(jobs.jobs.get(jFail.jobId).refunded, true);
+  assert.equal(successfulRefunds, 1);
+  assert.deepEqual(await jobs.reconcileAllStale(), { scanned: 0, refunded: 0, recovered: 0 });
+  assert.equal(successfulRefunds, 1);
+
+  // 2) Saved-sketch recovery: if image was saved before status update crashed, stale sweeper delivers sketch instead of failing!
+  const assetId = randomUUID();
+  const jRecover = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'recover-saved-key',
+    locale: 'zh-TW',
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o2', usageId: 'u2', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Saved Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  jobs.setPreparedAssetId(jRecover.jobId, assetId);
+  savedSketches.set(`${member}:${assetId}`, { sketchId: 'SKT-RECOVERED', rootSketchId: 'SKT-RECOVERED', assetId, assetUrl: `/api/studio-assets/${assetId}` });
+  clock += 220_000;
+  const recSweep = await jobs.reconcileAllStale();
+  assert.deepEqual(recSweep, { scanned: 1, refunded: 0, recovered: 1 });
+  const recoveredJob = jobs.jobs.get(jRecover.jobId);
+  assert.equal(recoveredJob.status, 'completed');
+  assert.equal(recoveredJob.result.sketchId, 'SKT-RECOVERED');
+
+  // 3) NewebPay NotifyURL settings remain readable when new checkout switch is paused.
+  const baseEnv = {
+    NOVORA_STUDIO_PACK_CHECKOUT_ENABLED: 'false',
+    NOVORA_MPG_MERCHANT: TEST_MERCHANT,
+    NOVORA_MPG_HASHKEY: TEST_KEY,
+    NOVORA_MPG_HASHIV: TEST_IV,
+    NOVORA_MPG_SHOP_ORIGIN: 'https://www.novora.design',
+    NOVORA_MPG_CALLBACK_ORIGIN: 'https://www.novora.design',
+  };
+  assert.equal(readNewebPayPackSettings(baseEnv), null);
+  assert.ok(readNewebPayPackSettings(baseEnv, { requireCheckoutEnabled: false }));
+
+  // 4) Client persists idempotencyKey in sessionStorage and never wipes it on transient network/5xx error.
+  const wsSrc = readFileSync(new URL('../components/StudioWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(wsSrc.includes('novora_studio_pending_idem_v1:') && wsSrc.includes('resolvePendingIdempotencyKey(drawFingerprint)'));
+  const catchSection = wsSrc.slice(wsSrc.indexOf('} catch (err) {'), wsSrc.indexOf('} finally {'));
+  assert.ok(!catchSection.includes('clearPendingIdempotencyKey()'));
+  assert.ok(!catchSection.includes('pendingIdemKeyRef.current = null'));
 });

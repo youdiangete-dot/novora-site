@@ -1,7 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { createSupabaseAdminClientOrNull } from '../server/supabase';
 import { isStudioPackSchemaMissingError } from './pack-store';
-import { finalizeStudioAllowance, type StudioAllowanceReservation, type VerifiedStudioMember } from './server-store';
+import {
+  finalizeStudioAllowance,
+  findStudioSketchByAsset,
+  readStudioMemberPaidCredits,
+  readStudioMemberTrialStatus,
+  type StudioAllowanceReservation,
+  type VerifiedStudioMember,
+} from './server-store';
 import type { SketchGenerationPayload, SketchGenerationResult } from './sketch-pipeline';
 
 export type StudioSketchJobStatus = 'queued' | 'generating' | 'qa' | 'stamping' | 'completed' | 'failed';
@@ -16,6 +23,7 @@ export type StudioSketchJobRecord = {
   reservation: StudioAllowanceReservation;
   requestPayload: SketchGenerationPayload;
   tempRefStoragePath: string | null;
+  resultAssetId: string | null;
   result: SketchGenerationResult | null;
   errorCode: string | null;
   errorMessage: string | null;
@@ -43,6 +51,7 @@ export function isActiveJobStatus(status: StudioSketchJobStatus): boolean {
 /** Pure in-memory job manager for zero-cost acceptance testing of idempotency, timeout recovery & isolation. */
 export function createInMemorySketchJobStore(opts?: {
   onRefund?: (job: StudioSketchJobRecord) => Promise<void> | void;
+  findSavedSketch?: (memberId: string, assetId: string) => Promise<SketchGenerationResult | null> | SketchGenerationResult | null;
   now?: () => number;
 }) {
   const jobs = new Map<string, StudioSketchJobRecord>();
@@ -78,6 +87,7 @@ export function createInMemorySketchJobStore(opts?: {
         reservation: input.reservation,
         requestPayload: input.requestPayload,
         tempRefStoragePath: input.tempRefStoragePath ?? null,
+        resultAssetId: null,
         result: null,
         errorCode: null,
         errorMessage: null,
@@ -98,12 +108,20 @@ export function createInMemorySketchJobStore(opts?: {
       job.updatedAt = new Date(nowFn()).toISOString();
     },
 
+    setPreparedAssetId(jobId: string, assetId: string) {
+      const job = jobs.get(jobId);
+      if (!job || !isActiveJobStatus(job.status)) return;
+      job.resultAssetId = assetId;
+      job.updatedAt = new Date(nowFn()).toISOString();
+    },
+
     complete(jobId: string, result: SketchGenerationResult) {
       const job = jobs.get(jobId);
       if (!job || !isActiveJobStatus(job.status)) return;
       const iso = new Date(nowFn()).toISOString();
       job.status = 'completed';
       job.stageIndex = 3;
+      job.resultAssetId = result.assetId;
       job.result = result;
       job.updatedAt = iso;
       job.completedAt = iso;
@@ -113,13 +131,40 @@ export function createInMemorySketchJobStore(opts?: {
       const job = jobs.get(jobId);
       if (!job || !isActiveJobStatus(job.status)) return false;
       const iso = new Date(nowFn()).toISOString();
+      // Two-phase refund: persist failed with refunded=false FIRST, flip refunded=true ONLY if onRefund succeeds.
       job.status = 'failed';
       job.errorCode = errorCode;
       job.errorMessage = errorMessage;
-      job.refunded = true;
+      job.refunded = false;
       job.updatedAt = iso;
       job.completedAt = iso;
-      await opts?.onRefund?.({ ...job });
+      try {
+        await opts?.onRefund?.({ ...job });
+        job.refunded = true;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async retryPendingRefund(jobId: string): Promise<boolean> {
+      const job = jobs.get(jobId);
+      if (!job || job.status !== 'failed' || job.refunded) return false;
+      try {
+        await opts?.onRefund?.({ ...job });
+        job.refunded = true;
+        job.updatedAt = new Date(nowFn()).toISOString();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async tryRecoverSavedSketch(job: StudioSketchJobRecord): Promise<boolean> {
+      if (!job.resultAssetId || !opts?.findSavedSketch) return false;
+      const saved = await opts.findSavedSketch(job.memberId, job.resultAssetId);
+      if (!saved) return false;
+      this.complete(job.jobId, saved);
       return true;
     },
 
@@ -127,24 +172,35 @@ export function createInMemorySketchJobStore(opts?: {
       const job = jobs.get(jobId);
       if (!job || job.memberId !== memberId) return null;
       if (isActiveJobStatus(job.status) && nowFn() - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
-        await this.failAndRefundOnce(
-          jobId,
-          'JOB_TIMEOUT',
-          job.locale === 'zh-TW'
-            ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
-            : 'Sketch generation timed out. Your credit has been refunded automatically.',
-        );
+        const recovered = await this.tryRecoverSavedSketch(job);
+        if (!recovered) {
+          await this.failAndRefundOnce(
+            jobId,
+            'JOB_TIMEOUT',
+            job.locale === 'zh-TW'
+              ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
+              : 'Sketch generation timed out. Your credit has been refunded automatically.',
+          );
+        }
+      } else if (job.status === 'failed' && !job.refunded) {
+        await this.retryPendingRefund(jobId);
       }
       return { ...job };
     },
 
-    async reconcileAllStale(): Promise<{ scanned: number; refunded: number }> {
+    async reconcileAllStale(): Promise<{ scanned: number; refunded: number; recovered: number }> {
       let scanned = 0;
       let refunded = 0;
+      let recovered = 0;
       const now = nowFn();
       for (const job of jobs.values()) {
         if (isActiveJobStatus(job.status) && now - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
           scanned += 1;
+          const gotSketch = await this.tryRecoverSavedSketch(job);
+          if (gotSketch) {
+            recovered += 1;
+            continue;
+          }
           const ok = await this.failAndRefundOnce(
             job.jobId,
             'JOB_TIMEOUT',
@@ -153,9 +209,13 @@ export function createInMemorySketchJobStore(opts?: {
               : 'Sketch generation timed out. Your credit has been refunded automatically.',
           );
           if (ok) refunded += 1;
+        } else if (job.status === 'failed' && !job.refunded) {
+          scanned += 1;
+          const ok = await this.retryPendingRefund(job.jobId);
+          if (ok) refunded += 1;
         }
       }
-      return { scanned, refunded };
+      return { scanned, refunded, recovered };
     },
   };
 }
@@ -171,6 +231,7 @@ function mapJobRow(row: Record<string, unknown>): StudioSketchJobRecord {
     reservation: row.reservation_json as StudioAllowanceReservation,
     requestPayload: row.request_payload_json as SketchGenerationPayload,
     tempRefStoragePath: row.temp_ref_storage_path ? String(row.temp_ref_storage_path) : null,
+    resultAssetId: row.result_asset_id ? String(row.result_asset_id) : null,
     result: (row.result_payload_json as SketchGenerationResult | null) ?? null,
     errorCode: row.error_code ? String(row.error_code) : null,
     errorMessage: row.error_message ? String(row.error_message) : null,
@@ -280,26 +341,108 @@ export async function updateStudioSketchJobStage(
   }
 }
 
+export async function recordJobPreparedAssetId(jobId: string, assetId: string): Promise<void> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return;
+  try {
+    await db
+      .from('novora_studio_sketch_jobs')
+      .update({
+        result_asset_id: assetId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('job_id', jobId)
+      .in('status', ACTIVE_STATUSES);
+  } catch {
+    // Best-effort checkpoint prior to storage save.
+  }
+}
+
 export async function completeStudioSketchJob(
   jobId: string,
   result: SketchGenerationResult,
-): Promise<void> {
+): Promise<boolean> {
   const db = createSupabaseAdminClientOrNull();
-  if (!db) return;
-  const iso = new Date().toISOString();
-  await db
-    .from('novora_studio_sketch_jobs')
-    .update({
-      status: 'completed',
-      stage_index: 3,
-      result_sketch_id: result.sketchId,
-      result_asset_id: result.assetId,
-      result_payload_json: result,
-      updated_at: iso,
-      completed_at: iso,
-    })
-    .eq('job_id', jobId)
-    .in('status', ACTIVE_STATUSES);
+  if (!db) return false;
+  const delays = [0, 250, 700, 1500];
+  for (const delayMs of delays) {
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    try {
+      const iso = new Date().toISOString();
+      const { error } = await db
+        .from('novora_studio_sketch_jobs')
+        .update({
+          status: 'completed',
+          stage_index: 3,
+          result_sketch_id: result.sketchId,
+          result_asset_id: result.assetId,
+          result_payload_json: result,
+          updated_at: iso,
+          completed_at: iso,
+        })
+        .eq('job_id', jobId)
+        .in('status', ACTIVE_STATUSES);
+      if (!error) return true;
+    } catch {
+      // Retry transiently.
+    }
+  }
+  console.error('[novora] completeStudioSketchJob exhausted retries for job:', jobId);
+  return false;
+}
+
+export async function recoverCompletedSketchForJob(
+  member: VerifiedStudioMember,
+  job: StudioSketchJobRecord,
+): Promise<StudioSketchJobRecord | null> {
+  if (!job.resultAssetId) return null;
+  const saved = await findStudioSketchByAsset(member.id, job.resultAssetId).catch(() => null);
+  if (!saved) return null;
+
+  await finalizeStudioAllowance(member, job.reservation, true).catch(() => {});
+  const [trialStatus, paidCredits] = await Promise.all([
+    readStudioMemberTrialStatus(member).catch(() => null),
+    readStudioMemberPaidCredits(member.id).catch(() => ({ available: 0, usable: false })),
+  ]);
+
+  const recoveredResult: SketchGenerationResult = {
+    sketchId: saved.sketchId,
+    rootSketchId: saved.rootSketchId,
+    assetId: saved.assetId,
+    assetUrl: `/api/studio-assets/${saved.assetId}`,
+    title: saved.title,
+    brief: saved.brief,
+    detailNotes: saved.detailNotes ?? { locale: saved.locale, heading: saved.locale === 'zh-TW' ? '手稿細節介紹' : 'Design Detail Notes', items: [], callouts: [] },
+    usedFreeToday: saved.usedFreeToday,
+    usedPaidCredit: job.reservation.kind === 'paid_credit' || job.reservation.kind === 'studio_pack',
+    paidCreditsAvailable: paidCredits.available,
+    paidCreditsUsable: paidCredits.usable,
+    usedFreeRefinement: saved.isFreeRefinement,
+    refinementsTotal: saved.freeRefinementsTotal,
+    refinementsUsed: saved.freeRefinementsUsed,
+    refinementsRemaining: Math.max(0, saved.freeRefinementsTotal - saved.freeRefinementsUsed),
+    trialStatus,
+    backupEmailStatus: 'skipped',
+    backupEmailTo: null,
+    qaSummary: {
+      topology: saved.brief.category,
+      rulesCheckedCount: 0,
+      metalPurityLock: null,
+      visionAudited: true,
+      autoRepaired: false,
+      passed: true,
+    },
+  };
+  await completeStudioSketchJob(job.jobId, recoveredResult);
+  return {
+    ...job,
+    status: 'completed',
+    stageIndex: 3,
+    result: recoveredResult,
+    completedAt: new Date().toISOString(),
+  };
 }
 
 export async function failStudioSketchJobAndRefundOnce(
@@ -311,13 +454,14 @@ export async function failStudioSketchJobAndRefundOnce(
   const db = createSupabaseAdminClientOrNull();
   if (!db) return false;
   const iso = new Date().toISOString();
+  // Two-phase honest refund: mark failed with refunded=false FIRST; only set refunded=true after refund succeeds!
   const { data, error } = await db
     .from('novora_studio_sketch_jobs')
     .update({
       status: 'failed',
       error_code: errorCode,
       error_message: errorMessage,
-      refunded: true,
+      refunded: false,
       updated_at: iso,
       completed_at: iso,
     })
@@ -330,10 +474,49 @@ export async function failStudioSketchJobAndRefundOnce(
   if (error || !data) return false;
   try {
     await finalizeStudioAllowance(member, data.reservation_json as StudioAllowanceReservation, false);
-  } catch {
-    // Refund attempt logged at caller; state stays failed + refunded flag avoids double refund.
+    await db
+      .from('novora_studio_sketch_jobs')
+      .update({ refunded: true, updated_at: new Date().toISOString() })
+      .eq('job_id', jobId)
+      .eq('member_id', member.id)
+      .eq('status', 'failed')
+      .eq('refunded', false);
+    return true;
+  } catch (err) {
+    console.error('[novora] refund failed for job (will retry via sweeper):', jobId, err instanceof Error ? err.message : err);
+    return false;
   }
-  return true;
+}
+
+export async function retryPendingJobRefund(
+  member: VerifiedStudioMember,
+  jobId: string,
+): Promise<boolean> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return false;
+  const { data, error } = await db
+    .from('novora_studio_sketch_jobs')
+    .select('reservation_json')
+    .eq('job_id', jobId)
+    .eq('member_id', member.id)
+    .eq('status', 'failed')
+    .eq('refunded', false)
+    .maybeSingle();
+  if (error || !data) return false;
+  try {
+    await finalizeStudioAllowance(member, data.reservation_json as StudioAllowanceReservation, false);
+    const { error: updErr } = await db
+      .from('novora_studio_sketch_jobs')
+      .update({ refunded: true, updated_at: new Date().toISOString() })
+      .eq('job_id', jobId)
+      .eq('member_id', member.id)
+      .eq('status', 'failed')
+      .eq('refunded', false);
+    return !updErr;
+  } catch (err) {
+    console.error('[novora] retryPendingJobRefund failed for job:', jobId, err instanceof Error ? err.message : err);
+    return false;
+  }
 }
 
 export async function getStudioSketchJobForMember(
@@ -351,17 +534,23 @@ export async function getStudioSketchJobForMember(
   if (error || !data) return null;
   const job = mapJobRow(data as Record<string, unknown>);
   if (isActiveJobStatus(job.status) && Date.now() - Date.parse(job.updatedAt) > STALE_JOB_TIMEOUT_MS) {
+    const recovered = await recoverCompletedSketchForJob(member, job);
+    if (recovered) return recovered;
     const msg = job.locale === 'zh-TW'
       ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
       : 'Sketch generation timed out. Your credit has been refunded automatically.';
-    await failStudioSketchJobAndRefundOnce(member, job.jobId, 'JOB_TIMEOUT', msg);
+    const refunded = await failStudioSketchJobAndRefundOnce(member, job.jobId, 'JOB_TIMEOUT', msg);
     return {
       ...job,
       status: 'failed',
       errorCode: 'JOB_TIMEOUT',
       errorMessage: msg,
-      refunded: true,
+      refunded,
     };
+  }
+  if (job.status === 'failed' && !job.refunded) {
+    const refunded = await retryPendingJobRefund(member, job.jobId);
+    return { ...job, refunded };
   }
   return job;
 }
@@ -392,24 +581,42 @@ export async function reconcileStaleStudioJobsForMember(
   if (!db) return 0;
   const cutoff = new Date(Date.now() - STALE_JOB_TIMEOUT_MS).toISOString();
   try {
-    const { data, error } = await db
-      .from('novora_studio_sketch_jobs')
-      .select('job_id, locale, temp_ref_storage_path')
-      .eq('member_id', member.id)
-      .in('status', ACTIVE_STATUSES)
-      .lt('updated_at', cutoff)
-      .limit(Math.max(1, Math.min(25, limit)));
-    if (error || !data?.length) return 0;
+    const [{ data: staleRows }, { data: unrefundedRows }] = await Promise.all([
+      db
+        .from('novora_studio_sketch_jobs')
+        .select('*')
+        .eq('member_id', member.id)
+        .in('status', ACTIVE_STATUSES)
+        .lt('updated_at', cutoff)
+        .limit(Math.max(1, Math.min(25, limit))),
+      db
+        .from('novora_studio_sketch_jobs')
+        .select('job_id')
+        .eq('member_id', member.id)
+        .eq('status', 'failed')
+        .eq('refunded', false)
+        .limit(Math.max(1, Math.min(25, limit))),
+    ]);
     let refunded = 0;
-    for (const row of data) {
-      const msg = row.locale === 'zh-TW'
+    for (const raw of staleRows ?? []) {
+      const job = mapJobRow(raw as Record<string, unknown>);
+      const recovered = await recoverCompletedSketchForJob(member, job);
+      if (recovered) {
+        await deleteTempJobReferenceBlob(job.tempRefStoragePath);
+        continue;
+      }
+      const msg = job.locale === 'zh-TW'
         ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
         : 'Sketch generation timed out. Your credit has been refunded automatically.';
-      const changed = await failStudioSketchJobAndRefundOnce(member, String(row.job_id), 'JOB_TIMEOUT', msg);
+      const changed = await failStudioSketchJobAndRefundOnce(member, job.jobId, 'JOB_TIMEOUT', msg);
       if (changed) {
         refunded += 1;
-        await deleteTempJobReferenceBlob(row.temp_ref_storage_path ? String(row.temp_ref_storage_path) : null);
+        await deleteTempJobReferenceBlob(job.tempRefStoragePath);
       }
+    }
+    for (const row of unrefundedRows ?? []) {
+      const changed = await retryPendingJobRefund(member, String(row.job_id));
+      if (changed) refunded += 1;
     }
     return refunded;
   } catch {
@@ -419,38 +626,58 @@ export async function reconcileStaleStudioJobsForMember(
 
 export async function reconcileAllStaleStudioJobs(
   limit = 50,
-): Promise<{ scanned: number; refunded: number }> {
+): Promise<{ scanned: number; refunded: number; recovered: number }> {
   const db = createSupabaseAdminClientOrNull();
-  if (!db) return { scanned: 0, refunded: 0 };
+  if (!db) return { scanned: 0, refunded: 0, recovered: 0 };
   const cutoff = new Date(Date.now() - STALE_JOB_TIMEOUT_MS).toISOString();
   try {
-    const { data, error } = await db
-      .from('novora_studio_sketch_jobs')
-      .select('job_id, member_id, locale, temp_ref_storage_path')
-      .in('status', ACTIVE_STATUSES)
-      .lt('updated_at', cutoff)
-      .order('updated_at', { ascending: true })
-      .limit(Math.max(1, Math.min(100, limit)));
-    if (error || !data?.length) return { scanned: 0, refunded: 0 };
+    const [{ data: staleRows }, { data: unrefundedRows }] = await Promise.all([
+      db
+        .from('novora_studio_sketch_jobs')
+        .select('*')
+        .in('status', ACTIVE_STATUSES)
+        .lt('updated_at', cutoff)
+        .order('updated_at', { ascending: true })
+        .limit(Math.max(1, Math.min(100, limit))),
+      db
+        .from('novora_studio_sketch_jobs')
+        .select('job_id, member_id')
+        .eq('status', 'failed')
+        .eq('refunded', false)
+        .order('updated_at', { ascending: true })
+        .limit(Math.max(1, Math.min(100, limit))),
+    ]);
     let refunded = 0;
-    for (const row of data) {
-      const msg = row.locale === 'zh-TW'
+    let recovered = 0;
+    for (const raw of staleRows ?? []) {
+      const job = mapJobRow(raw as Record<string, unknown>);
+      const member: VerifiedStudioMember = { id: job.memberId, email: '' };
+      const gotSketch = await recoverCompletedSketchForJob(member, job);
+      if (gotSketch) {
+        recovered += 1;
+        await deleteTempJobReferenceBlob(job.tempRefStoragePath);
+        continue;
+      }
+      const msg = job.locale === 'zh-TW'
         ? '繪製逾時，系統已自動退回額度，請重新嘗試。'
         : 'Sketch generation timed out. Your credit has been refunded automatically.';
-      const changed = await failStudioSketchJobAndRefundOnce(
-        { id: String(row.member_id), email: '' },
-        String(row.job_id),
-        'JOB_TIMEOUT',
-        msg,
-      );
+      const changed = await failStudioSketchJobAndRefundOnce(member, job.jobId, 'JOB_TIMEOUT', msg);
       if (changed) {
         refunded += 1;
-        await deleteTempJobReferenceBlob(row.temp_ref_storage_path ? String(row.temp_ref_storage_path) : null);
+        await deleteTempJobReferenceBlob(job.tempRefStoragePath);
       }
     }
-    return { scanned: data.length, refunded };
+    for (const row of unrefundedRows ?? []) {
+      const changed = await retryPendingJobRefund({ id: String(row.member_id), email: '' }, String(row.job_id));
+      if (changed) refunded += 1;
+    }
+    return {
+      scanned: (staleRows?.length ?? 0) + (unrefundedRows?.length ?? 0),
+      refunded,
+      recovered,
+    };
   } catch {
-    return { scanned: 0, refunded: 0 };
+    return { scanned: 0, refunded: 0, recovered: 0 };
   }
 }
 
@@ -498,13 +725,19 @@ export async function deleteTempJobReferenceBlob(storagePath: string | null): Pr
 }
 
 export function serializeJobForClient(job: StudioSketchJobRecord) {
+  let errorMessage = job.errorMessage;
+  if (job.status === 'failed' && !job.refunded) {
+    errorMessage = job.locale === 'zh-TW'
+      ? '本次繪製未完成，額度退回仍在背景重試處理中，請稍候重新整理查看餘額。'
+      : 'Sketch generation did not complete; your credit refund is still retrying automatically. Please check your balance shortly.';
+  }
   return {
     jobId: job.jobId,
     status: job.status,
     stageIndex: job.stageIndex,
     result: job.status === 'completed' ? job.result : null,
     errorCode: job.errorCode,
-    errorMessage: job.errorMessage,
+    errorMessage,
     refunded: job.refunded,
     updatedAt: job.updatedAt,
   };

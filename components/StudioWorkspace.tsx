@@ -211,6 +211,49 @@ export default function StudioWorkspace({
   }, [generating, activeJobId]);
 
   const activeJobStorageKey = `novora_studio_active_job_v1:${locale}:${draftScope}`;
+  const pendingIdemStorageKey = `novora_studio_pending_idem_v1:${locale}:${draftScope}`;
+
+  const clearPendingIdempotencyKey = () => {
+    pendingIdemKeyRef.current = null;
+    try {
+      window.sessionStorage.removeItem(pendingIdemStorageKey);
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  };
+
+  const resolvePendingIdempotencyKey = (fingerprint: string): string => {
+    const now = Date.now();
+    try {
+      const raw = window.sessionStorage.getItem(pendingIdemStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { fingerprint?: unknown; key?: unknown; createdAt?: unknown };
+        if (
+          parsed.fingerprint === fingerprint &&
+          typeof parsed.key === 'string' &&
+          /^[A-Za-z0-9_.:-]{8,80}$/.test(parsed.key) &&
+          typeof parsed.createdAt === 'number' &&
+          now - parsed.createdAt < 15 * 60 * 1000
+        ) {
+          pendingIdemKeyRef.current = parsed.key;
+          return parsed.key;
+        }
+      }
+    } catch {
+      // Fall through to mint a new key.
+    }
+    const nextKey = `draw-${now}-${Math.random().toString(36).slice(2, 10)}`;
+    pendingIdemKeyRef.current = nextKey;
+    try {
+      window.sessionStorage.setItem(
+        pendingIdemStorageKey,
+        JSON.stringify({ fingerprint, key: nextKey, createdAt: now }),
+      );
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+    return nextKey;
+  };
 
   const applyCompletedSketchPayload = (json: Record<string, unknown>) => {
     if (json.trialStatus) {
@@ -253,7 +296,7 @@ export default function StudioWorkspace({
     setRestorableDraft(null);
     setRefRestoreWarning(null);
     setConfirmPaidRefine(false);
-    pendingIdemKeyRef.current = null;
+    clearPendingIdempotencyKey();
     setGenerated(nextSketch);
     setBackupNotice(null);
     setBackupError(null);
@@ -342,7 +385,7 @@ export default function StudioWorkspace({
           clearJobPolling();
           setActiveJobId(null);
           setGenerating(false);
-          pendingIdemKeyRef.current = null;
+          clearPendingIdempotencyKey();
           try {
             window.sessionStorage.removeItem(activeJobStorageKey);
             const url = new URL(window.location.href);
@@ -796,8 +839,19 @@ export default function StudioWorkspace({
     let delegatedToAsyncPoller = false;
     try {
       const activeCustomStyle = currentSpec.customStyle || customStyleText.trim();
-      const idempotencyKey = pendingIdemKeyRef.current || `draw-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      pendingIdemKeyRef.current = idempotencyKey;
+      const drawFingerprint = JSON.stringify({
+        isRefine: Boolean(opts.isRefine && generated),
+        parentAssetId: opts.isRefine && generated ? generated.assetId : null,
+        note: opts.isRefine ? (opts.note ?? '').trim() : '',
+        category: brief.category,
+        tone: brief.tone,
+        styles: currentSpec.selectedStyles,
+        customStyle: activeCustomStyle,
+        userText: userText.slice(0, 600),
+        hasRef: Boolean(!opts.isRefine && refImageDataUrl),
+      });
+      // Reuse the same idempotencyKey across network retries/timeouts/refreshes for identical draw intent.
+      const idempotencyKey = resolvePendingIdempotencyKey(drawFingerprint);
       const reqBody = JSON.stringify({
         idempotencyKey,
         locale,
@@ -838,12 +892,14 @@ export default function StudioWorkspace({
       }
 
       if (res.status === 401) {
+        clearPendingIdempotencyKey();
         persistDraftForAuthRedirect();
         setAuthenticated(false);
         setGate('auth');
         return;
       }
       if (res.status === 402) {
+        clearPendingIdempotencyKey();
         const nextCode = json.code === 'TRIAL_CAP_REACHED' || json.code === 'TRIAL_EXPIRED'
           ? json.code
           : 'QUOTA_EXCEEDED';
@@ -861,6 +917,9 @@ export default function StudioWorkspace({
         setGate('quota');
         return;
       }
+      if (res.status === 400) {
+        clearPendingIdempotencyKey();
+      }
       if (json.code === 'STUDIO_SCHEMA_PENDING') {
         throw new Error(copy.schemaPendingHint);
       }
@@ -868,7 +927,21 @@ export default function StudioWorkspace({
 
       applyCompletedSketchPayload(json as Record<string, unknown>);
     } catch (err) {
-      pendingIdemKeyRef.current = null;
+      // Do NOT clear pendingIdempotencyKey on network/5xx errors so retrying reuses the exact same job without double-charging.
+      // Also probe GET /api/studio-sketch/jobs once in case the request reached the server before the connection dropped.
+      try {
+        const probeRes = await fetch('/api/studio-sketch/jobs', { cache: 'no-store' });
+        if (probeRes.ok) {
+          const probeJson = await probeRes.json();
+          if (probeJson?.job?.jobId && /^JOB-[A-F0-9]{16}$/.test(String(probeJson.job.jobId))) {
+            delegatedToAsyncPoller = true;
+            pollSketchJob(String(probeJson.job.jobId));
+            return;
+          }
+        }
+      } catch {
+        // Ignore offline probe error; persisted idempotency key protects the user's retry.
+      }
       setErrorMsg(err instanceof Error ? err.message : copy.genericError);
     } finally {
       if (!delegatedToAsyncPoller) {
@@ -1033,6 +1106,7 @@ export default function StudioWorkspace({
 
   const resetAll = () => {
     clearSavedDraft();
+    clearPendingIdempotencyKey();
     setMessages([{ id: 'welcome', role: 'assistant', content: copy.greeting }]);
     setChips(copy.initialChips);
     setProposedBrief(null);

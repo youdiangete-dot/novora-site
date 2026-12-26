@@ -52,7 +52,9 @@ function exactHttpsOrigin(raw: string): string {
 
 export function readNewebPayPackSettings(
   env: Record<string, string | undefined> = process.env,
+  opts?: { requireCheckoutEnabled?: boolean },
 ): NewebPayPackSettings | null {
+  const requireCheckout = opts?.requireCheckoutEnabled ?? true;
   const merchantId = env.NOVORA_MPG_MERCHANT?.trim() ?? '';
   const hashKey = env.NOVORA_MPG_HASHKEY?.trim() ?? '';
   const hashIv = env.NOVORA_MPG_HASHIV?.trim() ?? '';
@@ -60,7 +62,7 @@ export function readNewebPayPackSettings(
   const callbackOrigin = env.NOVORA_MPG_CALLBACK_ORIGIN?.trim() ?? '';
 
   if (
-    env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED !== 'true' ||
+    (requireCheckout && env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED !== 'true') ||
     !/^[A-Za-z0-9]{1,15}$/.test(merchantId) ||
     !/^[\x21-\x7e]{32}$/.test(hashKey) ||
     !/^[\x21-\x7e]{16}$/.test(hashIv) ||

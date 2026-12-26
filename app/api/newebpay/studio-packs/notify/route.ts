@@ -7,7 +7,8 @@ export const runtime = 'nodejs';
 const reply = (status: number) => new Response(null, { status, headers: { 'cache-control': 'no-store' } });
 
 export async function POST(request: Request) {
-  const settings = readNewebPayPackSettings();
+  // Always accept valid signed NewebPay notifications even when new checkouts are paused for maintenance.
+  const settings = readNewebPayPackSettings(process.env, { requireCheckoutEnabled: false });
   if (!settings) return reply(404);
 
   let rawBytes: Uint8Array;
