@@ -70,6 +70,13 @@ export function detectExplicitCategorySmart(text: string): StudioSpecCategory | 
   return lastMention;
 }
 
+export function detectDisallowedLowKarat(text: string): '10K' | '9K' | null {
+  const hay = text.toLowerCase();
+  if (/\b10\s*k\b|10k/.test(hay)) return '10K';
+  if (/\b9\s*k\b|9k/.test(hay)) return '9K';
+  return null;
+}
+
 export function detectMetalPurityFromText(text: string): string | null {
   const hay = text.toLowerCase();
   if (/\bpt\s*950\b|950\s*鉑|950\s*铂|鉑金|铂金/.test(hay)) return 'PT950';
@@ -77,8 +84,6 @@ export function detectMetalPurityFromText(text: string): string | null {
   if (/\b24\s*k\b|24k|足金/.test(hay)) return '24K';
   if (/\b14\s*k\b|14k/.test(hay)) return '14K';
   if (/\b18\s*k\b|18k/.test(hay)) return '18K';
-  if (/\b10\s*k\b|10k/.test(hay)) return '10K';
-  if (/\b9\s*k\b|9k/.test(hay)) return '9K';
   if (/\bs\s*925\b|925\s*銀|925\s*银|sterling/.test(hay)) return 'S925';
   return null;
 }
@@ -181,8 +186,17 @@ function extractSpecialDetails(text: string, locale: 'en' | 'zh-TW' = 'zh-TW'): 
   }
   if (HALLMARK_REJECT_REGEX.test(text)) {
     hits.push(locale === 'en' ? 'No hallmark / unengraved' : '無字印 / 無刻字');
-  } else if (/字印|刻印|刻字|logo|hallmark|engrav/i.test(text)) {
-    hits.push(locale === 'en' ? 'Engraving / hallmark' : '刻字 / 字印');
+  } else {
+    const wantsBrandHallmark = /網站\s*logo|网站\s*logo|品牌印記|品牌印记|品牌字印|novora\s*(?:logo|字印|刻印|刻字|hallmark|stamp)|刻\s*novora|印\s*novora/i.test(text);
+    const wantsCustomEngraving = /刻字|刻印|字印|engrav/i.test(text) && !wantsBrandHallmark;
+    if (wantsBrandHallmark) {
+      hits.push(locale === 'en' ? 'Brand hallmark (inner face)' : '品牌字印（背面佩戴面）');
+    }
+    if (wantsCustomEngraving) {
+      hits.push(locale === 'en' ? 'Custom engraving (inner face)' : '客製刻字（背面佩戴面）');
+    } else if (!wantsBrandHallmark && /logo|hallmark/i.test(text)) {
+      hits.push(locale === 'en' ? 'Brand hallmark (inner face)' : '品牌字印（背面佩戴面）');
+    }
   }
   const lenMatch = /(\d{1,2}(?:\.\d{1,2})?\s*(?:cm|公分|inch|in|吋))/i.exec(text);
   if (lenMatch) hits.push(lenMatch[1].replace(/\s+/g, ''));

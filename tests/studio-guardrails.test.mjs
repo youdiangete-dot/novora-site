@@ -22,8 +22,10 @@ registerHooks({
 
 const {
   buildBriefFromDesignSpec,
+  detectDisallowedLowKarat,
   detectExplicitCategorySmart,
   detectExplicitToneFromText,
+  detectMetalPurityFromText,
   evaluateSpecReadiness,
   extractDesignSpecFromConversation,
 } = await import('../lib/studio/design-spec.ts');
@@ -480,7 +482,7 @@ test('live QA regression: single-turn prompt respects hallmark negation and auto
     lockedTone: null,
     locale: 'zh-TW',
   });
-  assert.equal(engraveSpec.specialDetails, '刻字 / 字印');
+  assert.equal(engraveSpec.specialDetails, '客製刻字（背面佩戴面）');
 });
 
 test('deterministic brand stamp applies transparent NOVORA wordmark onto top-left sketch margin with zero box', async () => {
@@ -692,4 +694,96 @@ test('all remaining public pages share unified NOVORA atelier styling and locali
 
   const ordersSrc = readFileSync(new URL('../components/MemberOrders.tsx', import.meta.url), 'utf8');
   assert.ok(ordersSrc.includes('localizePath("/terms", locale)'));
+});
+
+test('industry rules forbid 10K/9K gold and strictly separate paper letterhead from client metal engraving', () => {
+  // 1) 10K / 9K disallowed in design-spec and guardrails
+  assert.equal(detectDisallowedLowKarat('我想做 10K 黃金戒指'), '10K');
+  assert.equal(detectDisallowedLowKarat('9k rose gold pendant'), '9K');
+  assert.equal(detectMetalPurityFromText('10K yellow gold ring'), null);
+  assert.equal(detectMetalPurityFromText('9K gold band'), null);
+  assert.equal(detectMetalPurityFromText('14K yellow gold ring'), '14K');
+
+  const lowKaratBrief = {
+    title: '10K 黃金素圈戒指',
+    category: 'ring',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '想要一枚 10K 黃金簡約戒指',
+    visualElements: '10K 黃金極簡戒圈',
+    conversationText: '想要一枚 10K 黃金簡約戒指',
+    visualPromptEn: 'Minimal 10K yellow gold band ring.',
+    sketchCallouts: ['10K 黃金戒圈', '柔和拋光'],
+  };
+  const lowKaratBp = compileSketchBlueprint({ locale: 'zh-TW', brief: lowKaratBrief });
+  assert.equal(lowKaratBp.lockedKaratToken, null);
+  assert.equal(lowKaratBp.disallowedLowKaratRequested, '10K');
+  assert.equal(lowKaratBp.localizedCallouts.some((c) => /10K|9K/i.test(c)), false);
+  const lowKaratCardText = JSON.stringify(lowKaratBp.localizedDetailCard);
+  assert.ok(lowKaratCardText.includes('不製作 10K/9K') && lowKaratCardText.includes('14K/18K'));
+  const lowKaratPrompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief: lowKaratBrief, isRefinement: false, blueprint: lowKaratBp });
+  assert.ok(lowKaratPrompt.includes('forbids 9K/10K gold'));
+  assert.equal(auditPromptSelfConsistency(lowKaratPrompt, lowKaratBp).ok, true);
+
+  // 2) Client custom engraving ONLY: MUST NOT stamp NOVORA onto jewelry metal, while keeping paper letterhead separate
+  const customEngraveBrief = {
+    title: '14K 黃金訂製戒指',
+    category: 'ring',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '14K 黃金戒指 內圈刻字「L&M」',
+    visualElements: '14K 黃金戒圈，內圈刻字',
+    conversationText: '14K 黃金戒指 內圈刻字「L&M」',
+    visualPromptEn: '14K yellow gold band with inner custom engraving "L&M". Include NOVORA brand hallmark.',
+    sketchCallouts: ['14K 黃金戒圈', '背面刻 NOVORA 字印'],
+  };
+  const customBp = compileSketchBlueprint({ locale: 'zh-TW', brief: customEngraveBrief });
+  assert.equal(customBp.flags.hasHallmarkOrLogo, true);
+  assert.equal(customBp.flags.wantsBrandHallmarkOnMetal, false);
+  assert.equal(customBp.flags.hasCustomMetalEngraving, true);
+  assert.equal(customBp.requestedEngravingText, 'L&M');
+  assert.equal(customBp.localizedCallouts.some((c) => /NOVORA/i.test(c)), false);
+  assert.ok(customBp.localizedCallouts.some((c) => c.includes('L&M')));
+  const customPrompt = buildGuardedSketchPrompt({ locale: 'zh-TW', brief: customEngraveBrief, isRefinement: false, blueprint: customBp });
+  assert.ok(customPrompt.includes('CUSTOM CLIENT ENGRAVING ONLY (NO BRAND LOGO ON METAL)'));
+  assert.ok(customPrompt.includes('TWO-LAYER BRANDING SEPARATION'));
+  assert.ok(customPrompt.includes('PAPER MARGIN FOR STUDIO LETTERHEAD'));
+  assert.equal(customPrompt.includes('Include NOVORA brand hallmark'), false);
+  assert.equal(auditPromptSelfConsistency(customPrompt, customBp).ok, true);
+
+  // 3) Explicit brand hallmark request sets wantsBrandHallmarkOnMetal=true
+  const brandBrief = {
+    title: '14K 網球手鍊',
+    category: 'bracelet',
+    vibe: 'minimal',
+    tone: 'warm_gold',
+    storySummary: '14K 黃金網球手鍊 隱藏式扣頭 背面字印 刻網站logo',
+    visualElements: '14K 黃金網球手鍊，背面佩戴面刻網站logo字印',
+    conversationText: '14K 黃金網球手鍊 隱藏式扣頭 背面字印 刻網站logo',
+  };
+  const brandBp = compileSketchBlueprint({ locale: 'zh-TW', brief: brandBrief });
+  assert.equal(brandBp.flags.wantsBrandHallmarkOnMetal, true);
+  assert.equal(brandBp.flags.hasDualSideDetails, true);
+  assert.ok(brandBp.localizedCallouts.some((c) => c.includes('NOVORA')));
+
+  // 4) Unengraved piece explicitly notes top-left letterhead is stationery only
+  const plainBrief = {
+    title: '18K 白金素圈戒指',
+    category: 'ring',
+    vibe: 'minimal',
+    tone: 'cool_white',
+    storySummary: '18K 白金素圈戒指',
+    visualElements: '18K 白金素圈戒指',
+    conversationText: '18K 白金素圈戒指',
+  };
+  const plainBp = compileSketchBlueprint({ locale: 'zh-TW', brief: plainBrief });
+  assert.equal(plainBp.flags.hasHallmarkOrLogo, false);
+  assert.ok(JSON.stringify(plainBp.localizedDetailCard).includes('圖紙左上角僅為工作室抬頭標誌，非實物刻字'));
+
+  // 5) Chat & QA prompts enforce 10K/9K policy and branding separation
+  const chatSrc = readFileSync(new URL('../app/api/studio-chat/route.ts', import.meta.url), 'utf8');
+  assert.ok(chatSrc.includes('FINE-JEWELRY KARAT POLICY') && chatSrc.includes('NEVER 9K or 10K gold'));
+  const qaSrc = readFileSync(new URL('../lib/studio/sketch-qa.ts', import.meta.url), 'utf8');
+  assert.ok(qaSrc.includes('disallowed low-karat gold ("10K" or "9K")'));
+  assert.ok(qaSrc.includes('IMPORTANT BRANDING SEPARATION'));
 });

@@ -42,6 +42,7 @@ registerHooks({
             export async function findStudioSketchByAsset() { return null; }
             export async function readStudioMemberTrialStatus() { return null; }
             export async function readStudioMemberPaidCredits() { return { available: 0, usable: false }; }
+            export async function reconcileOrphanStudioReservations() { return { returnedPackUsages: 0, returnedDailyFree: 0, returnedPaidCredits: 0, repairedRefinementRoots: 0, total: 0 }; }
           `,
           shortCircuit: true,
         };
@@ -55,7 +56,11 @@ registerHooks({
 const { findStudioPackSku, isStudioPackMemberAllowed } = await import('../lib/studio/pack-catalog.ts');
 const { createNewebPayPackAdapter, readNewebPayPackSettings } = await import('../lib/studio/newebpay-pack.ts');
 const { createInMemoryStudioPackLedger } = await import('../lib/studio/pack-store.ts');
-const { createInMemorySketchJobStore } = await import('../lib/studio/sketch-jobs.ts');
+const {
+  computeAuthoritativeFreeRefinementsUsed,
+  createInMemorySketchJobStore,
+  reconcileOrphanedReservedIds,
+} = await import('../lib/studio/sketch-jobs.ts');
 
 const TEST_KEY = '12345678901234567890123456789012'; // 32 ASCII bytes
 const TEST_IV = '1234567890123456'; // 16 ASCII bytes
@@ -652,4 +657,47 @@ test('Zero-credit post-save DB failure recovery: atomic result_asset_id prealloc
   assert.ok(jobsRouteSrc.includes('const preparedAssetId = randomUUID()'));
   assert.ok(jobsRouteSrc.includes('preparedAssetId,'));
   assert.ok(jobsRouteSrc.includes('preallocatedAssetId: preparedAssetId'));
+});
+
+test('Zero-credit orphan reservation recovery & idempotent free-refinement refund invariants', () => {
+  const now = 1_000_000;
+  const cutoff = now - 210_000;
+
+  // 1) Orphan identifier catches ONLY stale reservations with no active job or active reservation reference.
+  const orphans = reconcileOrphanedReservedIds({
+    reserved: [
+      { id: 'orphan-pack-1', createdAtMs: cutoff - 1_000, jobId: 'JOB-MISSING' },
+      { id: 'orphan-daily-1', createdAtMs: cutoff - 50_000, jobId: null },
+      { id: 'active-by-res-id', createdAtMs: cutoff - 10_000, jobId: null },
+      { id: 'active-by-job-id', createdAtMs: cutoff - 10_000, jobId: 'JOB-LIVE' },
+      { id: 'fresh-in-flight', createdAtMs: cutoff + 10_000, jobId: null },
+    ],
+    activeReservationIds: new Set(['active-by-res-id']),
+    activeJobIds: new Set(['JOB-LIVE']),
+    cutoffMs: cutoff,
+  });
+  assert.deepEqual(orphans, ['orphan-pack-1', 'orphan-daily-1']);
+
+  // 2) Authoritative free-refinement counter stays idempotent across repeated/concurrent failure refunds.
+  assert.equal(computeAuthoritativeFreeRefinementsUsed({ completedCount: 2, activeJobCount: 0, total: 3 }), 2);
+  assert.equal(computeAuthoritativeFreeRefinementsUsed({ completedCount: 2, activeJobCount: 1, total: 3 }), 3);
+  assert.equal(computeAuthoritativeFreeRefinementsUsed({ completedCount: 2, activeJobCount: 3, total: 3 }), 3);
+  assert.equal(computeAuthoritativeFreeRefinementsUsed({ completedCount: 0, activeJobCount: 0, total: 3 }), 0);
+
+  // 3) Source invariants: upload temp ref BEFORE reserveStudioAllowance, pass jobId, hook orphan sweeper.
+  const jobsRouteSrc = readFileSync(new URL('../app/api/studio-sketch/jobs/route.ts', import.meta.url), 'utf8');
+  const uploadIdx = jobsRouteSrc.indexOf('saveTempJobReferenceBlob(');
+  const reserveIdx = jobsRouteSrc.indexOf('reserveStudioAllowance(');
+  assert.ok(uploadIdx > 0 && reserveIdx > uploadIdx, 'Temp ref upload must happen BEFORE reserveStudioAllowance');
+  assert.ok(jobsRouteSrc.includes('{ isRefinement, parentAssetId, jobId }'));
+  assert.ok(!jobsRouteSrc.includes('await failStudioSketchJobAndRefundOnce(member, jobId, inserted.code'));
+
+  const serverStoreSrc = readFileSync(new URL('../lib/studio/server-store.ts', import.meta.url), 'utf8');
+  assert.ok(serverStoreSrc.includes('export async function reconcileOrphanStudioReservations'));
+  assert.ok(serverStoreSrc.includes('async function syncRootFreeRefinementsUsed'));
+  assert.ok(serverStoreSrc.includes('settledRefinementAttemptIds'));
+
+  const jobsLibSrc = readFileSync(new URL('../lib/studio/sketch-jobs.ts', import.meta.url), 'utf8');
+  assert.ok(jobsLibSrc.includes('reconcileOrphanStudioReservations({ memberId: member.id'));
+  assert.ok(jobsLibSrc.includes('reconcileOrphanStudioReservations({ staleCutoffIso: cutoff })'));
 });

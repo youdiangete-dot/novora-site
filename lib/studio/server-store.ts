@@ -158,6 +158,8 @@ export type StudioAllowanceReservation =
       refinementsRemaining: number;
       attemptId: null;
       usedFreeToday: false;
+      jobId?: string | null;
+      refinementAttemptId?: string;
     }
   | {
       kind: 'daily_free';
@@ -231,7 +233,10 @@ type DevMemoryStore = {
   shares: Map<string, StudioShareRecord>;
   inquiries: Map<string, StudioInquiryRecord>;
   dailyUsed: Set<string>;
+  settledRefinementAttemptIds: Set<string>;
 };
+
+const settledSyncRefinements = new Set<string>();
 
 const globalStore = globalThis as typeof globalThis & { __novoraStudioDevStore?: DevMemoryStore };
 function devStore(): DevMemoryStore {
@@ -242,6 +247,7 @@ function devStore(): DevMemoryStore {
       shares: new Map(),
       inquiries: new Map(),
       dailyUsed: new Set(),
+      settledRefinementAttemptIds: new Set(),
     };
   }
   return globalStore.__novoraStudioDevStore;
@@ -459,9 +465,64 @@ function mapSketchRow(row: Record<string, unknown>): StudioSketchRecord {
   };
 }
 
+const ACTIVE_JOB_STATUSES = ['queued', 'generating', 'qa', 'stamping'] as const;
+
+async function syncRootFreeRefinementsUsed(
+  db: NonNullable<ReturnType<typeof createSupabaseAdminClientOrNull>>,
+  memberId: string,
+  rootSketchId: string,
+  opts?: { excludeJobId?: string | null },
+): Promise<number | null> {
+  const [{ data: rootRow, error: rootErr }, { count: completedCount, error: compErr }, { data: activeJobs, error: activeErr }] =
+    await Promise.all([
+      db
+        .from('novora_studio_sketches')
+        .select('free_refinements_total, free_refinements_used')
+        .eq('sketch_id', rootSketchId)
+        .eq('member_id', memberId)
+        .maybeSingle(),
+      db
+        .from('novora_studio_sketches')
+        .select('sketch_id', { count: 'exact', head: true })
+        .eq('member_id', memberId)
+        .eq('root_sketch_id', rootSketchId)
+        .eq('is_free_refinement', true),
+      db
+        .from('novora_studio_sketch_jobs')
+        .select('job_id, reservation_json')
+        .eq('member_id', memberId)
+        .eq('reservation_kind', 'free_refinement')
+        .in('status', [...ACTIVE_JOB_STATUSES]),
+    ]);
+  if (rootErr || compErr || activeErr || !rootRow) {
+    throw new Error('Unable to inspect authoritative free refinement usage.');
+  }
+  const total = Math.max(0, Number(rootRow.free_refinements_total ?? FREE_REFINEMENTS_PER_SKETCH));
+  const completed = Math.max(0, Number(completedCount ?? 0));
+  const activeCount = (activeJobs ?? []).filter((job) => {
+    const jid = String(job.job_id);
+    if (opts?.excludeJobId && jid === opts.excludeJobId) return false;
+    const res = job.reservation_json as { rootSketchId?: unknown } | null;
+    return res && String(res.rootSketchId ?? '') === rootSketchId;
+  }).length;
+  const target = Math.min(total, Math.max(0, completed + activeCount));
+  const current = Number(rootRow.free_refinements_used ?? 0);
+  if (current !== target) {
+    const { error: updErr } = await db
+      .from('novora_studio_sketches')
+      .update({ free_refinements_used: target })
+      .eq('sketch_id', rootSketchId)
+      .eq('member_id', memberId);
+    if (updErr) {
+      throw new Error('Unable to sync authoritative free refinement usage.');
+    }
+  }
+  return target;
+}
+
 export async function reserveStudioAllowance(
   member: VerifiedStudioMember,
-  opts: { isRefinement: boolean; parentAssetId?: string | null },
+  opts: { isRefinement: boolean; parentAssetId?: string | null; jobId?: string | null },
 ): Promise<StudioAllowanceReservation> {
   const db = createSupabaseAdminClientOrNull();
 
@@ -486,6 +547,8 @@ export async function reserveStudioAllowance(
             refinementsRemaining: root.freeRefinementsTotal - root.freeRefinementsUsed,
             attemptId: null,
             usedFreeToday: false,
+            jobId: opts.jobId ?? null,
+            refinementAttemptId: randomUUID(),
           };
         }
       } else {
@@ -497,7 +560,27 @@ export async function reserveStudioAllowance(
           .maybeSingle();
         if (!rootErr && rootRow) {
           const total = Number(rootRow.free_refinements_total ?? FREE_REFINEMENTS_PER_SKETCH);
-          const used = Number(rootRow.free_refinements_used ?? 0);
+          let used = Number(rootRow.free_refinements_used ?? 0);
+          if (used >= total) {
+            // Self-heal any prior crash-orphaned refinement reservation only when no recent job/sketch exists (<30s).
+            const recentCutoff = new Date(Date.now() - 30_000).toISOString();
+            const [{ count: recentJobs }, { count: recentSketches }] = await Promise.all([
+              db
+                .from('novora_studio_sketch_jobs')
+                .select('job_id', { count: 'exact', head: true })
+                .eq('member_id', member.id)
+                .gte('created_at', recentCutoff),
+              db
+                .from('novora_studio_sketches')
+                .select('sketch_id', { count: 'exact', head: true })
+                .eq('member_id', member.id)
+                .gte('created_at', recentCutoff),
+            ]);
+            if ((recentJobs ?? 0) === 0 && (recentSketches ?? 0) === 0) {
+              const healed = await syncRootFreeRefinementsUsed(db, member.id, rootId).catch(() => null);
+              if (healed !== null) used = healed;
+            }
+          }
           if (used < total) {
             const nextUsed = used + 1;
             const { data: updated, error: updErr } = await db
@@ -517,6 +600,8 @@ export async function reserveStudioAllowance(
                 refinementsRemaining: total - nextUsed,
                 attemptId: null,
                 usedFreeToday: false,
+                jobId: opts.jobId ?? null,
+                refinementAttemptId: randomUUID(),
               };
             }
           }
@@ -531,7 +616,7 @@ export async function reserveStudioAllowance(
       try {
         const packReserved = await reserveStudioPackUnit(
           member.id,
-          null,
+          opts.jobId ?? null,
           resolveStudioPaidCreditEnvironment(),
         );
         if (packReserved) {
@@ -671,28 +756,57 @@ export async function finalizeStudioAllowance(
   if (reservation.kind === 'free_refinement') {
     if (ok) return;
     if (!db) {
+      const attemptKey = reservation.refinementAttemptId;
+      if (attemptKey && devStore().settledRefinementAttemptIds.has(attemptKey)) return;
       const root = devStore().sketches.get(reservation.rootSketchId);
-      if (root) root.freeRefinementsUsed = Math.max(0, root.freeRefinementsUsed - 1);
+      if (root) {
+        root.freeRefinementsUsed = Math.max(0, root.freeRefinementsUsed - 1);
+      }
+      if (attemptKey) devStore().settledRefinementAttemptIds.add(attemptKey);
       return;
     }
-    const { data, error: readErr } = await db
-      .from('novora_studio_sketches')
-      .select('free_refinements_used')
-      .eq('sketch_id', reservation.rootSketchId)
-      .eq('member_id', member.id)
-      .maybeSingle();
-    if (readErr) {
+    if (reservation.jobId) {
+      // Authoritative idempotent sync: recompute completed + active jobs excluding this failed job.
+      await syncRootFreeRefinementsUsed(db, member.id, reservation.rootSketchId, {
+        excludeJobId: reservation.jobId,
+      });
+      return;
+    }
+    const syncKey = reservation.refinementAttemptId;
+    if (syncKey && settledSyncRefinements.has(syncKey)) return;
+    const [{ data, error: readErr }, { count: completedCount, error: compErr }] = await Promise.all([
+      db
+        .from('novora_studio_sketches')
+        .select('free_refinements_used')
+        .eq('sketch_id', reservation.rootSketchId)
+        .eq('member_id', member.id)
+        .maybeSingle(),
+      db
+        .from('novora_studio_sketches')
+        .select('sketch_id', { count: 'exact', head: true })
+        .eq('member_id', member.id)
+        .eq('root_sketch_id', reservation.rootSketchId)
+        .eq('is_free_refinement', true),
+    ]);
+    if (readErr || compErr) {
       throw new Error('Unable to inspect refinement allowance for refund.');
     }
     if (data) {
-      const { error: updErr } = await db
-        .from('novora_studio_sketches')
-        .update({ free_refinements_used: Math.max(0, Number(data.free_refinements_used ?? 1) - 1) })
-        .eq('sketch_id', reservation.rootSketchId)
-        .eq('member_id', member.id);
-      if (updErr) {
-        throw new Error('Unable to refund free refinement allowance.');
+      const currentUsed = Number(data.free_refinements_used ?? 0);
+      const floorUsed = Math.max(0, Number(completedCount ?? 0));
+      const nextUsed = Math.max(floorUsed, currentUsed - 1);
+      if (nextUsed < currentUsed) {
+        const { error: updErr } = await db
+          .from('novora_studio_sketches')
+          .update({ free_refinements_used: nextUsed })
+          .eq('sketch_id', reservation.rootSketchId)
+          .eq('member_id', member.id)
+          .eq('free_refinements_used', currentUsed);
+        if (updErr) {
+          throw new Error('Unable to refund free refinement allowance.');
+        }
       }
+      if (syncKey) settledSyncRefinements.add(syncKey);
     }
     return;
   }
@@ -714,6 +828,179 @@ export async function finalizeStudioAllowance(
     return;
   }
   await settleMemberSketch({ attemptId: reservation.attemptId }, ok ? 'delivered' : 'returned');
+}
+
+export async function reconcileOrphanStudioReservations(opts?: {
+  memberId?: string;
+  staleCutoffIso?: string;
+}): Promise<{
+  returnedPackUsages: number;
+  returnedDailyFree: number;
+  returnedPaidCredits: number;
+  repairedRefinementRoots: number;
+  total: number;
+}> {
+  const empty = {
+    returnedPackUsages: 0,
+    returnedDailyFree: 0,
+    returnedPaidCredits: 0,
+    repairedRefinementRoots: 0,
+    total: 0,
+  };
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return empty;
+  const staleCutoffIso = opts?.staleCutoffIso ?? new Date(Date.now() - 210_000).toISOString();
+  const recentGraceIso = new Date(Date.now() - 30_000).toISOString();
+
+  try {
+    let activeJobsQuery = db
+      .from('novora_studio_sketch_jobs')
+      .select('job_id, member_id, reservation_kind, reservation_json')
+      .in('status', [...ACTIVE_JOB_STATUSES]);
+    if (opts?.memberId) activeJobsQuery = activeJobsQuery.eq('member_id', opts.memberId);
+    const { data: activeJobs, error: jobsErr } = await activeJobsQuery;
+    if (jobsErr) return empty;
+
+    const activeJobIds = new Set<string>();
+    const activePackUsageIds = new Set<string>();
+    const activeDailyAttemptIds = new Set<string>();
+    const activePaidAttemptIds = new Set<string>();
+    for (const row of activeJobs ?? []) {
+      activeJobIds.add(String(row.job_id));
+      const res = row.reservation_json as { usageId?: unknown; attemptId?: unknown } | null;
+      if (row.reservation_kind === 'studio_pack' && res?.usageId) {
+        activePackUsageIds.add(String(res.usageId));
+      } else if (row.reservation_kind === 'daily_free' && res?.attemptId) {
+        activeDailyAttemptIds.add(String(res.attemptId));
+      } else if (row.reservation_kind === 'paid_credit' && res?.attemptId) {
+        activePaidAttemptIds.add(String(res.attemptId));
+      }
+    }
+
+    let returnedPackUsages = 0;
+    let returnedDailyFree = 0;
+    let returnedPaidCredits = 0;
+    let repairedRefinementRoots = 0;
+
+    // 1) Orphaned Studio Pack usages
+    let packQuery = db
+      .from('novora_studio_pack_usages')
+      .select('usage_id, job_id')
+      .eq('state', 'reserved')
+      .lt('created_at', staleCutoffIso)
+      .limit(100);
+    if (opts?.memberId) packQuery = packQuery.eq('member_id', opts.memberId);
+    const { data: packRows } = await packQuery;
+    for (const row of packRows ?? []) {
+      const usageId = String(row.usage_id);
+      const jobId = row.job_id ? String(row.job_id) : null;
+      if (activePackUsageIds.has(usageId) || (jobId && activeJobIds.has(jobId))) continue;
+      const ok = await settleStudioPackUnit(usageId, false).catch(() => false);
+      if (ok) returnedPackUsages += 1;
+    }
+
+    // 2) Orphaned daily free reservations (strictly brief_id IS NULL so legacy brief flow is never touched)
+    let dailyQuery = db
+      .from('novora_member_daily_sketch')
+      .select('attempt_id')
+      .eq('state', 'reserved')
+      .is('brief_id', null)
+      .lt('created_at', staleCutoffIso)
+      .limit(100);
+    if (opts?.memberId) dailyQuery = dailyQuery.eq('member_id', opts.memberId);
+    const { data: dailyRows } = await dailyQuery;
+    for (const row of dailyRows ?? []) {
+      const attemptId = String(row.attempt_id);
+      if (activeDailyAttemptIds.has(attemptId)) continue;
+      try {
+        await settleMemberSketch({ attemptId }, 'returned');
+        returnedDailyFree += 1;
+      } catch {
+        // Leave for next sweep.
+      }
+    }
+
+    // 3) Orphaned legacy paid credit attempts (strictly brief_id IS NULL)
+    let allowedOrderIds: Set<string> | null = null;
+    if (opts?.memberId) {
+      const { data: memberOrders } = await db
+        .from('novora_credit_order')
+        .select('id')
+        .eq('member_id', opts.memberId);
+      allowedOrderIds = new Set((memberOrders ?? []).map((o) => String(o.id)));
+    }
+    const { data: paidRows } = await db
+      .from('novora_credit_attempt')
+      .select('id, order_id')
+      .eq('state', 'reserved')
+      .is('brief_id', null)
+      .lt('created_at', staleCutoffIso)
+      .limit(100);
+    if (paidRows?.length) {
+      const manager = createStudioPaidCreditManager(createSupabasePaidCreditDriver(db));
+      for (const row of paidRows) {
+        const attemptId = String(row.id);
+        if (allowedOrderIds && !allowedOrderIds.has(String(row.order_id))) continue;
+        if (activePaidAttemptIds.has(attemptId)) continue;
+        try {
+          const settled = await manager.settleCredit(attemptId, false);
+          if (settled === 'returned') returnedPaidCredits += 1;
+        } catch {
+          // Leave for next sweep.
+        }
+      }
+    }
+
+    // 4) Orphaned free-refinement counters (skip members with any activity in the last 30s)
+    let rootsQuery = db
+      .from('novora_studio_sketches')
+      .select('sketch_id, member_id, free_refinements_used')
+      .eq('is_free_refinement', false)
+      .gt('free_refinements_used', 0)
+      .limit(100);
+    if (opts?.memberId) rootsQuery = rootsQuery.eq('member_id', opts.memberId);
+    const { data: rootRows } = await rootsQuery;
+    if (rootRows?.length) {
+      const recentMemberIds = new Set<string>();
+      const candidateMembers = Array.from(new Set(rootRows.map((r) => String(r.member_id))));
+      const [{ data: recentJobs }, { data: recentSketches }] = await Promise.all([
+        db
+          .from('novora_studio_sketch_jobs')
+          .select('member_id')
+          .in('member_id', candidateMembers)
+          .gte('created_at', recentGraceIso),
+        db
+          .from('novora_studio_sketches')
+          .select('member_id')
+          .in('member_id', candidateMembers)
+          .gte('created_at', recentGraceIso),
+      ]);
+      for (const r of recentJobs ?? []) recentMemberIds.add(String(r.member_id));
+      for (const r of recentSketches ?? []) recentMemberIds.add(String(r.member_id));
+
+      for (const root of rootRows) {
+        const mid = String(root.member_id);
+        if (recentMemberIds.has(mid)) continue;
+        const prev = Number(root.free_refinements_used ?? 0);
+        try {
+          const next = await syncRootFreeRefinementsUsed(db, mid, String(root.sketch_id));
+          if (next !== null && next < prev) repairedRefinementRoots += 1;
+        } catch {
+          // Leave for next sweep.
+        }
+      }
+    }
+
+    return {
+      returnedPackUsages,
+      returnedDailyFree,
+      returnedPaidCredits,
+      repairedRefinementRoots,
+      total: returnedPackUsages + returnedDailyFree + returnedPaidCredits + repairedRefinementRoots,
+    };
+  } catch {
+    return empty;
+  }
 }
 
 export async function saveStudioAssetBytes(input: {
