@@ -6,6 +6,7 @@ import {
   findStudioSketchByAsset,
   readStudioMemberPaidCredits,
   readStudioMemberTrialStatus,
+  reconcileOrphanStudioReservations,
   type StudioAllowanceReservation,
   type VerifiedStudioMember,
 } from './server-store';
@@ -43,6 +44,34 @@ function sketchesBucket(): string {
 
 function makeJobId(): string {
   return `JOB-${randomBytes(8).toString('hex').toUpperCase()}`;
+}
+
+/** Pure helper identifying stale reserved records not referenced by any active job. */
+export function reconcileOrphanedReservedIds(input: {
+  reserved: Array<{ id: string; createdAtMs: number; jobId?: string | null }>;
+  activeReservationIds: Set<string>;
+  activeJobIds: Set<string>;
+  cutoffMs: number;
+}): string[] {
+  const orphans: string[] = [];
+  for (const row of input.reserved) {
+    if (row.createdAtMs >= input.cutoffMs) continue;
+    if (input.activeReservationIds.has(row.id)) continue;
+    if (row.jobId && input.activeJobIds.has(row.jobId)) continue;
+    orphans.push(row.id);
+  }
+  return orphans;
+}
+
+/** Pure authoritative free-refinement counter (completed + active, clamped to [0, total]). */
+export function computeAuthoritativeFreeRefinementsUsed(input: {
+  completedCount: number;
+  activeJobCount: number;
+  total: number;
+}): number {
+  const total = Math.max(0, input.total);
+  const used = Math.max(0, input.completedCount) + Math.max(0, input.activeJobCount);
+  return Math.min(total, used);
 }
 
 export function isActiveJobStatus(status: StudioSketchJobStatus): boolean {
@@ -652,7 +681,8 @@ export async function reconcileStaleStudioJobsForMember(
       const changed = await retryPendingJobRefund(member, String(row.job_id));
       if (changed) refunded += 1;
     }
-    return refunded;
+    const orphanRes = await reconcileOrphanStudioReservations({ memberId: member.id, staleCutoffIso: cutoff }).catch(() => null);
+    return refunded + (orphanRes?.total ?? 0);
   } catch {
     return 0;
   }
@@ -660,9 +690,9 @@ export async function reconcileStaleStudioJobsForMember(
 
 export async function reconcileAllStaleStudioJobs(
   limit = 50,
-): Promise<{ scanned: number; refunded: number; recovered: number }> {
+): Promise<{ scanned: number; refunded: number; recovered: number; orphansReturned: number }> {
   const db = createSupabaseAdminClientOrNull();
-  if (!db) return { scanned: 0, refunded: 0, recovered: 0 };
+  if (!db) return { scanned: 0, refunded: 0, recovered: 0, orphansReturned: 0 };
   const cutoff = new Date(Date.now() - STALE_JOB_TIMEOUT_MS).toISOString();
   try {
     const [{ data: staleRows }, { data: unrefundedRows }] = await Promise.all([
@@ -705,13 +735,15 @@ export async function reconcileAllStaleStudioJobs(
       const changed = await retryPendingJobRefund({ id: String(row.member_id), email: '' }, String(row.job_id));
       if (changed) refunded += 1;
     }
+    const orphanRes = await reconcileOrphanStudioReservations({ staleCutoffIso: cutoff }).catch(() => ({ total: 0 }));
     return {
       scanned: (staleRows?.length ?? 0) + (unrefundedRows?.length ?? 0),
       refunded,
       recovered,
+      orphansReturned: orphanRes.total,
     };
   } catch {
-    return { scanned: 0, refunded: 0, recovered: 0 };
+    return { scanned: 0, refunded: 0, recovered: 0, orphansReturned: 0 };
   }
 }
 

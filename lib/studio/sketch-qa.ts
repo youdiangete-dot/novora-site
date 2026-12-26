@@ -143,6 +143,7 @@ export async function auditSketchImageStructure(input: {
     `Locked style DNA: ${input.blueprint.styleDnaSummary ?? 'unspecified'}.`,
     `Locked metal purity: ${input.blueprint.metalPurityLock ?? 'unspecified'}.`,
     `Dual-side details: ${input.blueprint.flags.hasDualSideDetails}.`,
+    'IMPORTANT BRANDING SEPARATION: The official studio paper letterhead is stamped onto the top-left paper margin AFTER this QA check finishes. Therefore, flag any hand-drawn fake corner watermark or any unrequested "NOVORA" stamp physically drawn onto the jewelry metal.',
     'Check specifically for these 8 defects:',
     `0a. WRONG_PIECE_TYPE_OR_MIXED_JEWELRY (CRITICAL): Does the drawn jewelry category FAIL to match the locked piece category "${input.blueprint.lockedCategory}" (e.g., drawing a pendant/necklace when a ring was requested), OR mix two different jewelry types (such as a pendant on top and a ring below) on one sheet, OR add an unrequested animal/mascot/corgi motif?`,
     input.blueprint.styleDnaSummary
@@ -150,14 +151,16 @@ export async function auditSketchImageStructure(input: {
       : '0b. STYLE_DNA_MISSING: Only flag if the sketch obviously contradicts an explicit named motif.',
     '1. INNER_ARC_GEMS (CRITICAL): On a 3/4 oval bracelet/ring loop, does the far back INNER arc (facing skin) show diamonds facing inward toward the wrist/finger?',
     '2. MIXED_FRONT_BACK_STRIP (CRITICAL): Does any close-up detail strip show front-facing diamonds flanking a back-side engraved metal logo plate ("NOVORA" or karat) on the same plane?',
-    '3. LOGO_ON_GEM_FACE (CRITICAL): Is an engraved brand logo or blank plain metal rectangle stamped on the OUTER gemstone face interrupting a continuous diamond line? (Ignore the subtle paper corner watermark NOVORA signature.)',
+    '3. LOGO_ON_GEM_FACE (CRITICAL): Is an engraved brand logo or blank plain metal rectangle stamped on the OUTER gemstone face interrupting a continuous diamond line? (Paper sheet letterhead is stamped after QA, so inspect the jewelry metal itself.)',
     !input.blueprint.flags.hasHallmarkOrLogo
-      ? '3b. UNREQUESTED_HALLMARK_STAMP (CRITICAL): The client did NOT request any hallmark, logo, or engraving on the jewelry. Is "NOVORA", a karat stamp ("14K"/"18K"), or any engraved text/logo stamped onto the jewelry clasp or metal body? (Ignore the subtle paper corner watermark; ONLY inspect the jewelry metal itself.) If yes, mark critical with fixInstruction: "Erase all engraved text, NOVORA logo, and karat stamps from the jewelry clasp and metal surfaces; keep the metal completely smooth and unengraved."'
-      : '3b. UNREQUESTED_HALLMARK_STAMP: Client requested hallmark/engraving, so properly placed inner-face engraving is allowed.',
+      ? '3b. UNREQUESTED_HALLMARK_STAMP (CRITICAL): The client did NOT request any hallmark, logo, or engraving on the jewelry. Is "NOVORA", a karat stamp ("14K"/"18K"), or any engraved text/logo stamped onto the jewelry clasp or metal body? (Paper sheet letterhead is added after QA; ONLY inspect the jewelry metal itself.) If yes, mark critical with fixInstruction: "Erase all engraved text, NOVORA logo, and karat stamps from the jewelry clasp and metal surfaces; keep the metal completely smooth and unengraved."'
+      : !input.blueprint.flags.wantsBrandHallmarkOnMetal
+        ? '3b. UNREQUESTED_HALLMARK_STAMP (CRITICAL): Client requested custom client engraving ONLY (NOT a NOVORA brand hallmark). Is "NOVORA" or any brand logo stamped onto the jewelry metal? If yes, mark critical with fixInstruction: "Remove the unrequested NOVORA brand stamp from the jewelry metal; keep only the client custom engraving on the inner wearing face."'
+        : '3b. UNREQUESTED_HALLMARK_STAMP: Client explicitly requested a NOVORA brand hallmark on the metal, so properly placed 180-degree inner-wearing-face engraving is allowed.',
     '4. BROKEN_STONE_UNIFORMITY (CRITICAL): If uniform stone continuity over a hidden diamond clasp was requested, are clasp stones conspicuously tiny dots, missing, or replaced by plain gold?',
     '4b. MULTIVIEW_CONTRADICTION (CRITICAL): Do multiple views or inset close-ups on the same sheet contradict the hero view in silhouette, stone shape, stone count, or setting architecture?',
     '4c. BROKEN_STRUCTURE_OR_CLASP (CRITICAL): Are prongs, bails, clasps, jump rings, ear posts, or ring shanks floating, severed, disconnected, or physically unwearable?',
-    '5. KARAT_OR_CALLOUT_CONTRADICTION: Does a callout arrow contradict what is drawn at its tip, show a wrong karat label, or include any price / dollar amount?',
+    '5. KARAT_OR_CALLOUT_CONTRADICTION (CRITICAL if 10K/9K appears): Does a callout arrow contradict what is drawn at its tip, show a wrong karat label, include any price / dollar amount, OR show disallowed low-karat gold ("10K" or "9K") anywhere on the sketch sheet (NOVORA does not fabricate 9K/10K gold)?',
     input.locale === 'en'
       ? '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are there ANY Chinese characters anywhere on this English sketch sheet?'
       : '6. LOCALE_LANGUAGE_MISMATCH (CRITICAL): Are handwritten detail annotations written in English prose instead of Traditional Chinese (繁體中文), OR do they contain Simplified Chinese characters instead of Traditional Chinese?',

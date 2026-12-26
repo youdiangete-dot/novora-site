@@ -20,6 +20,7 @@ import { decodeSketchDataUrl, runGuardedSketchGeneration } from '../../../../lib
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../../lib/studio/rate-limit';
 import {
   checkStudioSchemaReady,
+  finalizeStudioAllowance,
   readStudioMember,
   reserveStudioAllowance,
   StudioQuotaError,
@@ -164,11 +165,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const jobId = `JOB-${randomBytes(8).toString('hex').toUpperCase()}`;
+  const preparedAssetId = randomUUID();
+  const inlineRefBlob = !parentAssetId && typeof body.referenceImage === 'string'
+    ? decodeSketchDataUrl(body.referenceImage)
+    : null;
+  let tempRefStoragePath: string | null = null;
+  // Upload temp reference BEFORE reserving allowance so zero Storage I/O occurs between reserve and job insert.
+  if (inlineRefBlob) {
+    tempRefStoragePath = await saveTempJobReferenceBlob(member.id, jobId, inlineRefBlob);
+  }
+
   let reservation;
   try {
     await reconcileStaleStudioJobsForMember(member).catch(() => 0);
-    reservation = await reserveStudioAllowance(member, { isRefinement, parentAssetId });
+    reservation = await reserveStudioAllowance(member, { isRefinement, parentAssetId, jobId });
   } catch (err) {
+    await deleteTempJobReferenceBlob(tempRefStoragePath);
     if (err instanceof StudioQuotaError) {
       return NextResponse.json(
         { error: err.message, code: err.code },
@@ -215,16 +228,6 @@ export async function POST(request: NextRequest) {
     isRefinement,
   };
 
-  const jobId = `JOB-${randomBytes(8).toString('hex').toUpperCase()}`;
-  const preparedAssetId = randomUUID();
-  const inlineRefBlob = !parentAssetId && typeof body.referenceImage === 'string'
-    ? decodeSketchDataUrl(body.referenceImage)
-    : null;
-  let tempRefStoragePath: string | null = null;
-  if (inlineRefBlob) {
-    tempRefStoragePath = await saveTempJobReferenceBlob(member.id, jobId, inlineRefBlob);
-  }
-
   const inserted = await insertStudioSketchJob({
     jobId,
     preparedAssetId,
@@ -241,17 +244,23 @@ export async function POST(request: NextRequest) {
     const msg = locale === 'zh-TW'
       ? '無法建立背景繪製任務，額度已自動退回。'
       : 'Could not enqueue background sketch job. Your allowance has been refunded.';
-    await failStudioSketchJobAndRefundOnce(member, jobId, inserted.code, msg);
-    // Because row was not inserted, ensure reservation is returned directly.
-    const { finalizeStudioAllowance } = await import('../../../../lib/studio/server-store');
-    await finalizeStudioAllowance(member, reservation, false).catch(() => {});
+    // Job row was never inserted — refund reservation directly with retry (never call fail on missing row).
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await finalizeStudioAllowance(member, reservation, false);
+        break;
+      } catch {
+        if (attempt === 1) {
+          console.error('[novora] immediate reserve refund failed (sweeper will reconcile):', jobId, reservation.kind);
+        }
+      }
+    }
     return NextResponse.json({ error: msg, code: inserted.code }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } });
   }
 
   if (inserted.reused) {
     // Concurrent duplicate request won the unique index; refund our redundant reservation cleanly.
     await deleteTempJobReferenceBlob(tempRefStoragePath);
-    const { finalizeStudioAllowance } = await import('../../../../lib/studio/server-store');
     await finalizeStudioAllowance(member, reservation, false).catch(() => {});
     return NextResponse.json(
       { ...serializeJobForClient(inserted.job), reused: true },

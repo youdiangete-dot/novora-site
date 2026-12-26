@@ -54,12 +54,16 @@ export type CompiledSketchBlueprint = {
   styleDnaSummary: string | null;
   metalPurityLock: string | null;
   lockedKaratToken: string | null;
+  disallowedLowKaratRequested: '10K' | '9K' | null;
+  requestedEngravingText: string | null;
   exactStoneSpec: string | null;
   exactLengthSpec: string | null;
   flags: {
     hasHiddenClasp: boolean;
     hasDiamondClasp: boolean;
     hasHallmarkOrLogo: boolean;
+    wantsBrandHallmarkOnMetal: boolean;
+    hasCustomMetalEngraving: boolean;
     uniformStoneSize: boolean;
     hasDualSideDetails: boolean;
   };
@@ -166,9 +170,41 @@ function detectLockedKarat(hay: string): string | null {
   if (/\b24\s*k\b|24k|足金/i.test(hay)) return '24K';
   if (/\b14\s*k\b|14k/i.test(hay)) return '14K';
   if (/\b18\s*k\b|18k/i.test(hay)) return '18K';
+  if (/\bs\s*925\b|925\s*銀|925\s*银|sterling/i.test(hay)) return 'S925';
+  return null;
+}
+
+function detectLowKaratRequest(hay: string): '10K' | '9K' | null {
   if (/\b10\s*k\b|10k/i.test(hay)) return '10K';
   if (/\b9\s*k\b|9k/i.test(hay)) return '9K';
-  if (/\bs\s*925\b|925\s*銀|925\s*银|sterling/i.test(hay)) return 'S925';
+  return null;
+}
+
+export function stripDisallowedLowKaratTokens(text: string): string {
+  return text
+    .replace(/\b(?:9|10)\s*k\b/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s*([·・，,])\s*(?=[·・，,]|$)/g, '')
+    .trim();
+}
+
+const BRAND_HALLMARK_ON_METAL_REGEX =
+  /網站\s*logo|网站\s*logo|品牌印記|品牌印记|品牌字印|novora\s*(?:logo|字印|刻印|刻字|hallmark|stamp)|刻\s*novora|印\s*novora/i;
+
+function extractRequestedEngravingText(text: string): string | null {
+  const patterns = [
+    /刻字\s*[：:\s]*["「『']([^"」』'\n]{1,24})["」』']/,
+    /刻(?:上|入)?\s*["「『']([^"」』'\n]{1,24})["」』']/,
+    /engrave(?:d)?\s+(?:with\s+|the\s+(?:text|words?|initials?|date)\s+)?["']([^"'\n]{1,24})["']/i,
+    /刻字\s*[：:]\s*([^\s，。,.!?\n]{1,20})/,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(text);
+    const candidate = match?.[1]?.trim();
+    if (!candidate) continue;
+    if (/^(?:字印|logo|網站logo|网站logo|品牌印記|novora)$/i.test(candidate)) continue;
+    return candidate;
+  }
   return null;
 }
 
@@ -262,15 +298,37 @@ function buildLocalizedCalloutsAndCard(input: {
   activeStyleLabels: string[];
   metalPurityLock: string | null;
   lockedKaratToken: string | null;
+  disallowedLowKaratRequested: '10K' | '9K' | null;
+  requestedEngravingText: string | null;
   exactStoneSpec: string | null;
   exactLengthSpec: string | null;
   flags: CompiledSketchBlueprint['flags'];
 }): { localizedCallouts: string[]; localizedDetailCard: LocalizedDetailCard } {
-  const { locale, brief, topology, activeStyleLabels, metalPurityLock, lockedKaratToken, exactStoneSpec, exactLengthSpec, flags } = input;
+  const {
+    locale,
+    brief,
+    topology,
+    activeStyleLabels,
+    metalPurityLock,
+    lockedKaratToken,
+    disallowedLowKaratRequested,
+    requestedEngravingText,
+    exactStoneSpec,
+    exactLengthSpec,
+    flags,
+  } = input;
   const fromBrief = (brief.sketchCallouts ?? [])
-    .map((s) => (locale === 'zh-TW' ? toTraditionalChinese(s.trim()) : s.trim()))
+    .map((s) => stripDisallowedLowKaratTokens(locale === 'zh-TW' ? toTraditionalChinese(s.trim()) : s.trim()))
     .filter((s) => s.length > 0 && (locale === 'zh-TW' || !CJK_REGEX.test(s)))
-    .filter((s) => flags.hasHallmarkOrLogo || !/hallmark|logo|字印|刻印|刻字|\bnovora\b/i.test(s));
+    .filter((s) => {
+      if (!flags.hasHallmarkOrLogo) {
+        return !/hallmark|logo|字印|刻印|刻字|\bnovora\b/i.test(s);
+      }
+      if (!flags.wantsBrandHallmarkOnMetal) {
+        return !/\bnovora\b|網站\s*logo|品牌字印|品牌印記/i.test(s);
+      }
+      return true;
+    });
 
   const generated: string[] = [];
   if (locale === 'zh-TW') {
@@ -290,11 +348,19 @@ function buildLocalizedCalloutsAndCard(input: {
       generated.push('隱藏式開關結構，線條俐落流暢');
     }
     if (flags.hasHallmarkOrLogo) {
-      generated.push(
-        lockedKaratToken
-          ? `背面佩戴面刻 NOVORA 與 ${lockedKaratToken} 字印`
-          : '背面佩戴面刻 NOVORA 字印',
-      );
+      if (flags.wantsBrandHallmarkOnMetal) {
+        generated.push(
+          lockedKaratToken
+            ? `背面佩戴面刻 NOVORA 與 ${lockedKaratToken} 字印`
+            : '背面佩戴面刻 NOVORA 字印',
+        );
+      } else {
+        generated.push(
+          requestedEngravingText
+            ? `背面佩戴面客製刻字「${requestedEngravingText}」`
+            : '背面佩戴面客製刻字預留區',
+        );
+      }
     }
     if (exactLengthSpec) {
       generated.push(`${exactLengthSpec} 貼合比例`);
@@ -312,11 +378,19 @@ function buildLocalizedCalloutsAndCard(input: {
       generated.push('Concealed flush clasp mechanism');
     }
     if (flags.hasHallmarkOrLogo) {
-      generated.push(
-        lockedKaratToken
-          ? `Inner wearing-face NOVORA & ${lockedKaratToken} hallmark`
-          : 'Inner wearing-face NOVORA hallmark',
-      );
+      if (flags.wantsBrandHallmarkOnMetal) {
+        generated.push(
+          lockedKaratToken
+            ? `Inner wearing-face NOVORA & ${lockedKaratToken} hallmark`
+            : 'Inner wearing-face NOVORA hallmark',
+        );
+      } else {
+        generated.push(
+          requestedEngravingText
+            ? `Inner wearing-face custom engraving "${requestedEngravingText}"`
+            : 'Inner wearing-face custom engraving zone',
+        );
+      }
     }
     if (exactLengthSpec) {
       generated.push(`${exactLengthSpec} balanced proportion`);
@@ -325,7 +399,8 @@ function buildLocalizedCalloutsAndCard(input: {
 
   const dedup = new Set<string>();
   const localizedCallouts: string[] = [];
-  for (const item of [...fromBrief, ...generated]) {
+  for (const rawItem of [...fromBrief, ...generated]) {
+    const item = stripDisallowedLowKaratTokens(rawItem);
     if (!item || dedup.has(item)) continue;
     dedup.add(item);
     localizedCallouts.push(item);
@@ -335,24 +410,36 @@ function buildLocalizedCalloutsAndCard(input: {
   const craftNotes = locale === 'zh-TW'
     ? [
         flags.hasHiddenClasp && flags.hasDiamondClasp ? '正面鑽扣等大連續無字印' : flags.hasHiddenClasp ? '隱藏式安全扣頭' : '',
-        flags.hasHallmarkOrLogo ? '背面佩戴面（180°翻面）刻字印' : '',
+        flags.wantsBrandHallmarkOnMetal
+          ? '背面佩戴面（180°翻面）刻品牌字印'
+          : flags.hasHallmarkOrLogo
+            ? `背面佩戴面（180°翻面）僅刻客戶文字${requestedEngravingText ? `「${requestedEngravingText}」` : ''}，不含品牌字印`
+            : '金屬無刻字（圖紙左上角僅為工作室抬頭標誌，非實物刻字）',
         flags.uniformStoneSize ? '整圈寶石大小與鑲口高度一致' : '',
-      ].filter(Boolean).join('；') || '比例與結構依日常配戴舒適度提案（設計師建議，可微調）'
+      ].filter(Boolean).join('；')
     : [
         flags.hasHiddenClasp && flags.hasDiamondClasp ? 'Continuous uniform stones over hidden clasp (no front logo)' : flags.hasHiddenClasp ? 'Concealed flush clasp' : '',
-        flags.hasHallmarkOrLogo ? 'Hallmark isolated on 180°-flipped inner wearing face' : '',
+        flags.wantsBrandHallmarkOnMetal
+          ? 'Brand hallmark isolated on 180°-flipped inner wearing face'
+          : flags.hasHallmarkOrLogo
+            ? `Custom client engraving${requestedEngravingText ? ` "${requestedEngravingText}"` : ''} on inner wearing face only (no NOVORA stamp on metal)`
+            : 'Unengraved metal (top-left NOVORA mark is sheet letterhead only, not engraved on piece)',
         flags.uniformStoneSize ? 'Matched stone diameter & setting height' : '',
-      ].filter(Boolean).join('; ') || 'Balanced proportions proposed for everyday wear (Studio suggestion, adjustable)';
+      ].filter(Boolean).join('; ');
 
   const styleTextTw = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : `${VIBE_LABELS[brief.vibe].tw}（設計師建議）`;
   const styleTextEn = activeStyleLabels.length > 0 ? activeStyleLabels.join(' + ') : `${VIBE_LABELS[brief.vibe].en} (Studio suggestion)`;
 
   const metalTextTw = metalPurityLock
     ? translateMetalLockToTw(metalPurityLock, brief.tone)
-    : `${translateMetalLockToTw(metalPurityLock, brief.tone)}（設計師建議）`;
+    : disallowedLowKaratRequested
+      ? '不製作 10K/9K，建議 14K/18K（設計師建議）'
+      : `${translateMetalLockToTw(metalPurityLock, brief.tone)}（設計師建議）`;
   const metalTextEn = metalPurityLock
     ? metalPurityLock
-    : `${METAL_COLOR_BY_TONE[brief.tone]} (Studio suggestion)`;
+    : disallowedLowKaratRequested
+      ? '10K/9K not offered; 14K/18K recommended (Studio suggestion)'
+      : `${METAL_COLOR_BY_TONE[brief.tone]} (Studio suggestion)`;
 
   const items: Array<{ label: string; value: string }> = locale === 'zh-TW'
     ? [
@@ -562,6 +649,9 @@ export function compileSketchBlueprint(input: {
   const refineHay = (input.refinementNote ?? '').toLowerCase();
   const topology = classifyTopology(effectiveBrief.category, hay);
   const lockedKaratToken = (refineHay ? detectLockedKarat(refineHay) : null) ?? detectLockedKarat(hay);
+  const disallowedLowKaratRequested = lockedKaratToken
+    ? null
+    : ((refineHay ? detectLowKaratRequest(refineHay) : null) ?? detectLowKaratRequest(hay));
   const metalPurityLock =
     (refineHay && detectMetalPurityLock(refineHay, effectiveBrief.tone, lockedKaratToken) && /(?:rose\s*gold|玫瑰金|white\s*gold|白金|platinum|鉑金|铂金|yellow\s*gold|黃金|黄金|黃k|黄k|k黃|k黄|pt\s*9[05]0|s\s*925|sterling)/i.test(refineHay))
       ? detectMetalPurityLock(refineHay, effectiveBrief.tone, lockedKaratToken)
@@ -573,13 +663,21 @@ export function compileSketchBlueprint(input: {
   const hasDiamondClasp =
     /diamond[- ]set\s*clasp|clasp\s*with\s*diamond|stone[- ]covered\s*clasp|扣頭鑲鑽|扣头镶钻|扣鑲鑽|扣镶钻|隱藏式鑽石扣|隐藏式钻石扣/i.test(hay) ||
     (topology === 'tennis_line_bracelet' && hasHiddenClasp);
-  const clientAuthoredHay = effectiveBrief.conversationText?.trim()
-    ? [effectiveBrief.conversationText, input.refinementNote ?? ''].join(' | ').toLowerCase()
-    : [effectiveBrief.title, effectiveBrief.storySummary, effectiveBrief.visualElements, input.refinementNote ?? ''].join(' | ').toLowerCase();
+  const clientAuthoredRaw = effectiveBrief.conversationText?.trim()
+    ? [effectiveBrief.conversationText, input.refinementNote ?? ''].join(' | ')
+    : [effectiveBrief.title, effectiveBrief.storySummary, effectiveBrief.visualElements, input.refinementNote ?? ''].join(' | ');
+  const clientAuthoredHay = clientAuthoredRaw.toLowerCase();
   const rejectsHallmark = /(?:不要|別刻|别刻|無|无|不刻|不用|去除|移除|no\s+|without\s+)(?:任何)?(?:字印|刻印|刻字|logo|品牌印記|hallmark|engrav)/i.test(clientAuthoredHay);
   const hasHallmarkOrLogo =
     !rejectsHallmark &&
     /hallmark|engrav|logo|stamp|字印|刻印|刻字|網站logo|网站logo|品牌印記|品牌印记/i.test(clientAuthoredHay);
+  const wantsBrandHallmarkOnMetal =
+    !rejectsHallmark && BRAND_HALLMARK_ON_METAL_REGEX.test(clientAuthoredHay);
+  const requestedEngravingText = hasHallmarkOrLogo
+    ? extractRequestedEngravingText(clientAuthoredRaw)
+    : null;
+  const hasCustomMetalEngraving =
+    hasHallmarkOrLogo && (!wantsBrandHallmarkOnMetal || Boolean(requestedEngravingText));
   const uniformStoneSize =
     topology === 'tennis_line_bracelet' ||
     topology === 'eternity_band' ||
@@ -634,7 +732,20 @@ export function compileSketchBlueprint(input: {
     rules.add('KARAT_PURITY_LOCK');
     preflightFixesApplied.push(`Locked metal purity to ${metalPurityLock ?? lockedKaratToken}`);
   }
+  if (disallowedLowKaratRequested) {
+    mandatoryConstraints.push(
+      'NOVORA fine-jewelry standard forbids 9K/10K gold; NEVER render "10K" or "9K" anywhere on the sketch sheet. Propose fine gold tones (14K/18K recommended) without falsely locking 10K.',
+    );
+    forbiddenErrors.push(
+      'CRITICAL INDUSTRY-RULE ERROR: Never label, stamp, or annotate "10K" or "9K" gold anywhere on a NOVORA fine-jewelry sketch.',
+    );
+    preflightFixesApplied.push(`Rejected disallowed low-karat request (${disallowedLowKaratRequested}); recommended 14K/18K`);
+  }
   if (topology === 'earring_pair') rules.add('EARRING_PAIR_SYMMETRY');
+
+  mandatoryConstraints.push(
+    'TWO-LAYER BRANDING SEPARATION: Layer 1 (paper sheet letterhead) is strictly blank studio stationery in the top-left paper margin and is NOT physical jewelry engraving. Layer 2 (physical jewelry metal engraving) follows ONLY explicit client opt-in rules below.',
+  );
 
   mandatoryConstraints.push(
     'Two opposite physical surfaces: the OUTER / GEM-SETTING FACE faces away from the skin and carries ALL gemstones; the INNER / WEARING FACE touches the skin and shows ONLY smooth metal gallery undersides, hollow culet back-holes, and flat metal clasp/shank backs.',
@@ -667,14 +778,27 @@ export function compileSketchBlueprint(input: {
   }
 
   if (hasHallmarkOrLogo) {
-    const stampText = lockedKaratToken ? `"NOVORA" and "${lockedKaratToken}"` : '"NOVORA"';
-    mandatoryConstraints.push(
-      `Discreetly engrave ${stampText} ONLY on the smooth flat metal INNER / WEARING FACE (clasp underside or inner ring shank), completely separate from the paper corner signature watermark.`,
-    );
+    if (wantsBrandHallmarkOnMetal) {
+      const stampParts = ['"NOVORA"'];
+      if (lockedKaratToken) stampParts.push(`"${lockedKaratToken}"`);
+      if (requestedEngravingText) stampParts.push(`"${requestedEngravingText}"`);
+      mandatoryConstraints.push(
+        `Discreetly engrave ${stampParts.join(' and ')} ONLY on the smooth flat metal INNER / WEARING FACE (clasp underside or inner ring shank), completely separate from the paper corner studio letterhead.`,
+      );
+      preflightFixesApplied.push('Isolated brand hallmark engraving onto 180-degree flipped inner wearing face');
+    } else {
+      const customTarget = requestedEngravingText ? `"${requestedEngravingText}"` : 'the client-requested custom engraving text';
+      mandatoryConstraints.push(
+        `CUSTOM CLIENT ENGRAVING ONLY (NO BRAND LOGO ON METAL): Discreetly engrave ONLY ${customTarget} on the smooth flat metal INNER / WEARING FACE (clasp underside or inner ring shank). Do NOT stamp "NOVORA", website logos, or unrequested brand hallmarks onto the jewelry metal.`,
+      );
+      forbiddenErrors.push(
+        'CRITICAL UNREQUESTED BRAND STAMP ERROR: Client requested custom engraving only — never stamp "NOVORA" or any brand logo onto the jewelry metal.',
+      );
+      preflightFixesApplied.push('Isolated client custom engraving onto 180-degree flipped inner wearing face without brand logo');
+    }
     forbiddenErrors.push(
-      'CRITICAL 2D ERROR: Never draw a back-side engraved metal logo plate flanked on the left and right by front-facing diamonds on the same strip.',
+      'CRITICAL 2D ERROR: Never draw a back-side engraved metal plate flanked on the left and right by front-facing diamonds on the same strip.',
     );
-    preflightFixesApplied.push('Isolated hallmark engraving onto 180-degree flipped inner wearing face');
   } else {
     mandatoryConstraints.push(
       'NO ENGRAVING / NO HALLMARK ON JEWELRY METAL: The client did NOT request any logo, hallmark, or engraving. Keep EVERY metal surface of the jewelry — including the clasp front, clasp underside, and inner band — 100% smooth, plain, and completely unengraved (ZERO "NOVORA", ZERO karat stamp, ZERO engraved text on the metal).',
@@ -702,20 +826,30 @@ export function compileSketchBlueprint(input: {
   let layoutPlan: string;
   if (hasDualSideDetails) {
     const detailALabel = input.locale === 'zh-TW' ? '正面鑽石扣頭特寫（無字印）' : 'Detail A — Front Gem Face (No Logo)';
-    const detailBLabel = input.locale === 'zh-TW' ? '背面佩戴面字印（180°翻面）' : 'Detail B — Inner Wearing Back View (180° Flipped)';
+    const detailBLabel = wantsBrandHallmarkOnMetal
+      ? (input.locale === 'zh-TW' ? '背面佩戴面字印（180°翻面）' : 'Detail B — Inner Wearing Back View (180° Flipped)')
+      : (input.locale === 'zh-TW' ? '背面佩戴面客製刻字（180°翻面）' : 'Detail B — Inner Custom Engraving (180° Flipped)');
+    const zone3Engraving = wantsBrandHallmarkOnMetal
+      ? `engraved cleanly with "NOVORA"${lockedKaratToken ? ` "${lockedKaratToken}"` : ''}${requestedEngravingText ? ` "${requestedEngravingText}"` : ''}`
+      : `engraved cleanly with ONLY ${requestedEngravingText ? `"${requestedEngravingText}"` : 'the requested custom client text'} (ZERO "NOVORA" brand stamp)`;
     layoutPlan = [
       'STRICT 3-ZONE VERTICAL SHEET LAYOUT (physically separate front and back so surfaces NEVER mix):',
       '- ZONE 1 (Top / Center Hero): One 3/4 oval perspective sketch of the complete piece. Near front arc = OUTER gem-setting face (uniform full-size diamonds). Far inner back arc seen through the opening = INNER wearing face ONLY (hollow metal basket undersides + plain flat metal clasp back, ZERO inward-facing diamonds).',
       `- ZONE 2 (Lower-Left Close-Up Inset — label "${detailALabel}"): Horizontal straight-on view of the FRONT / OUTER gem-setting face across the closed hidden clasp. ALL links left, center over clasp, and right show uniform identical-size diamonds continuously with ZERO blank gold plate and ZERO logo text.`,
-      `- ZONE 3 (Lower-Right Close-Up Inset — label "${detailBLabel}"): Separate horizontal straight-on view with the ENTIRE strip flipped 180° onto its BACK wearing face. The center shows the smooth flat metal clasp underside engraved cleanly with "NOVORA"${lockedKaratToken ? ` "${lockedKaratToken}"` : ''} and the concealed push-release latch, AND every flanking link on both left and right shows ONLY hollow metal gallery undersides / circular culet back-holes (ZERO front-facing diamonds).`,
+      `- ZONE 3 (Lower-Right Close-Up Inset — label "${detailBLabel}"): Separate horizontal straight-on view with the ENTIRE strip flipped 180° onto its BACK wearing face. The center shows the smooth flat metal clasp underside ${zone3Engraving} and the concealed push-release latch, AND every flanking link on both left and right shows ONLY hollow metal gallery undersides / circular culet back-holes (ZERO front-facing diamonds).`,
     ].join('\n');
     preflightFixesApplied.push('Activated 3-Zone vertical front/back separation sheet layout');
   } else if (hasHallmarkOrLogo) {
-    const backLabel = input.locale === 'zh-TW' ? '背面佩戴面字印（180°翻面）' : 'Inner Wearing-Face Back View';
+    const backLabel = wantsBrandHallmarkOnMetal
+      ? (input.locale === 'zh-TW' ? '背面佩戴面字印（180°翻面）' : 'Inner Wearing-Face Back View')
+      : (input.locale === 'zh-TW' ? '背面佩戴面客製刻字（180°翻面）' : 'Inner Custom Engraving Back View');
+    const backEngraving = wantsBrandHallmarkOnMetal
+      ? `the discreet engraved hallmark${lockedKaratToken ? ` ("NOVORA", "${lockedKaratToken}")` : ' ("NOVORA")'}`
+      : `ONLY the discreet custom client engraving${requestedEngravingText ? ` ("${requestedEngravingText}")` : ''} with ZERO "NOVORA" brand stamp`;
     layoutPlan = [
       'STRICT 2-ZONE SHEET LAYOUT:',
       '- ZONE 1 (Hero): One 3/4 perspective sketch showing the outer gem-setting face cleanly (ZERO logo on the gemstones or front face).',
-      `- ZONE 2 (Small Separate Inset — label "${backLabel}"): Flipped 180° to show ONLY the smooth inner wearing surface (metal basket undersides / inner band) carrying the discreet engraved hallmark${lockedKaratToken ? ` ("NOVORA", "${lockedKaratToken}")` : ' ("NOVORA")'}.`,
+      `- ZONE 2 (Small Separate Inset — label "${backLabel}"): Flipped 180° to show ONLY the smooth inner wearing surface (metal basket undersides / inner band) carrying ${backEngraving}.`,
     ].join('\n');
   } else {
     layoutPlan = [
@@ -732,12 +866,16 @@ export function compileSketchBlueprint(input: {
     activeStyleLabels: canonical.activeStyleLabels,
     metalPurityLock,
     lockedKaratToken,
+    disallowedLowKaratRequested,
+    requestedEngravingText,
     exactStoneSpec,
     exactLengthSpec,
     flags: {
       hasHiddenClasp,
       hasDiamondClasp,
       hasHallmarkOrLogo,
+      wantsBrandHallmarkOnMetal,
+      hasCustomMetalEngraving,
       uniformStoneSize,
       hasDualSideDetails,
     },
@@ -751,12 +889,16 @@ export function compileSketchBlueprint(input: {
     styleDnaSummary,
     metalPurityLock,
     lockedKaratToken,
+    disallowedLowKaratRequested,
+    requestedEngravingText,
     exactStoneSpec,
     exactLengthSpec,
     flags: {
       hasHiddenClasp,
       hasDiamondClasp,
       hasHallmarkOrLogo,
+      wantsBrandHallmarkOnMetal,
+      hasCustomMetalEngraving,
       uniformStoneSize,
       hasDualSideDetails,
     },
@@ -780,17 +922,25 @@ export function buildGuardedSketchPrompt(input: {
   blueprint: CompiledSketchBlueprint;
   qaRepairInstructions?: string[];
 }): string {
-  const safeStoryRaw = sanitizePromptText(input.brief.storySummary);
-  const safeVisualRaw = sanitizePromptText(input.brief.visualElements);
-  const safeVisualEnRaw = input.brief.visualPromptEn ? sanitizePromptText(input.brief.visualPromptEn) : '';
-  const safeVisualEn = !input.blueprint.flags.hasHallmarkOrLogo && safeVisualEnRaw
-    ? safeVisualEnRaw
-        .split(/(?<=[.!?;])\s+/)
-        .filter((s) => !/hallmark|engrav|\blogo\b|\bstamp\b|字印|刻印|刻字|\bnovora\b/i.test(s))
-        .join(' ')
-        .trim()
+  const safeStoryRaw = stripDisallowedLowKaratTokens(sanitizePromptText(input.brief.storySummary));
+  const safeVisualRaw = stripDisallowedLowKaratTokens(sanitizePromptText(input.brief.visualElements));
+  const safeVisualEnRaw = stripDisallowedLowKaratTokens(input.brief.visualPromptEn ? sanitizePromptText(input.brief.visualPromptEn) : '');
+  const safeVisualEn = safeVisualEnRaw
+    ? (!input.blueprint.flags.hasHallmarkOrLogo
+        ? safeVisualEnRaw
+            .split(/(?<=[.!?;])\s+/)
+            .filter((s) => !/hallmark|engrav|\blogo\b|\bstamp\b|字印|刻印|刻字|\bnovora\b/i.test(s))
+            .join(' ')
+            .trim()
+        : !input.blueprint.flags.wantsBrandHallmarkOnMetal
+          ? safeVisualEnRaw
+              .split(/(?<=[.!?;])\s+/)
+              .filter((s) => !/\bnovora\b|brand\s+hallmark|website\s+logo|網站\s*logo|品牌字印|品牌印記/i.test(s))
+              .join(' ')
+              .trim()
+          : safeVisualEnRaw)
     : safeVisualEnRaw;
-  const safeRefineRaw = input.refinementNote ? sanitizePromptText(input.refinementNote) : '';
+  const safeRefineRaw = stripDisallowedLowKaratTokens(input.refinementNote ? sanitizePromptText(input.refinementNote) : '');
 
   const safeStory = input.locale === 'zh-TW'
     ? toTraditionalChinese(safeStoryRaw)
@@ -808,7 +958,7 @@ export function buildGuardedSketchPrompt(input: {
 
   const purityExample = input.blueprint.lockedKaratToken ?? 'karat hallmark';
   const paperMarkClause =
-    'PAPER MARGIN FOR STUDIO LETTERHEAD: Leave the top-left paper margin (roughly top 12% × left 26%) clean warm blank paper with no text or drawn jewelry, because our print studio stamps the official NOVORA letterhead mark there after illustration. Do NOT hand-letter or draw your own "NOVORA" corner watermark.';
+    'PAPER MARGIN FOR STUDIO LETTERHEAD: Leave the top-left paper margin (roughly top 12% × left 26%) clean warm blank paper with no text or drawn jewelry, because our print studio stamps the official NOVORA stationery letterhead there AFTER illustration (paper branding ONLY, completely separate from physical jewelry engraving). Do NOT hand-letter or draw your own "NOVORA" corner watermark.';
   const langNote = input.locale === 'zh-TW'
     ? `STRICT LANGUAGE LOCK (TRADITIONAL CHINESE ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in Traditional Chinese (繁體中文). ZERO Simplified Chinese characters and ZERO English descriptive sentences (only the "NOVORA" brand mark, metal purity code like ${purityExample}, and units like ct/cm may use Latin characters). ${paperMarkClause}`
     : `STRICT LANGUAGE LOCK (ENGLISH ONLY): Every handwritten annotation, detail heading, and callout on the sketch sheet MUST be strictly in English. ZERO Chinese characters anywhere on the paper. ${paperMarkClause}`;
@@ -875,8 +1025,20 @@ export function auditPromptSelfConsistency(
   }
   if (blueprint.flags.hasHallmarkOrLogo && (!lower.includes('180°') || !lower.includes('wearing'))) {
     conflicts.push('MISSING_BACKSIDE_180_SEPARATION');
+  } else if (blueprint.flags.hasHallmarkOrLogo && !blueprint.flags.wantsBrandHallmarkOnMetal && !prompt.includes('NO BRAND LOGO ON METAL')) {
+    conflicts.push('MISSING_NO_BRAND_LOGO_ON_CUSTOM_ENGRAVING_GUARD');
   } else if (!blueprint.flags.hasHallmarkOrLogo && !prompt.includes('NO ENGRAVING / NO HALLMARK ON JEWELRY METAL')) {
     conflicts.push('MISSING_NO_UNREQUESTED_STAMP_GUARD');
+  }
+  if (!prompt.includes('PAPER MARGIN FOR STUDIO LETTERHEAD')) {
+    conflicts.push('MISSING_BRAND_ENGRAVING_SEPARATION');
+  }
+  {
+    const start = prompt.indexOf('EXACT HANDWRITTEN CALLOUTS');
+    const end = prompt.indexOf('MANDATORY JEWELRY ENGINEERING RULES:');
+    if (start >= 0 && end > start && /\b(?:9|10)\s*k\b/i.test(prompt.slice(start, end))) {
+      conflicts.push('DISALLOWED_LOW_KARAT_LEAK');
+    }
   }
   if (blueprint.topology === 'tennis_line_bracelet') {
     if (!lower.includes('never draw small or large diamonds facing inward')) conflicts.push('MISSING_INNER_ARC_GUARD');
