@@ -138,6 +138,9 @@ export default function StudioWorkspace({
     : null;
   const [generating, setGenerating] = useState(false);
   const [genStage, setGenStage] = useState<0 | 1 | 2 | 3>(0);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const jobPollTimerRef = useRef<number | null>(null);
+  const pendingIdemKeyRef = useRef<string | null>(null);
   const [generated, setGenerated] = useState<GeneratedSketch | null>(initialSelectedSketch);
   const [recentSketches, setRecentSketches] = useState<GeneratedSketch[]>(initialRecentSketches);
   const [sketchVersions, setSketchVersions] = useState<GeneratedSketch[]>(initialSelectedSketch ? [initialSelectedSketch] : []);
@@ -197,15 +200,177 @@ export default function StudioWorkspace({
   const generatingLabel = progressLabels[genStage];
 
   useEffect(() => {
-    if (!generating) {
-      setGenStage(0);
+    if (!generating || activeJobId) {
+      if (!generating) setGenStage(0);
       return;
     }
     const timer = window.setInterval(() => {
       setGenStage((prev) => (prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3));
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [generating]);
+  }, [generating, activeJobId]);
+
+  const activeJobStorageKey = `novora_studio_active_job_v1:${locale}:${draftScope}`;
+
+  const applyCompletedSketchPayload = (json: Record<string, unknown>) => {
+    if (json.trialStatus) {
+      setTrialStatus(json.trialStatus as StudioFreeTrialStatus);
+      setDailyFreeAvailable(Boolean((json.trialStatus as StudioFreeTrialStatus).eligibleToday));
+    } else if (json.usedFreeToday === true && !unlimitedTest) {
+      setDailyFreeAvailable(false);
+    }
+    if (typeof json.paidCreditsAvailable === 'number') {
+      setPaidCreditsAvailable(json.paidCreditsAvailable);
+    }
+    if (typeof json.paidCreditsUsable === 'boolean') {
+      setPaidCreditsUsable(json.paidCreditsUsable);
+    }
+
+    const nextSketch: GeneratedSketch = {
+      sketchId: String(json.sketchId),
+      rootSketchId: String(json.rootSketchId ?? json.sketchId),
+      assetId: String(json.assetId),
+      assetUrl: String(json.assetUrl),
+      title: String(json.title),
+      brief: json.brief as SketchBriefForGuard,
+      detailNotes: json.detailNotes as LocalizedDetailCard | undefined,
+      refinementsTotal: typeof json.refinementsTotal === 'number' ? json.refinementsTotal : 3,
+      refinementsUsed: typeof json.refinementsUsed === 'number' ? json.refinementsUsed : 0,
+      refinementsRemaining: typeof json.refinementsRemaining === 'number' ? json.refinementsRemaining : 3,
+      qaSummary: json.qaSummary as GeneratedSketch['qaSummary'],
+      backupEmailStatus: json.backupEmailStatus as GeneratedSketch['backupEmailStatus'],
+      backupEmailTo: typeof json.backupEmailTo === 'string' ? json.backupEmailTo : null,
+    };
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+      window.sessionStorage.removeItem(guestDraftKey);
+      window.sessionStorage.removeItem(activeJobStorageKey);
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+    void deleteReferenceDraftImage(draftStorageKey);
+    void deleteReferenceDraftImage(guestDraftKey);
+    setRestorableDraft(null);
+    setRefRestoreWarning(null);
+    setConfirmPaidRefine(false);
+    pendingIdemKeyRef.current = null;
+    setGenerated(nextSketch);
+    setBackupNotice(null);
+    setBackupError(null);
+    window.setTimeout(() => {
+      canvasFrameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+    setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
+    setSketchVersions((prev) => {
+      if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
+      return [
+        ...prev.map((item) => ({
+          ...item,
+          refinementsTotal: nextSketch.refinementsTotal,
+          refinementsUsed: nextSketch.refinementsUsed,
+          refinementsRemaining: nextSketch.refinementsRemaining,
+        })),
+        nextSketch,
+      ];
+    });
+    setShowRefine(false);
+    setRefineText('');
+    setContactDone(null);
+    setContactErr(null);
+  };
+
+  const clearJobPolling = () => {
+    if (jobPollTimerRef.current !== null) {
+      window.clearTimeout(jobPollTimerRef.current);
+      jobPollTimerRef.current = null;
+    }
+  };
+
+  const pollSketchJob = (jobId: string) => {
+    clearJobPolling();
+    setActiveJobId(jobId);
+    setGenerating(true);
+    try {
+      window.sessionStorage.setItem(activeJobStorageKey, jobId);
+      const url = new URL(window.location.href);
+      url.searchParams.set('job', jobId);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore URL/storage errors.
+    }
+
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/studio-sketch/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+        if (res.status === 404 || res.status === 401) {
+          clearJobPolling();
+          setActiveJobId(null);
+          setGenerating(false);
+          try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+          return;
+        }
+        if (!res.ok) {
+          jobPollTimerRef.current = window.setTimeout(() => void tick(), 3000);
+          return;
+        }
+        const job = await res.json();
+        if (typeof job.stageIndex === 'number') {
+          setGenStage(Math.max(0, Math.min(3, job.stageIndex)) as 0 | 1 | 2 | 3);
+        }
+        if (job.status === 'completed' && job.result) {
+          clearJobPolling();
+          setActiveJobId(null);
+          setGenerating(false);
+          applyCompletedSketchPayload(job.result as Record<string, unknown>);
+          return;
+        }
+        if (job.status === 'failed') {
+          clearJobPolling();
+          setActiveJobId(null);
+          setGenerating(false);
+          pendingIdemKeyRef.current = null;
+          try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+          setErrorMsg(job.errorMessage || copy.genericError);
+          return;
+        }
+        jobPollTimerRef.current = window.setTimeout(() => void tick(), 2500);
+      } catch {
+        jobPollTimerRef.current = window.setTimeout(() => void tick(), 3500);
+      }
+    };
+    jobPollTimerRef.current = window.setTimeout(() => void tick(), 1200);
+  };
+
+  useEffect(() => {
+    if (!authenticated || !memberId || initialActiveSketchId) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlJob = params.get('job');
+      const storedJob = window.sessionStorage.getItem(activeJobStorageKey);
+      const candidate = urlJob || storedJob;
+      if (candidate && /^JOB-[A-F0-9]{16}$/.test(candidate)) {
+        pollSketchJob(candidate);
+        return;
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    let cancelled = false;
+    fetch('/api/studio-sketch/jobs', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled && data.job?.jobId && /^JOB-[A-F0-9]{16}$/.test(String(data.job.jobId))) {
+          pollSketchJob(String(data.job.jobId));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      clearJobPolling();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, memberId, activeJobStorageKey, initialActiveSketchId]);
 
   // Cross-tab membership session sync + strict isolation when switching accounts.
   useEffect(() => {
@@ -606,25 +771,50 @@ export default function StudioWorkspace({
     setGenerating(true);
     setShareUrl(null);
     setCopiedShare(false);
+    let delegatedToAsyncPoller = false;
     try {
       const activeCustomStyle = currentSpec.customStyle || customStyleText.trim();
-      const res = await fetch('/api/studio-sketch', {
+      const idempotencyKey = pendingIdemKeyRef.current || `draw-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      pendingIdemKeyRef.current = idempotencyKey;
+      const reqBody = JSON.stringify({
+        idempotencyKey,
+        locale,
+        brief,
+        ...(currentSpec.selectedStyles.length ? { selectedStyles: currentSpec.selectedStyles } : {}),
+        ...(activeCustomStyle ? { customStyle: activeCustomStyle } : {}),
+        ...(userText ? { conversationText: userText.slice(0, 1600) } : {}),
+        ...(opts.isRefine && generated
+          ? { parentAssetId: generated.assetId, refinementNote: opts.note }
+          : refImageDataUrl
+            ? { referenceImage: refImageDataUrl }
+            : {}),
+      });
+
+      // Prefer durable async job endpoint so closing tab/network drop never loses the sketch or credit.
+      let res = await fetch('/api/studio-sketch/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          locale,
-          brief,
-          ...(currentSpec.selectedStyles.length ? { selectedStyles: currentSpec.selectedStyles } : {}),
-          ...(activeCustomStyle ? { customStyle: activeCustomStyle } : {}),
-          ...(userText ? { conversationText: userText.slice(0, 1600) } : {}),
-          ...(opts.isRefine && generated
-            ? { parentAssetId: generated.assetId, refinementNote: opts.note }
-            : refImageDataUrl
-              ? { referenceImage: refImageDataUrl }
-              : {}),
-        }),
+        body: reqBody,
       });
-      const json = await res.json();
+      let json = await res.json();
+
+      // Seamless fallback to synchronous endpoint if Stage 2 jobs SQL migration has not been applied yet.
+      if (res.status === 503 && json?.code === 'STUDIO_JOBS_SCHEMA_PENDING') {
+        res = await fetch('/api/studio-sketch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: reqBody,
+        });
+        json = await res.json();
+      } else if (res.status === 202 && typeof json?.jobId === 'string') {
+        delegatedToAsyncPoller = true;
+        pollSketchJob(json.jobId);
+        return;
+      } else if (res.status === 200 && json?.status === 'completed' && json?.result) {
+        applyCompletedSketchPayload(json.result as Record<string, unknown>);
+        return;
+      }
+
       if (res.status === 401) {
         persistDraftForAuthRedirect();
         setAuthenticated(false);
@@ -654,72 +844,14 @@ export default function StudioWorkspace({
       }
       if (!res.ok) throw new Error(json.error || copy.genericError);
 
-      if (json.trialStatus) {
-        setTrialStatus(json.trialStatus as StudioFreeTrialStatus);
-        setDailyFreeAvailable(Boolean(json.trialStatus.eligibleToday));
-      } else if (json.usedFreeToday === true && !unlimitedTest) {
-        setDailyFreeAvailable(false);
-      }
-      if (typeof json.paidCreditsAvailable === 'number') {
-        setPaidCreditsAvailable(json.paidCreditsAvailable);
-      }
-      if (typeof json.paidCreditsUsable === 'boolean') {
-        setPaidCreditsUsable(json.paidCreditsUsable);
-      }
-
-      const nextSketch: GeneratedSketch = {
-        sketchId: json.sketchId,
-        rootSketchId: json.rootSketchId ?? json.sketchId,
-        assetId: json.assetId,
-        assetUrl: json.assetUrl,
-        title: json.title,
-        brief: json.brief,
-        detailNotes: json.detailNotes,
-        refinementsTotal: typeof json.refinementsTotal === 'number' ? json.refinementsTotal : 3,
-        refinementsUsed: typeof json.refinementsUsed === 'number' ? json.refinementsUsed : 0,
-        refinementsRemaining: typeof json.refinementsRemaining === 'number' ? json.refinementsRemaining : 3,
-        qaSummary: json.qaSummary,
-        backupEmailStatus: json.backupEmailStatus,
-        backupEmailTo: json.backupEmailTo ?? null,
-      };
-      try {
-        window.sessionStorage.removeItem(draftStorageKey);
-        window.sessionStorage.removeItem(guestDraftKey);
-      } catch {
-        // Ignore storage errors cleanly.
-      }
-      void deleteReferenceDraftImage(draftStorageKey);
-      void deleteReferenceDraftImage(guestDraftKey);
-      setRestorableDraft(null);
-      setRefRestoreWarning(null);
-      setConfirmPaidRefine(false);
-      setGenerated(nextSketch);
-      setBackupNotice(null);
-      setBackupError(null);
-      window.setTimeout(() => {
-        canvasFrameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 60);
-      setRecentSketches((prev) => [nextSketch, ...prev.filter((item) => item.sketchId !== nextSketch.sketchId)].slice(0, 8));
-      setSketchVersions((prev) => {
-        if (!prev.length || prev[0].rootSketchId !== nextSketch.rootSketchId) return [nextSketch];
-        return [
-          ...prev.map((item) => ({
-            ...item,
-            refinementsTotal: nextSketch.refinementsTotal,
-            refinementsUsed: nextSketch.refinementsUsed,
-            refinementsRemaining: nextSketch.refinementsRemaining,
-          })),
-          nextSketch,
-        ];
-      });
-      setShowRefine(false);
-      setRefineText('');
-      setContactDone(null);
-      setContactErr(null);
+      applyCompletedSketchPayload(json as Record<string, unknown>);
     } catch (err) {
+      pendingIdemKeyRef.current = null;
       setErrorMsg(err instanceof Error ? err.message : copy.genericError);
     } finally {
-      setGenerating(false);
+      if (!delegatedToAsyncPoller) {
+        setGenerating(false);
+      }
     }
   };
 

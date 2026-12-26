@@ -9,6 +9,7 @@ const config = {
     '/api/member-visual-review/once': sharpRuntime,
     '/api/queues/first-preview-generation': sharpRuntime,
     '/api/studio-sketch': [...sharpRuntime, './public/novora/novora-wordmark.png'],
+    '/api/studio-sketch/jobs': [...sharpRuntime, './public/novora/novora-wordmark.png'],
   },
 };
 export default config;

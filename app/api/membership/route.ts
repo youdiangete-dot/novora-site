@@ -8,6 +8,7 @@ const reply = (body: object, status = 200) =>
 import { readDesignCreditMpgSettings } from "../../../lib/server/design-credit-mpg-config";
 import { createSupabaseAdminClientOrNull } from "../../../lib/server/supabase";
 import { readStudioMemberPaidCredits, readStudioMemberTrialStatus } from "../../../lib/studio/server-store";
+import { isStudioPackCheckoutEnabled, isStudioPackMemberAllowed } from "../../../lib/studio/pack-catalog";
 import { isStudioPaidCreditConsumeEnabled } from "../../../lib/studio/paid-credit";
 const sessionCookie = { path: "/", secure: true, httpOnly: true, sameSite: "lax" } as const;
 
@@ -77,7 +78,8 @@ export async function GET(request: NextRequest) {
     if (paidCredits.available > 0 || creditedDesigns === null) {
       creditedDesigns = paidCredits.available;
     }
-    return reply({enabled:true,authenticated:true,memberId:member.id,email:member.email,profile,allowance:{
+    const twdPackCheckoutEnabled = isStudioPackCheckoutEnabled() && isStudioPackMemberAllowed(member.email);
+    return reply({enabled:true,authenticated:true,memberId:member.id,email:member.email,profile,packCheckout:{twdEnabled:twdPackCheckoutEnabled,usdEnabled:false},allowance:{
       freeRemaining,freeState,creditedDesigns,unlimitedTest,
       trial: trial
         ? {
@@ -88,8 +90,8 @@ export async function GET(request: NextRequest) {
             reason: trial.reason,
           }
         : null,
-      paidUsable: isStudioPaidCreditConsumeEnabled() && (creditedDesigns ?? 0) > 0,
-      purchaseAvailable:member.email==="youdiangete@gmail.com"&&(unlimitedTest||freeState==="delivered")&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings()),
+      paidUsable: paidCredits.usable || (isStudioPaidCreditConsumeEnabled() && (creditedDesigns ?? 0) > 0),
+      purchaseAvailable:twdPackCheckoutEnabled||(member.email==="youdiangete@gmail.com"&&(unlimitedTest||freeState==="delivered")&&!hasControlledOrder&&creditedDesigns===0&&Boolean(readDesignCreditMpgSettings())),
       resetTimezone:"Asia/Taipei"
     }});
   } catch {
