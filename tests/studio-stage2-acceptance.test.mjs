@@ -537,3 +537,119 @@ test('Stage 2 final hardening: two-phase honest refund retry, saved-sketch crash
   assert.ok(!catchSection.includes('clearPendingIdempotencyKey()'));
   assert.ok(!catchSection.includes('pendingIdemKeyRef.current = null'));
 });
+
+test('Zero-credit post-save DB failure recovery: atomic result_asset_id preallocation, early stamping recovery, and refund guard', async () => {
+  let clock = 50_000;
+  let refundCalls = 0;
+  const savedSketches = new Map();
+  const jobs = createInMemorySketchJobStore({
+    now: () => clock,
+    onRefund: () => { refundCalls += 1; },
+    findSavedSketch: (memberId, assetId) => savedSketches.get(`${memberId}:${assetId}`) ?? null,
+  });
+  const member = randomUUID();
+  const preparedAssetId = randomUUID();
+
+  // 1) resultAssetId is persisted atomically at creation time (without needing setPreparedAssetId).
+  const created = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'atomic-post-save-1',
+    locale: 'zh-TW',
+    preparedAssetId,
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o-atomic-1', usageId: 'u-atomic-1', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Atomic Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  assert.equal(created.resultAssetId, preparedAssetId);
+
+  // Also verify default auto-allocation when preparedAssetId is omitted.
+  const autoAllocated = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'atomic-post-save-auto',
+    locale: 'en',
+    reservation: { kind: 'daily_free', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, attemptId: 'a-auto', usedFreeToday: true },
+    requestPayload: { locale: 'en', brief: { title: 'Auto Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  assert.match(autoAllocated.resultAssetId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  jobs.complete(autoAllocated.jobId, {
+    sketchId: 'SKT-AUTO-0',
+    rootSketchId: 'SKT-AUTO-0',
+    assetId: autoAllocated.resultAssetId,
+    assetUrl: `/api/studio-assets/${autoAllocated.resultAssetId}`,
+  });
+
+  // 2) Simulate sketch saved under preallocated resultAssetId while completeStudioSketchJob fails DB update.
+  jobs.setStage(created.jobId, 'stamping', 3);
+  savedSketches.set(`${member}:${preparedAssetId}`, {
+    sketchId: 'SKT-ATOMIC-1',
+    rootSketchId: 'SKT-ATOMIC-1',
+    assetId: preparedAssetId,
+    assetUrl: `/api/studio-assets/${preparedAssetId}`,
+  });
+
+  // 3) failAndRefundOnce MUST refuse to fail/refund once the sketch exists under resultAssetId.
+  const didFailAndRefund = await jobs.failAndRefundOnce(created.jobId, 'JOB_EXCEPTION', 'simulated post-save crash');
+  assert.equal(didFailAndRefund, false);
+  assert.equal(refundCalls, 0);
+  const afterGuardedFail = jobs.jobs.get(created.jobId);
+  assert.equal(afterGuardedFail.status, 'completed');
+  assert.equal(afterGuardedFail.result.sketchId, 'SKT-ATOMIC-1');
+  assert.equal(afterGuardedFail.refunded, false);
+
+  // 4) Simulate a second stuck 'stamping' job: client poll recovers after >15s without waiting 210s.
+  const asset2 = randomUUID();
+  const stuck = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'atomic-post-save-2',
+    locale: 'zh-TW',
+    preparedAssetId: asset2,
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o-atomic-2', usageId: 'u-atomic-2', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Stamping Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  jobs.setStage(stuck.jobId, 'stamping', 3);
+  savedSketches.set(`${member}:${asset2}`, {
+    sketchId: 'SKT-STAMPING-2',
+    rootSketchId: 'SKT-STAMPING-2',
+    assetId: asset2,
+    assetUrl: `/api/studio-assets/${asset2}`,
+  });
+  clock += 20_000;
+  const earlyRecovered = await jobs.getForMember(member, stuck.jobId);
+  assert.equal(earlyRecovered.status, 'completed');
+  assert.equal(earlyRecovered.result.sketchId, 'SKT-STAMPING-2');
+  assert.equal(refundCalls, 0);
+
+  // 5) Simulate a third stuck job recovered by reconcileAllStale after >210s with 0 refunds.
+  const asset3 = randomUUID();
+  const swept = jobs.createOrReuse({
+    memberId: member,
+    idempotencyKey: 'atomic-post-save-3',
+    locale: 'zh-TW',
+    preparedAssetId: asset3,
+    reservation: { kind: 'studio_pack', rootSketchId: null, refinementsTotal: 3, refinementsUsed: 0, refinementsRemaining: 3, orderId: 'o-atomic-3', usageId: 'u-atomic-3', usedFreeToday: false },
+    requestPayload: { locale: 'zh-TW', brief: { title: 'Swept Ring', category: 'ring', vibe: 'minimal', tone: 'warm_gold', storySummary: 's', visualElements: 'v' }, parentAssetId: null, refinementNote: '', isRefinement: false },
+  }).job;
+  jobs.setStage(swept.jobId, 'stamping', 3);
+  savedSketches.set(`${member}:${asset3}`, {
+    sketchId: 'SKT-SWEPT-3',
+    rootSketchId: 'SKT-SWEPT-3',
+    assetId: asset3,
+    assetUrl: `/api/studio-assets/${asset3}`,
+  });
+  clock += 220_000;
+  const sweepResult = await jobs.reconcileAllStale();
+  assert.equal(sweepResult.recovered, 1);
+  assert.equal(sweepResult.refunded, 0);
+  assert.equal(jobs.jobs.get(swept.jobId).status, 'completed');
+  assert.equal(jobs.jobs.get(swept.jobId).result.sketchId, 'SKT-SWEPT-3');
+  assert.equal(refundCalls, 0);
+
+  // 6) Source invariants: insertStudioSketchJob sets result_asset_id atomically and jobs/route.ts passes preallocatedAssetId.
+  const jobsLibSrc = readFileSync(new URL('../lib/studio/sketch-jobs.ts', import.meta.url), 'utf8');
+  assert.ok(jobsLibSrc.includes('result_asset_id: resultAssetId'));
+  assert.ok(jobsLibSrc.includes('STAMPING_RECOVERY_DELAY_MS'));
+
+  const jobsRouteSrc = readFileSync(new URL('../app/api/studio-sketch/jobs/route.ts', import.meta.url), 'utf8');
+  assert.ok(jobsRouteSrc.includes('const preparedAssetId = randomUUID()'));
+  assert.ok(jobsRouteSrc.includes('preparedAssetId,'));
+  assert.ok(jobsRouteSrc.includes('preallocatedAssetId: preparedAssetId'));
+});
