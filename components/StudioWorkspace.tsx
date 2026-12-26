@@ -306,7 +306,14 @@ export default function StudioWorkspace({
           clearJobPolling();
           setActiveJobId(null);
           setGenerating(false);
-          try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+          try {
+            window.sessionStorage.removeItem(activeJobStorageKey);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('job')) {
+              url.searchParams.delete('job');
+              window.history.replaceState({}, '', url.toString());
+            }
+          } catch {}
           return;
         }
         if (!res.ok) {
@@ -321,6 +328,13 @@ export default function StudioWorkspace({
           clearJobPolling();
           setActiveJobId(null);
           setGenerating(false);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('job');
+            const assetId = typeof job.result.assetId === 'string' ? job.result.assetId : null;
+            if (assetId) url.searchParams.set('sketch', assetId);
+            window.history.replaceState({}, '', url.toString());
+          } catch {}
           applyCompletedSketchPayload(job.result as Record<string, unknown>);
           return;
         }
@@ -329,7 +343,14 @@ export default function StudioWorkspace({
           setActiveJobId(null);
           setGenerating(false);
           pendingIdemKeyRef.current = null;
-          try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+          try {
+            window.sessionStorage.removeItem(activeJobStorageKey);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('job')) {
+              url.searchParams.delete('job');
+              window.history.replaceState({}, '', url.toString());
+            }
+          } catch {}
           setErrorMsg(job.errorMessage || copy.genericError);
           return;
         }
@@ -528,6 +549,7 @@ export default function StudioWorkspace({
       const hasMoodOrStyle = Boolean(initialStyleId || params.has('mood') || params.has('style'));
       const hasExplicitSketch = Boolean(initialActiveSketchId || params.has('sketch'));
       const wantsResume = params.get('resume') === '1';
+      const hasActiveJob = Boolean(params.get('job') || window.sessionStorage.getItem(activeJobStorageKey));
       if (hasMoodOrStyle) {
         window.sessionStorage.removeItem(draftStorageKey);
         void deleteReferenceDraftImage(draftStorageKey);
@@ -561,7 +583,7 @@ export default function StudioWorkspace({
       if (raw) {
         const parsed = JSON.parse(raw) as SavedStudioDraft;
         if (Array.isArray(parsed.messages) && parsed.messages.length > 1) {
-          if (wantsResume || parsed.pendingAuthResume) {
+          if (wantsResume || parsed.pendingAuthResume || hasActiveJob) {
             applySavedDraft(parsed, false, draftStorageKey);
             window.sessionStorage.setItem(
               draftStorageKey,
@@ -1070,7 +1092,7 @@ export default function StudioWorkspace({
               )
             ))}
 
-            {isOpeningTurn && restorableDraft && !generated ? (
+            {isOpeningTurn && restorableDraft && !generated && !generating ? (
               <div className={styles.notice} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem' }}>
                 <span style={{ fontSize: '0.84rem' }}>
                   {locale === 'zh-TW' ? '發現上次未繪製的靈感草稿' : 'You have an unfinished sketch draft from earlier'}

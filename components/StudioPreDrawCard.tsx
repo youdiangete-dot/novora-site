@@ -214,7 +214,13 @@ export function StudioPreDrawCard({
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', paddingTop: '0.5rem', borderTop: '1px solid var(--nv-rule)' }}>
-        {readiness.missingCategory ? (
+        {generating ? (
+          <p className={styles.preDrawMeta} style={{ margin: 0, color: 'var(--nv-green)', lineHeight: 1.48 }}>
+            {isTw
+              ? '背景繪製任務進行中，即使暫時關閉或重新整理頁面也會自動接續進度。'
+              : 'Background sketch job in progress — your progress resumes automatically even if you refresh or return later.'}
+          </p>
+        ) : readiness.missingCategory ? (
           <p className={styles.preDrawMeta} style={{ margin: 0, color: 'var(--nv-warn)', lineHeight: 1.45 }}>
             {isTw ? '請先點選或輸入飾品品類（如戒指、手鍊），確認品類後即可繪製。' : 'Select or type a piece type (ring, bracelet, etc.) before drawing.'}
           </p>
