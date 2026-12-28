@@ -317,6 +317,15 @@
   gap: 0.2rem;
 }
 
+.packItemInteractive {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.packItemInteractive:hover {
+  border-color: rgba(34, 60, 50, 0.45);
+  box-shadow: 0 4px 14px rgba(34, 60, 50, 0.08);
+}
+
 .packCount {
   font-size: 0.86rem;
   color: #645d53;

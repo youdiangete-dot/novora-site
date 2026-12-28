@@ -53,7 +53,7 @@ registerHooks({
   },
 });
 
-const { findStudioPackSku, isStudioPackMemberAllowed } = await import('../lib/studio/pack-catalog.ts');
+const { findStudioPackSku, isStudioPackCheckoutEnabled, isStudioPackMemberAllowed } = await import('../lib/studio/pack-catalog.ts');
 const { createNewebPayPackAdapter, readNewebPayPackSettings } = await import('../lib/studio/newebpay-pack.ts');
 const { createInMemoryStudioPackLedger } = await import('../lib/studio/pack-store.ts');
 const {
@@ -700,4 +700,36 @@ test('Zero-credit orphan reservation recovery & idempotent free-refinement refun
   const jobsLibSrc = readFileSync(new URL('../lib/studio/sketch-jobs.ts', import.meta.url), 'utf8');
   assert.ok(jobsLibSrc.includes('reconcileOrphanStudioReservations({ memberId: member.id'));
   assert.ok(jobsLibSrc.includes('reconcileOrphanStudioReservations({ staleCutoffIso: cutoff })'));
+});
+
+test('Membership checkout button sync regression: post-login updates twdPackCheckoutEnabled, logout clears it, env flag trims whitespace', () => {
+  assert.equal(
+    isStudioPackCheckoutEnabled({
+      NOVORA_STUDIO_PACK_CHECKOUT_ENABLED: 'true\r\n',
+      NOVORA_MPG_MERCHANT: TEST_MERCHANT,
+      NOVORA_MPG_HASHKEY: TEST_KEY,
+      NOVORA_MPG_HASHIV: TEST_IV,
+      NOVORA_MPG_SHOP_ORIGIN: 'https://www.novora.design',
+      NOVORA_MPG_CALLBACK_ORIGIN: 'https://www.novora.design',
+    }),
+    true,
+  );
+  assert.equal(
+    readNewebPayPackSettings({
+      NOVORA_STUDIO_PACK_CHECKOUT_ENABLED: 'true\r\n',
+      NOVORA_MPG_MERCHANT: TEST_MERCHANT,
+      NOVORA_MPG_HASHKEY: TEST_KEY,
+      NOVORA_MPG_HASHIV: TEST_IV,
+      NOVORA_MPG_SHOP_ORIGIN: 'https://www.novora.design',
+      NOVORA_MPG_CALLBACK_ORIGIN: 'https://www.novora.design',
+    }) !== null,
+    true,
+  );
+
+  const memSrc = readFileSync(new URL('../app/membership/page.tsx', import.meta.url), 'utf8');
+  const applyOccurrences = (memSrc.match(/applyMembershipSnapshot\(x\)/g) ?? []).length;
+  assert.equal(applyOccurrences, 2, 'Both initial load and post-login fetch must call applyMembershipSnapshot(x)');
+  assert.ok(memSrc.includes('setTwdPackCheckoutEnabled(Boolean(x.packCheckout?.twdEnabled))'));
+  assert.ok(memSrc.includes('setTwdPackCheckoutEnabled(false)'));
+  assert.ok(memSrc.includes('packItemInteractive'));
 });
