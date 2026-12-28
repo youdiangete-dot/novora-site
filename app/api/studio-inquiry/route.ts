@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  formatCadSpecForInquiry,
+  buildJewelerHandoffPackage,
   validateCadPrecheckPayload,
+  type CadOriginalSketchContext,
   type CadPrecheckSnapshot,
 } from '../../../lib/studio/cad-precheck';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest) {
     briefSummary?: string;
     cadSpec?: unknown;
     cadReceipt?: unknown;
+    originalSketchContext?: unknown;
   };
   try {
     body = await request.json();
@@ -76,16 +78,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const cadFormatted = validatedCad
-    ? formatCadSpecForInquiry(validatedCad.spec, validatedCad.receipt, locale)
-    : null;
-  const message = cadFormatted
-    ? (rawMessage.includes(validatedCad!.receipt)
-        ? rawMessage
-        : [rawMessage, cadFormatted.messageBlock].filter(Boolean).join('\n\n')
-      ).slice(0, 4500)
-    : rawMessage.slice(0, 2000);
-
   const member = await readStudioMember(request);
   const title = typeof body.title === 'string' && body.title.trim()
     ? body.title.trim().slice(0, 120)
@@ -95,6 +87,35 @@ export async function POST(request: NextRequest) {
   const sketchId = typeof body.sketchId === 'string' ? body.sketchId.trim().slice(0, 64) : null;
   const assetId = typeof body.assetId === 'string' && UUID_PATTERN.test(body.assetId) ? body.assetId : null;
   const clientName = typeof body.clientName === 'string' && body.clientName.trim() ? body.clientName.trim().slice(0, 80) : null;
+
+  let originalSketchContext: CadOriginalSketchContext | null = null;
+  if (body.originalSketchContext && typeof body.originalSketchContext === 'object' && !Array.isArray(body.originalSketchContext)) {
+    const rawCtx = body.originalSketchContext as Record<string, unknown>;
+    originalSketchContext = {
+      storySummary: typeof rawCtx.storySummary === 'string' ? rawCtx.storySummary.trim().slice(0, 600) : null,
+      visualElements: typeof rawCtx.visualElements === 'string' ? rawCtx.visualElements.trim().slice(0, 600) : null,
+      detailNotesSummary: typeof rawCtx.detailNotesSummary === 'string' ? rawCtx.detailNotesSummary.trim().slice(0, 800) : null,
+    };
+  }
+
+  const cadFormatted = validatedCad
+    ? buildJewelerHandoffPackage({
+        snapshot: validatedCad.spec,
+        receipt: validatedCad.receipt,
+        locale,
+        sketchId,
+        assetId,
+        sketchTitle: title,
+        originalSketchContext,
+      })
+    : null;
+  const message = cadFormatted
+    ? (rawMessage.includes(validatedCad!.receipt)
+        ? rawMessage
+        : [rawMessage, cadFormatted.handoffText].filter(Boolean).join('\n\n')
+      ).slice(0, 6000)
+    : rawMessage.slice(0, 2000);
+
   const briefSummary = typeof body.briefSummary === 'string' && body.briefSummary.trim()
     ? body.briefSummary.trim().slice(0, 600)
     : (cadFormatted ? cadFormatted.briefSummaryLine : null);
