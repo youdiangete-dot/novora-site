@@ -975,3 +975,44 @@ test('10. Stage 2 modeler sign-off block & ownership-verified PNG attachment in 
   assert.ok(routeSrc.includes('attachments: [emailAttachment]'));
   assert.ok(routeSrc.includes('sketchAttached:'));
 });
+
+test('11. Plain-metal & no-center-stone rings hide center-stone height requirements and UI options', () => {
+  // Plain metal / 無主石素金戒
+  const plainNoCenter = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: { category: 'ring', storySummary: '無主石素金戒，18K黃金，港圍14' },
+    }),
+  );
+  assert.equal(plainNoCenter.hasStones, false);
+  const plainSnap = buildCadPrecheckSnapshot(plainNoCenter);
+  assert.equal(plainSnap.height, null);
+  assert.equal(plainSnap.ringStacking, null);
+  const plainVal = validateCadPrecheckPayload({
+    cadSpec: plainSnap,
+    cadReceipt: computeCadReceiptFingerprint(plainSnap),
+  });
+  assert.equal(plainVal.ok, true, `Plain no-center-stone ring should validate: ${plainVal.ok ? '' : plainVal.error}`);
+  const plainSummary = buildCadPrecheckSummary(plainNoCenter);
+  assert.equal(plainSummary.confirmed.some((r) => r.slotKey === 'height'), false);
+
+  // 無主石排鑽戒 -> hasStones: true, continuous_line, label avoids 主石
+  const paveNoCenter = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: { category: 'ring', storySummary: '無主石排鑽戒，全圈微鑲，14K白金，港圍12' },
+    }),
+  );
+  assert.equal(paveNoCenter.hasStones, true);
+  assert.equal(paveNoCenter.stoneLogic, 'continuous_line');
+  const paveSummary = buildCadPrecheckSummary(paveNoCenter);
+  assert.equal(paveSummary.confirmed.some((r) => r.label.includes('主石')), false);
+
+  // UI hides height strip when !hasStones && !delegated.stoneConfig
+  const cardSrc = readFileSync(path.join(repoRoot, 'components/CadPrecheckCard.tsx'), 'utf8');
+  assert.ok(cardSrc.includes('current.hasStones || current.delegated.stoneConfig ?'));
+  assert.ok(cardSrc.includes('純金屬素金（無寶石／無主石）'));
+  assert.ok(cardSrc.includes('單顆排鑽尺寸比例尺（無主石'));
+});

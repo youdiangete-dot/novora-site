@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import type {
   SpecReadiness,
   StudioDesignSpec,
@@ -7,6 +8,7 @@ import type {
   StudioSpecTone,
 } from '../lib/studio/design-spec';
 import { resolveSelectedStyles, type StudioLocale } from '../lib/studio/style-archetypes';
+import type { StudioFreeTrialStatus } from '../lib/studio/trial-policy';
 import styles from './studio-workspace.module.css';
 
 const CATEGORY_OPTIONS: ReadonlyArray<{ id: StudioSpecCategory; labelEn: string; labelTw: string }> = [
@@ -50,6 +52,15 @@ const QUICK_DETAIL_CHIPS: Partial<Record<StudioSpecCategory, ReadonlyArray<{ en:
 export function StudioPreDrawCard({
   locale,
   authenticated = true,
+  canDrawNow = true,
+  dailyFreeAvailable = true,
+  paidCreditsAvailable = 0,
+  paidCreditsUsable = false,
+  unlimitedTest = false,
+  trialStatus = null,
+  membershipPacksHref = '/membership#design-uses',
+  membershipOrdersHref = '/membership#member-orders-title',
+  entryPackPrice = '',
   spec,
   readiness,
   generating,
@@ -65,6 +76,15 @@ export function StudioPreDrawCard({
 }: {
   locale: StudioLocale;
   authenticated?: boolean;
+  canDrawNow?: boolean;
+  dailyFreeAvailable?: boolean;
+  paidCreditsAvailable?: number;
+  paidCreditsUsable?: boolean;
+  unlimitedTest?: boolean;
+  trialStatus?: StudioFreeTrialStatus | null;
+  membershipPacksHref?: string;
+  membershipOrdersHref?: string;
+  entryPackPrice?: string;
   spec: StudioDesignSpec;
   readiness: SpecReadiness;
   generating: boolean;
@@ -220,6 +240,43 @@ export function StudioPreDrawCard({
               ? '背景繪製任務進行中，即使暫時關閉或重新整理頁面也會自動接續進度。'
               : 'Background sketch job in progress — your progress resumes automatically even if you refresh or return later.'}
           </p>
+        ) : authenticated && !canDrawNow ? (
+          <div
+            style={{
+              border: '1px solid rgba(154, 123, 79, 0.45)',
+              background: '#fbf7ee',
+              borderRadius: 10,
+              padding: '0.72rem 0.85rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.5rem',
+            }}
+          >
+            <p className={styles.preDrawMeta} style={{ margin: 0, color: '#5c4625', lineHeight: 1.52 }}>
+              {trialStatus?.reason === 'daily_limit'
+                ? isTw
+                  ? `今日免費試用額度已使用（試用期尚餘 ${trialStatus.freeRemainingTotal}/${trialStatus.freeTotalCap} 份，明日台北時間 00:00 自動恢復）。如需今天立即繼續出圖，可加購手繪次數（${entryPackPrice} 起，買完立即入帳）。`
+                  : `Today’s free trial sketch is used (${trialStatus.freeRemainingTotal}/${trialStatus.freeTotalCap} remaining; resets midnight Taipei time). Add credits (${entryPackPrice} entry pack) to draw again right now.`
+                : isTw
+                  ? `免費試用額度已用完或到期。加購手繪次數（${entryPackPrice} 起，不限日期、每張仍含 3 次免費微調）即可立即繼續繪製。`
+                  : `Your free trial allowance is complete. Add sketch credits (from ${entryPackPrice}, never expiring, 3 free refinements each) to keep designing.`}
+            </p>
+            <Link
+              href={membershipPacksHref}
+              className={styles.btnPrimary}
+              style={{ width: '100%', textAlign: 'center', textDecoration: 'none' }}
+            >
+              {isTw
+                ? `前往會員中心加購手繪次數（${entryPackPrice} 起）→`
+                : `Add Sketch Credits on Membership (from ${entryPackPrice}) →`}
+            </Link>
+            <Link
+              href={membershipOrdersHref}
+              style={{ fontSize: '0.76rem', color: '#223c32', textAlign: 'center', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+            >
+              {isTw ? '已付款但額度未顯示？前往訂單紀錄查詢 →' : 'Already paid and credits missing? Check order history →'}
+            </Link>
+          </div>
         ) : readiness.missingCategory ? (
           <p className={styles.preDrawMeta} style={{ margin: 0, color: 'var(--nv-warn)', lineHeight: 1.45 }}>
             {isTw ? '請先點選或輸入飾品品類（如戒指、手鍊），確認品類後即可繪製。' : 'Select or type a piece type (ring, bracelet, etc.) before drawing.'}
@@ -233,7 +290,7 @@ export function StudioPreDrawCard({
         <button
           type="button"
           className={styles.btnPrimary}
-          disabled={generating || !readiness.ready}
+          disabled={generating || !readiness.ready || (authenticated && !canDrawNow)}
           onClick={onDraw}
           style={{ width: '100%' }}
         >
@@ -241,7 +298,13 @@ export function StudioPreDrawCard({
             ? (generatingLabel || (isTw ? '正在親手繪製專屬手稿…' : 'Illustrating your hand sketch…'))
             : !authenticated
               ? (isTw ? '確認要素，登入後免費繪製手繪稿' : 'Confirm & Sign In to Draw Free Sketch')
-              : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}
+              : !canDrawNow
+                ? (isTw ? '暫無可用額度（請先加購或明日再試）' : 'No Sketch Credit Available Today')
+                : !unlimitedTest && !dailyFreeAvailable && paidCreditsUsable && paidCreditsAvailable > 0
+                  ? (isTw
+                      ? `確認以上要素，使用付費額度繪製（剩餘 ${paidCreditsAvailable} 次）`
+                      : `Confirm & Draw Using Paid Credit (${paidCreditsAvailable} left)`)
+                  : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}
         </button>
         <span className={styles.muted} style={{ textAlign: 'center' }}>
           {isTw ? '已啟用品類鎖定、風格鎖定與雙面結構預檢' : 'Piece lock, style DNA lock & geometry check active'}

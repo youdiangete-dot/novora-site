@@ -64,6 +64,8 @@ export async function GET(request:NextRequest){
     }
     // Merge persistent repeatable Studio Pack orders with legacy controlled design-credit orders.
     type CreditOrderRow = {
+      orderId?: string;
+      orderKind: "studio_pack" | "legacy_credit";
       reference: string;
       sku?: string;
       unitsGranted?: number;
@@ -80,6 +82,8 @@ export async function GET(request:NextRequest){
     for (const o of packOrders) {
       if (o.environment !== env) continue;
       credits.push({
+        orderId: o.orderId,
+        orderKind: "studio_pack",
         reference: o.merchantOrderRef || o.orderId,
         sku: o.sku,
         unitsGranted: o.unitsGranted,
@@ -101,6 +105,8 @@ export async function GET(request:NextRequest){
         for(const o of orders.data){
           const grant=grants.data?.find(g=>g.order_id===o.id&&Number(g.units)>0);
           credits.push({
+            orderId:o.id,
+            orderKind:"legacy_credit",
             reference:o.id,
             sku:typeof o.sku==="string"?o.sku:undefined,
             unitsGranted:grant?Number(grant.units):undefined,

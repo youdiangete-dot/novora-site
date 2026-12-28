@@ -168,55 +168,121 @@ export function createNewebPayPackAdapter(
     },
 
     readNotice(bytes: Uint8Array): NewebPayVerifiedNotice | null {
+      const reject = (reason: string, extra?: Record<string, unknown>) => {
+        console.warn('[newebpay] readNotice rejected:', { reason, ...(extra ?? {}) });
+        return null;
+      };
       try {
         const rawText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         const form = new URLSearchParams(rawText);
         for (const name of ['Status', 'MerchantID', 'Version', 'EncryptType', 'TradeInfo', 'TradeSha']) {
-          if (form.getAll(name).length > 1) return null;
+          if (form.getAll(name).length > 1) return reject('duplicate_form_key', { name });
         }
-        const hex = form.get('TradeInfo') ?? '';
-        const digest = form.get('TradeSha') ?? '';
-        if (
-          form.get('MerchantID') !== merchantId ||
-          form.get('Version') !== NEWEBPAY_VERSION ||
-          ![null, '0'].includes(form.get('EncryptType')) ||
-          !/^(?:[\da-f]{32})+$/i.test(hex) ||
-          !/^[\da-f]{64}$/i.test(digest) ||
-          !timingSafeEqual(sha256Digest(hex), Buffer.from(digest, 'hex'))
-        ) {
-          return null;
+        const formMerchantId = form.get('MerchantID');
+        const formVersion = form.get('Version');
+        const formEncryptType = form.get('EncryptType');
+        const formStatus = form.get('Status');
+        const hex = (form.get('TradeInfo') ?? '').trim();
+        const digest = (form.get('TradeSha') ?? '').trim();
+
+        if (formMerchantId !== merchantId) {
+          return reject('merchant_id_mismatch');
+        }
+        if (formVersion !== null && formVersion !== '' && !/^2\.\d+$/.test(formVersion)) {
+          return reject('unsupported_version', { formVersion });
+        }
+        if (formEncryptType !== null && formEncryptType !== '' && formEncryptType !== '0') {
+          return reject('unsupported_encrypt_type', { formEncryptType });
+        }
+        if (!/^(?:[\da-f]{32})+$/i.test(hex)) {
+          return reject('invalid_trade_info_hex', { hexLen: hex.length });
+        }
+        if (!/^[\da-f]{64}$/i.test(digest)) {
+          return reject('invalid_trade_sha_hex', { digestLen: digest.length });
+        }
+        if (!timingSafeEqual(sha256Digest(hex), Buffer.from(digest, 'hex'))) {
+          return reject('trade_sha_mismatch');
         }
 
-        const decipher = createDecipheriv('aes-256-cbc', Buffer.from(hashKey), Buffer.from(hashIv));
-        const decrypted = Buffer.concat([decipher.update(Buffer.from(hex, 'hex')), decipher.final()]);
-        const payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decrypted)) as {
-          Status?: unknown;
-          Result?: Record<string, unknown>;
-        };
-        if (typeof payload?.Status !== 'string' || !payload.Status || payload.Status !== form.get('Status')) {
-          return null;
+        let decrypted: Buffer;
+        try {
+          const decipher = createDecipheriv('aes-256-cbc', Buffer.from(hashKey), Buffer.from(hashIv));
+          decrypted = Buffer.concat([decipher.update(Buffer.from(hex, 'hex')), decipher.final()]);
+        } catch {
+          const decipher = createDecipheriv('aes-256-cbc', Buffer.from(hashKey), Buffer.from(hashIv));
+          decipher.setAutoPadding(false);
+          decrypted = Buffer.concat([decipher.update(Buffer.from(hex, 'hex')), decipher.final()]);
+        }
+        const decodedText = new TextDecoder('utf-8', { fatal: true })
+          .decode(decrypted)
+          .replace(/[\x00-\x1f]+$/g, '')
+          .trim();
+
+        let payload: { Status?: unknown; Result?: Record<string, unknown> };
+        try {
+          payload = JSON.parse(decodedText) as { Status?: unknown; Result?: Record<string, unknown> };
+        } catch {
+          return reject('invalid_decrypted_json');
+        }
+
+        if (typeof payload?.Status !== 'string' || !payload.Status) {
+          return reject('missing_payload_status');
+        }
+        if (formStatus !== null && formStatus !== '' && payload.Status !== formStatus) {
+          return reject('status_mismatch', { payloadStatus: payload.Status, formStatus });
         }
         const row = payload.Result;
-        if (!row || row.MerchantID !== merchantId || !MERCHANT_REF_PATTERN.test(String(row.MerchantOrderNo ?? ''))) {
-          return null;
+        if (!row || row.MerchantID !== merchantId) {
+          return reject('result_merchant_mismatch');
+        }
+        const providerRef = String(row.MerchantOrderNo ?? '').trim();
+        if (!MERCHANT_REF_PATTERN.test(providerRef)) {
+          return reject('invalid_merchant_order_no');
         }
         const amtNum = typeof row.Amt === 'number' ? row.Amt : Number(row.Amt);
         if (!Number.isSafeInteger(amtNum) || amtNum < 1) {
-          return null;
+          return reject('invalid_amount', { providerRef });
         }
-        const providerRef = String(row.MerchantOrderNo);
         if (payload.Status !== 'SUCCESS') {
           return { state: 'not_paid', merchantId, providerRef, amountTwd: amtNum, currency: 'TWD' };
         }
-        const tradeNo = typeof row.TradeNo === 'string' ? row.TradeNo : '';
-        if (
-          row.PaymentType !== 'CREDIT' ||
-          row.RespondCode !== '00' ||
-          !/^[a-z0-9]{1,20}$/i.test(tradeNo) ||
-          !['CREDIT', 'FOREIGN', undefined].includes(row.PaymentMethod as string | undefined)
-        ) {
-          return null;
+
+        const paymentType = typeof row.PaymentType === 'string' ? row.PaymentType.trim().toUpperCase() : '';
+        const allowedTypes = new Set(['CREDIT', 'APPLEPAY', 'GOOGLEPAY', 'SAMSUNGPAY', 'LINEPAY', 'WEBATM', 'VACC', 'CVS', 'BARCODE']);
+        if (!allowedTypes.has(paymentType)) {
+          return reject('unsupported_payment_type', { providerRef, paymentType });
         }
+
+        const offlineOrAsyncTypes = new Set(['VACC', 'CVS', 'BARCODE']);
+        const payTime = typeof row.PayTime === 'string' ? row.PayTime.trim() : '';
+        if (offlineOrAsyncTypes.has(paymentType) && !payTime) {
+          return { state: 'not_paid', merchantId, providerRef, amountTwd: amtNum, currency: 'TWD' };
+        }
+
+        const rawRespondCode =
+          row.RespondCode === undefined || row.RespondCode === null ? '' : String(row.RespondCode).trim();
+        const authCode =
+          typeof row.Auth === 'string' && row.Auth.trim()
+            ? row.Auth.trim()
+            : typeof row.AuthCode === 'string' && row.AuthCode.trim()
+              ? row.AuthCode.trim()
+              : '';
+        if (paymentType === 'CREDIT') {
+          const codeOk =
+            rawRespondCode === '00' ||
+            rawRespondCode === '0000' ||
+            (!rawRespondCode && Boolean(authCode || payTime));
+          if (!codeOk) {
+            return reject('credit_respond_code_rejected', { providerRef, respondCode: rawRespondCode });
+          }
+        }
+
+        const tradeNo =
+          row.TradeNo === undefined || row.TradeNo === null ? '' : String(row.TradeNo).trim();
+        if (!/^[A-Za-z0-9_-]{1,32}$/.test(tradeNo)) {
+          return reject('invalid_trade_no', { providerRef, paymentType });
+        }
+
         return {
           state: 'paid',
           merchantId,
@@ -225,8 +291,8 @@ export function createNewebPayPackAdapter(
           amountTwd: amtNum,
           currency: 'TWD',
         };
-      } catch {
-        return null;
+      } catch (err) {
+        return reject('exception', { message: err instanceof Error ? err.message : 'unknown' });
       }
     },
   };

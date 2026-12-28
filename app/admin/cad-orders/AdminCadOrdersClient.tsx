@@ -69,6 +69,14 @@ export default function AdminCadOrdersClient({
     action: string,
     extra?: { targetStatus?: CadOrderStatus; includeFee?: boolean; includeStage2?: boolean },
   ) => {
+    const confirmMessages: Record<string, string> = {
+      cancel: `確定要取消工單「${order.orderRef}」嗎？未付款的嘗試紀錄將一併作廢。`,
+      mark_refunded: `確定已於藍新後台完成退款，並將工單「${order.orderRef}」標記為「已退款」？`,
+      withdraw_approval: `確定撤回「${order.orderRef}」的核准並作廢既有待付款連結，以重新調整價格或規格？`,
+    };
+    if (confirmMessages[action] && typeof window !== 'undefined' && !window.confirm(confirmMessages[action])) {
+      return;
+    }
     const draft = drafts[order.orderId] ?? initDraft(order);
     setBusyId(order.orderId);
     setFeedback((prev) => ({ ...prev, [order.orderId]: { ok: true, text: '處理中…' } }));
