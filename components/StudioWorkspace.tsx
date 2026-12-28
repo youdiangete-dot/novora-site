@@ -13,6 +13,7 @@ import {
 } from '../lib/studio/design-spec';
 import { type SketchPlate } from '../lib/studio/sketchbook';
 import { StudioPreDrawCard } from './StudioPreDrawCard';
+import CadPrecheckCard from './CadPrecheckCard';
 import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
 import {
   buildStyleStarterMessage,
@@ -153,7 +154,8 @@ export default function StudioWorkspace({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  const [showContact, setShowContact] = useState(Boolean(initialOpenCad && initialSelectedSketch));
+  const [showContact, setShowContact] = useState(false);
+  const [showCadPrecheck, setShowCadPrecheck] = useState(Boolean(initialOpenCad && initialSelectedSketch));
   const [contactEmail, setContactEmail] = useState(initialMemberEmail ?? '');
   const [contactName, setContactName] = useState('');
   const [contactNote, setContactNote] = useState(
@@ -179,6 +181,7 @@ export default function StudioWorkspace({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const contactSectionRef = useRef<HTMLDivElement | null>(null);
+  const cadPrecheckRef = useRef<HTMLDivElement | null>(null);
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
   const authGateRef = useRef<HTMLDivElement | null>(null);
   const prevMemberIdRef = useRef<string | null>(initialMemberId);
@@ -1094,14 +1097,11 @@ export default function StudioWorkspace({
 
   const openCadHandoff = () => {
     if (!generated) return;
-    if (!contactNote.trim()) {
-      setContactNote(copy.cadPrefillMessage(generated.title, generated.sketchId));
-    }
-    setShowContact(true);
+    setShowCadPrecheck(true);
     setContactErr(null);
     window.setTimeout(() => {
-      contactSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 40);
+      cadPrecheckRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const resetAll = () => {
@@ -1128,6 +1128,7 @@ export default function StudioWorkspace({
     setCustomStyleText('');
     setDismissedCustomStyle(false);
     setShareUrl(null);
+    setShowCadPrecheck(false);
     setShowContact(false);
     setContactNote('');
     setContactDone(null);
@@ -1717,6 +1718,7 @@ export default function StudioWorkspace({
                       setShareUrl(null);
                       setBackupNotice(null);
                       setBackupError(null);
+                      setShowCadPrecheck(false);
                       setContactDone(null);
                       setContactErr(null);
                     }}
@@ -1729,6 +1731,27 @@ export default function StudioWorkspace({
           ) : null}
         </aside>
       </div>
+
+      {showCadPrecheck && generated ? (
+        <div
+          ref={cadPrecheckRef}
+          className={styles.wrap}
+          style={{ paddingTop: '0.75rem', paddingBottom: '2.5rem' }}
+        >
+          <CadPrecheckCard
+            key={`cad-${generated.assetId}-${locale}`}
+            locale={locale}
+            mode="studio"
+            initialBrief={generated.brief}
+            sketchId={generated.sketchId}
+            assetId={generated.assetId}
+            sketchTitle={generated.title}
+            sketchAssetUrl={generated.assetUrl}
+            initialMemberEmail={initialMemberEmail}
+            onClose={() => setShowCadPrecheck(false)}
+          />
+        </div>
+      ) : null}
 
       <dialog ref={dialogRef} className={styles.dialog} onCancel={() => dialogRef.current?.close()}>
         <div className={styles.dialogHead}>

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import CadPrecheckCard from '../../../components/CadPrecheckCard';
 import { getRequestLocale } from '../../../lib/i18n/request';
 import { localizePath } from '../../../lib/i18n/routing';
 import { NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
@@ -129,6 +130,23 @@ export default async function ProCadPage() {
               <span className={styles.proofTag}>{isTw ? '成品實拍' : 'Finished Piece'}</span>
             </figure>
           </div>
+        </section>
+
+        <section id="cad-precheck" className={styles.cadFolioBand} aria-label={isTw ? '3D CAD 規格對話卡' : '3D CAD Specification Folio'}>
+          <div className={styles.cadFolioHead}>
+            <p className={styles.eyebrow}>
+              {isTw ? '手繪完成 → 出 CAD 前必備' : 'POST-SKETCH · PRE-CAD FOLIO'}
+            </p>
+            <h2 className={styles.proofTitle}>
+              {isTw ? '互動式 3D CAD 規格確認對話卡' : 'Interactive 3D CAD Specification Folio'}
+            </h2>
+            <p className={styles.proofSub}>
+              {isTw
+                ? '不熟悉專業術語也能輕鬆確認：滑動手繪水彩圖鑑挑選鑲爪、戒臂、耳迫、扣件與實物比例，鎖定規格後即可直接送交工作室審核（此步驟不會自動扣款）。'
+                : 'Built for effortless clarity: browse watercolor craft studies for settings, profiles, clasps, and true hand-scale proportions, then lock and send your spec folio to the studio (no automatic charge).'}
+            </p>
+          </div>
+          <CadPrecheckCard locale={isTw ? 'zh-TW' : 'en'} mode="standalone" />
         </section>
 
         <section className={styles.noteBand}>

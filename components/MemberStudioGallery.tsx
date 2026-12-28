@@ -218,6 +218,12 @@ export default function MemberStudioGallery() {
                     >
                       {t('在工作室開啟', 'Open in Studio')}
                     </Link>
+                    <Link
+                      href={`${localizePath('/studio', locale)}?sketch=${encodeURIComponent(item.assetId)}&action=cad`}
+                      className={styles.btnOutline}
+                    >
+                      {t('確認 CAD 規格', '3D CAD Specs')}
+                    </Link>
                   </div>
                   {fb ? (
                     <p
