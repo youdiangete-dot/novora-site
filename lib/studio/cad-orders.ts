@@ -86,7 +86,8 @@ export type EmailSendResult = {
 };
 
 const APP_ORIGIN = 'https://www.novora.design';
-const STUDIO_STORAGE_BUCKET = process.env.NOVORA_FIRST_PREVIEW_BUCKET?.trim() || 'novora-first-previews';
+const STUDIO_STORAGE_BUCKET =
+  process.env.SUPABASE_STORAGE_BUCKET_AI_SKETCHES?.trim() || 'novora-ai-sketches';
 
 export const CAD_ORDER_STAGES: readonly {
   step: number;
@@ -950,7 +951,7 @@ export async function readCadSketchAssetAdmin(
   if (!db) return null;
   const { data: row, error } = await db
     .from('novora_studio_sketches')
-    .select('storage_path, mime_type')
+    .select('storage_path')
     .eq('asset_id', assetId)
     .limit(1)
     .maybeSingle();
@@ -960,7 +961,12 @@ export async function readCadSketchAssetAdmin(
     .download(row.storage_path);
   if (dlError || !blob) return null;
   const buf = Buffer.from(await blob.arrayBuffer());
-  const mimeType = typeof row.mime_type === 'string' && row.mime_type ? row.mime_type : 'image/png';
+  const lower = row.storage_path.toLowerCase();
+  const mimeType = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+    ? 'image/jpeg'
+    : lower.endsWith('.webp')
+      ? 'image/webp'
+      : 'image/png';
   return { bytes: buf, mimeType };
 }
 
