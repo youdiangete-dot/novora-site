@@ -698,14 +698,24 @@ export default function CadPrecheckCard({
                 >
                   {current.delegated.stoneConfig ? t('改回自選寶石', 'Choose stones') : t('不確定，整組請設計師建議', 'Delegate gemstones')}
                 </button>
-                <label className={styles.toggleLabel}>
-                  <input
-                    type="checkbox"
-                    checked={current.hasStones}
-                    onChange={(e) => updateState((prev) => ({ ...prev, hasStones: e.target.checked }), ['stoneConfig'])}
-                  />
-                  {t('含寶石／珍珠', 'Includes stones')}
-                </label>
+                <div className={styles.rowFlex} role="group" aria-label={t('是否含寶石', 'Gemstone presence')}>
+                  <button
+                    type="button"
+                    aria-pressed={current.hasStones}
+                    onClick={() => updateState((prev) => ({ ...prev, hasStones: true }), ['stoneConfig'])}
+                    className={`${styles.chip} ${current.hasStones && !current.delegated.stoneConfig ? styles.chipActive : ''}`}
+                  >
+                    {t('含寶石／珍珠', 'Includes stones')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!current.hasStones}
+                    onClick={() => updateState((prev) => ({ ...prev, hasStones: false }), ['stoneConfig'])}
+                    className={`${styles.chip} ${!current.hasStones && !current.delegated.stoneConfig ? styles.chipActive : ''}`}
+                  >
+                    {t('純金屬素金（無寶石／無主石）', 'Plain metal (no stones)')}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -954,7 +964,11 @@ export default function CadPrecheckCard({
                       <div className={styles.subBoxTop}>
                         <div>
                           <h4 className={styles.subBoxHeading}>
-                            {isColored ? t('主石視覺比例尺（0.10–10.00 ct / 自訂 mm）', 'Visual Gem Scale (0.10–10.00 ct / Custom mm)') : t('寶石視覺比例尺（0.10–10.00 ct / 精確自訂）', 'Visual Stone Scale (0.10–10.00 ct / Custom)')}
+                            {current.stoneLogic === 'continuous_line'
+                              ? t('單顆排鑽尺寸比例尺（無主石 · 0.10–10.00 ct）', 'Per-Stone Scale (No Center Stone · 0.10–10.00 ct)')
+                              : isColored
+                                ? t('主石視覺比例尺（0.10–10.00 ct / 自訂 mm）', 'Visual Gem Scale (0.10–10.00 ct / Custom mm)')
+                                : t('寶石視覺比例尺（0.10–10.00 ct / 精確自訂）', 'Visual Stone Scale (0.10–10.00 ct / Custom)')}
                           </h4>
                           <p className={styles.subBoxSub}>{t('可選擇常用預設或切換為「精確自訂」輸入 0.05–20.00 ct／1.0–25.0 mm', 'Choose a preset or enter exact 0.05–20.00 ct / 1.0–25.0 mm')}</p>
                         </div>
@@ -1112,7 +1126,7 @@ export default function CadPrecheckCard({
                 </h3>
                 {renderSlotBadge(
                   current.category === 'ring'
-                    ? ['ringSize', 'band', 'height']
+                    ? (current.hasStones || current.delegated.stoneConfig ? ['ringSize', 'band', 'height'] : ['ringSize', 'band'])
                     : current.category === 'pendant'
                       ? current.chainIncluded
                         ? ['pendantDims', 'bail', 'chain', 'clasp']
@@ -1178,21 +1192,27 @@ export default function CadPrecheckCard({
                   </select>,
                 )}
 
-                {renderStrip(
-                  'heights',
-                  t('主石托高側視圖鑑（3 款）', 'Setting Height Profiles (3)'),
-                  HEIGHTS,
-                  current.height,
-                  'height',
-                  'height',
-                  (v) => updateState((prev) => ({ ...prev, height: v }), ['height']),
-                )}
+                {current.hasStones || current.delegated.stoneConfig ? (
+                  <>
+                    {renderStrip(
+                      'heights',
+                      current.hasStones && current.stoneLogic === 'continuous_line'
+                        ? t('鑲嵌輪廓高度側視圖鑑（3 款・無主石）', 'Band Profile Height (3 · No Center Stone)')
+                        : t('主石托高側視圖鑑（3 款）', 'Setting Height Profiles (3)'),
+                      HEIGHTS,
+                      current.height,
+                      'height',
+                      'height',
+                      (v) => updateState((prev) => ({ ...prev, height: v }), ['height']),
+                    )}
 
-                <div className={styles.chipRow}>
-                  <span className={styles.mutedItalic}>{t('疊戴避讓關係：', 'Stacking clearance:')}</span>
-                  <button type="button" onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'solo' }), ['height'])} className={`${styles.chip} ${current.ringStacking === 'solo' ? styles.chipActive : ''}`}>{t('單獨佩戴', 'Worn solo')}</button>
-                  <button type="button" onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'flush' }), ['height'])} className={`${styles.chip} ${current.ringStacking === 'flush' ? styles.chipActive : ''}`}>{t('需與直臂婚戒無縫疊戴', 'Flush stack with straight band')}</button>
-                </div>
+                    <div className={styles.chipRow}>
+                      <span className={styles.mutedItalic}>{t('疊戴避讓關係：', 'Stacking clearance:')}</span>
+                      <button type="button" onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'solo' }), ['height'])} className={`${styles.chip} ${current.ringStacking === 'solo' ? styles.chipActive : ''}`}>{t('單獨佩戴', 'Worn solo')}</button>
+                      <button type="button" onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'flush' }), ['height'])} className={`${styles.chip} ${current.ringStacking === 'flush' ? styles.chipActive : ''}`}>{t('需與直臂婚戒無縫疊戴', 'Flush stack with straight band')}</button>
+                    </div>
+                  </>
+                ) : null}
               </>
             ) : null}
 

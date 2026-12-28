@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clientConfirmCadPreview, sendCadOrderStageEmail } from '../../../../../lib/studio/cad-orders';
+import { clientConfirmCadPreview, sendCadOrderClientConfirmedEmails } from '../../../../../lib/studio/cad-orders';
 import { enforceStudioOrigin, enforceStudioRateLimit } from '../../../../../lib/studio/rate-limit';
 import { readStudioMember } from '../../../../../lib/studio/server-store';
 
@@ -42,7 +42,7 @@ export async function POST(
     );
   }
 
-  void sendCadOrderStageEmail(res.order);
+  await sendCadOrderClientConfirmedEmails(res.order).catch(() => undefined);
 
   return NextResponse.json(
     { order: res.order },

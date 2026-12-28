@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCipheriv, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
@@ -289,11 +290,95 @@ test('5. Route security invariants, SQL migration RPC & zero Simplified Chinese 
   assert.ok(cadOrdersSrc.includes("'novora-ai-sketches'"));
   assert.equal(cadOrdersSrc.includes("select('storage_path, mime_type')"), false);
 
+  const confirmRoute = readFileSync(path.join(repoRoot, 'app/api/cad-orders/[orderId]/confirm/route.ts'), 'utf8');
+  assert.ok(confirmRoute.includes('await sendCadOrderClientConfirmedEmails'));
+
+  const refundRoute = readFileSync(path.join(repoRoot, 'app/api/membership/refund-request/route.ts'), 'utf8');
+  assert.ok(refundRoute.includes('enforceStudioOrigin'));
+  assert.ok(refundRoute.includes('enforceStudioRateLimit'));
+  assert.ok(refundRoute.includes('readStudioMember'));
+
   const simplifiedTokens = ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载', '付款页', '审核', '退款中'];
-  for (const rel of ['components/MemberCadOrders.tsx', 'app/admin/cad-orders/AdminCadOrdersClient.tsx', 'lib/studio/cad-orders.ts']) {
+  for (const rel of [
+    'components/MemberCadOrders.tsx',
+    'components/MemberOrders.tsx',
+    'components/StudioPreDrawCard.tsx',
+    'app/admin/cad-orders/AdminCadOrdersClient.tsx',
+    'lib/studio/cad-orders.ts',
+    'app/api/membership/refund-request/route.ts',
+  ]) {
     const src = readFileSync(path.join(repoRoot, rel), 'utf8');
     for (const tok of simplifiedTokens) {
       assert.equal(src.includes(tok), false, `Found Simplified token "${tok}" in ${rel}`);
     }
   }
+});
+
+test('6. NewebPay v2.x production NotifyURL parser tolerates real field variants while rejecting tampering', () => {
+  const merchantId = 'TESTMERCHANT';
+  const hashKey = '12345678901234567890123456789012';
+  const hashIv = '1234567890123456';
+  const adapter = createNewebPayPackAdapter({
+    merchantId,
+    hashKey,
+    hashIv,
+    shopOrigin: 'https://www.novora.design',
+    callbackOrigin: 'https://www.novora.design',
+  });
+
+  const makeNoticeBytes = (formOverrides, resultOverrides) => {
+    const payload = {
+      Status: 'SUCCESS',
+      Message: '授權成功',
+      Result: {
+        MerchantID: merchantId,
+        Amt: 99,
+        TradeNo: '26122816325212345',
+        MerchantOrderNo: 'NP0123456789ABCDEF',
+        PaymentType: 'CREDIT',
+        PaymentMethod: 'NTCB',
+        RespondCode: '0000',
+        PayTime: '2026-12-28 16:32:50',
+        ...resultOverrides,
+      },
+    };
+    const cipher = createCipheriv('aes-256-cbc', Buffer.from(hashKey), Buffer.from(hashIv));
+    const tradeInfo = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]).toString('hex');
+    const tradeSha = createHash('sha256')
+      .update(`HashKey=${hashKey}&${tradeInfo}&HashIV=${hashIv}`, 'utf8')
+      .digest('hex')
+      .toUpperCase();
+    const form = new URLSearchParams({
+      Status: 'SUCCESS',
+      MerchantID: merchantId,
+      Version: '2.0',
+      EncryptType: '',
+      TradeInfo: tradeInfo,
+      TradeSha: tradeSha,
+      ...formOverrides,
+    });
+    return new Uint8Array(Buffer.from(form.toString(), 'utf8'));
+  };
+
+  // Real NewebPay v2.0 + empty EncryptType + NTCB + RespondCode 0000 succeeds
+  const ok1 = adapter.readNotice(makeNoticeBytes({}, {}));
+  assert.equal(ok1?.state, 'paid');
+  assert.equal(ok1?.amountTwd, 99);
+  assert.equal(ok1?.transactionId, '26122816325212345');
+
+  // Empty PaymentMethod + missing RespondCode with PayTime still accepted when signature valid
+  const ok2 = adapter.readNotice(makeNoticeBytes({ Version: '2.3' }, { PaymentMethod: '', RespondCode: undefined }));
+  assert.equal(ok2?.state, 'paid');
+
+  // Unpaid VACC code generation (no PayTime) stays not_paid
+  const vaccPending = adapter.readNotice(makeNoticeBytes({}, { PaymentType: 'VACC', PayTime: '' }));
+  assert.equal(vaccPending?.state, 'not_paid');
+
+  // Bank decline RespondCode rejected
+  const declined = adapter.readNotice(makeNoticeBytes({}, { RespondCode: '05' }));
+  assert.equal(declined, null);
+
+  // Tampered TradeSha rejected
+  const tampered = adapter.readNotice(makeNoticeBytes({ TradeSha: '0'.repeat(64) }, {}));
+  assert.equal(tampered, null);
 });

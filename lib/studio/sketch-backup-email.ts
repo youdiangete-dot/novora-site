@@ -260,7 +260,21 @@ export async function sendStudioSketchBackupEmail(input: {
   const replyTo = process.env.NOVORA_EMAIL_REPLY_TO?.trim() || NOVORA_STUDIO_EMAIL;
 
   if (!resendKey || !emailFrom || !input.toEmail.trim()) {
+    console.warn('[studio-backup-email] unconfigured', { sketchId: input.sketchId });
     return { status: 'unconfigured', resendMessageId: null };
+  }
+
+  let payloadBytes = input.pngBytes;
+  if (payloadBytes.length > 6 * 1024 * 1024) {
+    try {
+      const sharp = (await import('sharp')).default;
+      const compressed = await sharp(payloadBytes).png({ compressionLevel: 9, palette: false }).toBuffer();
+      if (compressed.length > 0 && compressed.length < payloadBytes.length) {
+        payloadBytes = compressed;
+      }
+    } catch {
+      // Keep original buffer if compression is unavailable.
+    }
   }
 
   const content = buildSketchBackupEmailContent({
@@ -273,39 +287,64 @@ export async function sendStudioSketchBackupEmail(input: {
     isRefinement: input.isRefinement,
   });
 
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
+  const bodyJson = JSON.stringify({
+    from: emailFrom,
+    to: [input.toEmail.trim()],
+    reply_to: replyTo,
+    subject: content.subject,
+    text: content.text,
+    html: content.html,
+    attachments: [
+      {
+        filename: content.attachmentFilename,
+        content: payloadBytes.toString('base64'),
       },
-      body: JSON.stringify({
-        from: emailFrom,
-        to: [input.toEmail.trim()],
-        reply_to: replyTo,
-        subject: content.subject,
-        text: content.text,
-        html: content.html,
-        attachments: [
-          {
-            filename: content.attachmentFilename,
-            content: input.pngBytes.toString('base64'),
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(input.timeoutMs ?? 15_000),
-    });
-    if (!res.ok) {
-      console.warn('[studio-backup-email] Resend returned HTTP', res.status);
+    ],
+  });
+
+  const timeoutMs = input.timeoutMs ?? 25_000;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: bodyJson,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { id?: unknown };
+        const resendMessageId = typeof json.id === 'string' ? json.id : null;
+        console.info('[studio-backup-email] sent', { sketchId: input.sketchId, bytes: payloadBytes.length, attempt });
+        return { status: 'sent', resendMessageId };
+      }
+      const errSnippet = await res.text().catch(() => '');
+      console.warn('[studio-backup-email] failed', {
+        status: res.status,
+        sketchId: input.sketchId,
+        attempt,
+        detail: errSnippet.slice(0, 180),
+      });
+      if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      return { status: 'failed', resendMessageId: null };
+    } catch (err) {
+      console.warn('[studio-backup-email] failed', {
+        status: 'network_error',
+        sketchId: input.sketchId,
+        attempt,
+        detail: err instanceof Error ? err.message.slice(0, 180) : 'unknown',
+      });
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
       return { status: 'failed', resendMessageId: null };
     }
-    const json = (await res.json()) as { id?: unknown };
-    return {
-      status: 'sent',
-      resendMessageId: typeof json.id === 'string' ? json.id : null,
-    };
-  } catch {
-    return { status: 'failed', resendMessageId: null };
   }
+  return { status: 'failed', resendMessageId: null };
 }

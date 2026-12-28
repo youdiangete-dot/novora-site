@@ -811,7 +811,8 @@ export async function adminTransitionCadOrder(input: {
       .update({ status: 'superseded', settled_at: now })
       .eq('order_id', current.orderId)
       .eq('status', 'pending');
-    return { ok: true, order: mapOrderRow(data as Record<string, unknown>, current.attempts) };
+    const refreshed = await findCadOrderAdmin(current.orderId);
+    return { ok: true, order: refreshed ?? mapOrderRow(data as Record<string, unknown>, current.attempts) };
   }
 
   if (input.action === 'request_revision') {
@@ -835,7 +836,8 @@ export async function adminTransitionCadOrder(input: {
       .update({ status: 'superseded', settled_at: now })
       .eq('order_id', current.orderId)
       .eq('status', 'pending');
-    return { ok: true, order: mapOrderRow(data as Record<string, unknown>, current.attempts) };
+    const refreshed = await findCadOrderAdmin(current.orderId);
+    return { ok: true, order: refreshed ?? mapOrderRow(data as Record<string, unknown>, current.attempts) };
   }
 
   if (input.action === 'cancel') {
@@ -859,7 +861,8 @@ export async function adminTransitionCadOrder(input: {
       .update({ status: 'superseded', settled_at: now })
       .eq('order_id', current.orderId)
       .eq('status', 'pending');
-    return { ok: true, order: mapOrderRow(data as Record<string, unknown>, current.attempts) };
+    const refreshed = await findCadOrderAdmin(current.orderId);
+    return { ok: true, order: refreshed ?? mapOrderRow(data as Record<string, unknown>, current.attempts) };
   }
 
   if (input.action === 'mark_refunded') {
@@ -1192,4 +1195,26 @@ export async function sendCadOrderStageEmail(order: CadOrderRecord): Promise<Ema
   }
 
   return { status: 'unconfigured', resendMessageId: null };
+}
+
+export async function sendCadOrderClientConfirmedEmails(order: CadOrderRecord): Promise<void> {
+  const studioInbox = process.env.NOVORA_ADMIN_NOTIFICATION_EMAIL?.trim() || NOVORA_STUDIO_EMAIL;
+  await Promise.allSettled([
+    sendCadOrderStageEmail(order),
+    sendResendEmail({
+      to: studioInbox,
+      subject: `【客戶已定稿可開模】CAD 工單 ${order.orderRef} — ${order.title}`,
+      replyTo: order.clientEmail,
+      text: [
+        `客戶已於網站確認 3D CAD 定稿，請安排噴蠟倒模製作。`,
+        `工單編號：${order.orderRef}`,
+        `客戶信箱：${order.clientEmail}`,
+        order.stage2StoneDims ? `實石尺寸：${order.stage2StoneDims}` : null,
+        order.stage2MetalWeightG ? `預估金重：${order.stage2MetalWeightG} g` : null,
+        `前往後台：${APP_ORIGIN}/admin/cad-orders`,
+      ]
+        .filter((l): l is string => l !== null)
+        .join('\n'),
+    }),
+  ]);
 }

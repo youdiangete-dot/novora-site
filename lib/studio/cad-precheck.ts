@@ -724,7 +724,10 @@ export function getRequiredSlotKeys(
     }
   }
   if (state.category === 'ring') {
-    slots.push('ringSize', 'band', 'height');
+    slots.push('ringSize', 'band');
+    if (state.hasStones || state.delegated.stoneConfig) {
+      slots.push('height');
+    }
   } else if (state.category === 'pendant') {
     slots.push('pendantDims', 'bail');
     if (state.chainIncluded) {
@@ -1123,11 +1126,18 @@ export function createDefaultCadPrecheckState(opts?: {
       ' ',
     );
     const clauseHasStoneCue = /鑽石|钻石|培育鑽|培育钻|天然鑽|天然钻|主石|排鑽|排钻|微鑲|微镶|藍寶石|蓝宝石|祖母綠|祖母绿|珍珠|akoya|南洋|大溪地|\bdiamonds?\b|\bsapphire\b|\bpearl\b|\d+(?:\.\d+)?\s*(?:ct|克拉)/i.test(clauseNoCut);
-    const explicitNoStones = /素金|無鑲石|无镶石|無鑽|无钻|plain\s*metal|no\s*stones/i.test(clause);
+    const clauseHasAccentOrLineCue = /排鑽|排钻|排戒|滿鑽|满钻|滿鑲|满镶|滿圈|满圈|微鑲|微镶|配鑽|配钻|配石|副石|eternity|tennis|pav[eé]/i.test(clauseNoCut);
+    const noCenterStoneCue = /無主石|无主石|不要主石|沒主石|没主石|沒有主石|没有主石|no\s*center\s*stone/i.test(clause);
+    const explicitNoStones = /素金|無鑲石|无镶石|無鑽|无钻|無寶石|无宝石|不要寶石|不要宝石|不鑲石|不镶石|不鑲鑽|不镶钻|純金屬|纯金属|plain\s*metal|no\s*stones|no\s*gem(?:stone)?s?|all[\s-]*metal|solid\s*metal/i.test(clause);
     const isPlainBand =
       /素圈|素戒|光圈|素面(?:婚)?戒|plain\s*band/i.test(clause) && !clauseHasStoneCue;
-    if (explicitNoStones || isPlainBand) {
+    if (explicitNoStones || isPlainBand || (noCenterStoneCue && !clauseHasAccentOrLineCue && !/\d+(?:\.\d+)?\s*(?:ct|克拉)/i.test(clauseNoCut))) {
       hasStones = false;
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    } else if (noCenterStoneCue && (clauseHasAccentOrLineCue || /\d+(?:\.\d+)?\s*(?:ct|克拉)/i.test(clauseNoCut))) {
+      hasStones = true;
+      stoneLogic = 'continuous_line';
+      explicitStoneLogic = true;
       if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
     } else if (clauseHasStoneCue && !isMatchNegated(clause, /鑽石|钻石|主石|寶石|宝石|stones?/i)) {
       hasStones = true;
@@ -2379,13 +2389,19 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
     );
     const bObj = BANDS.find((b) => b.id === state.band) ?? BANDS[2];
     add('band', t(locale, '戒臂與寬度', 'Band Profile'), `${t(locale, bObj.zh, bObj.en)} · ${state.bandWidth}`, 'band');
-    const hObj = HEIGHTS.find((h) => h.id === state.height) ?? HEIGHTS[1];
-    add(
-      'height',
-      t(locale, '托高與疊戴', 'Height & Stack'),
-      `${t(locale, hObj.zh, hObj.en)} · ${state.ringStacking === 'flush' ? t(locale, '無縫疊戴直臂戒', 'Flush stack') : t(locale, '單獨佩戴', 'Solo')}`,
-      'height',
-    );
+    if (state.hasStones || state.delegated.stoneConfig) {
+      const hObj = HEIGHTS.find((h) => h.id === state.height) ?? HEIGHTS[1];
+      const heightLabel =
+        state.hasStones && state.stoneLogic === 'continuous_line'
+          ? t(locale, '輪廓高度與疊戴', 'Profile Height & Stack')
+          : t(locale, '托高與疊戴', 'Height & Stack');
+      add(
+        'height',
+        heightLabel,
+        `${t(locale, hObj.zh, hObj.en)} · ${state.ringStacking === 'flush' ? t(locale, '無縫疊戴直臂戒', 'Flush stack') : t(locale, '單獨佩戴', 'Solo')}`,
+        'height',
+      );
+    }
   } else if (state.category === 'pendant') {
     const baObj = BAILS.find((b) => b.id === state.bail) ?? BAILS[1];
     add(
@@ -2691,8 +2707,14 @@ export function buildCadPrecheckSnapshot(state: CadPrecheckState): CadPrecheckSn
     ringSizeHk: state.category === 'ring' && !isDel('ringSize') ? rs.hk : null,
     band: state.category === 'ring' && !isDel('band') ? state.band : null,
     bandWidth: state.category === 'ring' && !isDel('band') ? state.bandWidth : null,
-    height: state.category === 'ring' && !isDel('height') ? state.height : null,
-    ringStacking: state.category === 'ring' && !isDel('height') ? state.ringStacking : null,
+    height:
+      state.category === 'ring' && (state.hasStones || stoneDel) && !isDel('height')
+        ? state.height
+        : null,
+    ringStacking:
+      state.category === 'ring' && (state.hasStones || stoneDel) && !isDel('height')
+        ? state.ringStacking
+        : null,
     pendantSize: state.category === 'pendant' && !isDel('pendantDims') ? state.pendantSize : null,
     pendantOrient: state.category === 'pendant' && !isDel('pendantDims') ? state.pendantOrient : null,
     bail: state.category === 'pendant' && !isDel('bail') ? state.bail : null,
@@ -3231,7 +3253,8 @@ export function validateCadPrecheckPayload(raw: {
     if (!isDel('band') && (obj.band === null || obj.bandWidth === null)) {
       return { ok: false, error: 'Missing ring band or bandWidth.' };
     }
-    if (!isDel('height') && (obj.height === null || obj.ringStacking === null)) {
+    const ringNeedsHeight = hasStones === true || isDel('stoneConfig');
+    if (ringNeedsHeight && !isDel('height') && (obj.height === null || obj.ringStacking === null)) {
       return { ok: false, error: 'Missing ring height or ringStacking.' };
     }
   } else if (category === 'pendant') {

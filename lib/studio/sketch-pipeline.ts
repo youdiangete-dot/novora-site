@@ -373,7 +373,7 @@ export async function runGuardedSketchGeneration(input: {
         detailNotes: blueprint.localizedDetailCard,
         isRefinement,
         pngBytes: finalBytes,
-        timeoutMs: 15_000,
+        timeoutMs: 25_000,
       });
       backupEmailStatus = backup.status;
       if (backup.status === 'sent') {

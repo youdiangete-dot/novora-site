@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { buildStudioMailtoUrl, getStudioCopy, NOVORA_STUDIO_EMAIL } from '../lib/studio/i18n';
+import { getStudioPricing } from '../lib/studio/pricing';
 import {
   buildBriefFromDesignSpec,
   evaluateSpecReadiness,
@@ -103,6 +104,10 @@ export default function StudioWorkspace({
 }) {
   const router = useRouter();
   const copy = getStudioCopy(locale);
+  const pricing = getStudioPricing(locale);
+  const entryPackPrice = pricing.packs[0]?.price ?? '';
+  const membershipPacksHref = `${localizePath('/membership', locale)}#design-uses`;
+  const membershipOrdersHref = `${localizePath('/membership', locale)}#member-orders-title`;
   const [authenticated, setAuthenticated] = useState<boolean>(initialAuthenticated);
   const [memberId, setMemberId] = useState<string | null>(initialMemberId);
   const [unlimitedTest, setUnlimitedTest] = useState<boolean>(initialUnlimitedTest);
@@ -1140,6 +1145,11 @@ export default function StudioWorkspace({
   const displaySrc = generated ? generated.assetUrl : moodPlate.src;
   const displayTitle = generated ? generated.title : (locale === 'zh-TW' ? moodPlate.titleTw : moodPlate.titleEn);
 
+  const isUnlimitedMember = unlimitedTest || trialStatus?.reason === 'owner_unlimited';
+  const hasPaidCreditNow = paidCreditsUsable && paidCreditsAvailable > 0;
+  const canDrawNow = !authenticated || isUnlimitedMember || dailyFreeAvailable || hasPaidCreditNow;
+  const showTopBuyCta = authenticated && !isUnlimitedMember;
+
   return (
     <div className={styles.page} data-locale={locale}>
       <div className={styles.stageBar}>
@@ -1149,7 +1159,31 @@ export default function StudioWorkspace({
               <span key={stage} className={i === 0 ? styles.stageActive : undefined}>{stage}</span>
             ))}
           </div>
-          <span className={styles.quotaText}>{quotaLine}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <span className={styles.quotaText}>{quotaLine}</span>
+            {showTopBuyCta && entryPackPrice ? (
+              <Link
+                href={membershipPacksHref}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: '0.28rem 0.72rem',
+                  borderRadius: '999px',
+                  border: '1px solid #223c32',
+                  background: !canDrawNow ? '#223c32' : '#fffefb',
+                  color: !canDrawNow ? '#faf9f7' : '#223c32',
+                  fontSize: '0.76rem',
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {locale === 'zh-TW'
+                  ? `加購手繪次數（${entryPackPrice} 起）→`
+                  : `Add Sketch Credits (from ${entryPackPrice}) →`}
+              </Link>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -1426,6 +1460,15 @@ export default function StudioWorkspace({
               <StudioPreDrawCard
                 locale={locale}
                 authenticated={authenticated}
+                canDrawNow={canDrawNow}
+                dailyFreeAvailable={dailyFreeAvailable}
+                paidCreditsAvailable={paidCreditsAvailable}
+                paidCreditsUsable={paidCreditsUsable}
+                unlimitedTest={isUnlimitedMember}
+                trialStatus={trialStatus}
+                membershipPacksHref={membershipPacksHref}
+                membershipOrdersHref={membershipOrdersHref}
+                entryPackPrice={entryPackPrice}
                 spec={currentSpec}
                 readiness={specReadiness}
                 generating={generating}
@@ -1540,15 +1583,39 @@ export default function StudioWorkspace({
               {generated.backupEmailStatus === 'sent' && generated.backupEmailTo && !backupNotice ? (
                 <p className={styles.verified}>
                   {locale === 'zh-TW'
-                    ? `✓ 已自動將此張手繪稿 PNG 與後續下單連結寄至 ${generated.backupEmailTo}（亦可於會員中心畫廊隨時下載）`
-                    : `✓ PNG backup & order link emailed to ${generated.backupEmailTo} (also saved in your Membership gallery)`}
+                    ? `✓ 已自動將此張手繪稿 PNG 寄至 ${generated.backupEmailTo}（若未見信件請查看垃圾郵件匣，亦可於會員中心畫廊隨時下載）`
+                    : `✓ Full-res PNG backup emailed to ${generated.backupEmailTo} (check spam if not seen; also saved in your Membership gallery)`}
                 </p>
               ) : (generated.backupEmailStatus === 'failed' || generated.backupEmailStatus === 'unconfigured') && !backupNotice && !backupError ? (
-                <p className={styles.muted}>
-                  {locale === 'zh-TW'
-                    ? '手繪稿已保存於會員中心畫廊；如需信箱留存請點下方「寄送郵件備份」或「下載 PNG」。'
-                    : 'Saved to your Membership gallery — use Download PNG or Email PNG backup below if needed.'}
-                </p>
+                <div
+                  role="alert"
+                  style={{
+                    border: '1px solid rgba(140, 61, 45, 0.35)',
+                    background: '#fbf2ef',
+                    borderRadius: 10,
+                    padding: '0.68rem 0.85rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.82rem', color: '#8c3d2d', fontWeight: 600 }}>
+                    {locale === 'zh-TW'
+                      ? '自動寄送手繪稿備份信未完成，圖檔已安全保存於會員中心畫廊。'
+                      : 'Automatic backup email did not complete. Your sketch is safely saved in your Membership gallery.'}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    style={{ alignSelf: 'flex-start', padding: '0.42rem 0.88rem', fontSize: '0.8rem' }}
+                    disabled={backupBusy}
+                    onClick={() => void handleEmailBackup()}
+                  >
+                    {backupBusy
+                      ? (locale === 'zh-TW' ? '補寄中…' : 'Resending…')
+                      : (locale === 'zh-TW' ? '立即補寄手繪稿至信箱' : 'Resend PNG Backup Email Now')}
+                  </button>
+                </div>
               ) : null}
               <button type="button" className={styles.btnPrimary} onClick={openCadHandoff}>
                 {copy.proceedCadCta}
