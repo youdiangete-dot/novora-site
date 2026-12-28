@@ -186,12 +186,17 @@ export async function runGuardedSketchGeneration(input: {
     };
   }
 
+  const mergedConversationText = [conversationText ?? brief.conversationText, refinementNote]
+    .filter((s): s is string => Boolean(s && s.trim()))
+    .join('\n')
+    .slice(0, 1600) || undefined;
+
   const canonical = resolveCanonicalBrief({
     locale,
     brief,
     selectedStyles,
     customStyle,
-    conversationText,
+    conversationText: mergedConversationText,
   });
   const effectiveBrief = canonical.brief;
 

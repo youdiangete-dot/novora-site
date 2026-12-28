@@ -162,6 +162,7 @@ export default function CadPrecheckCard({
       storySummary: initialBrief?.storySummary ?? null,
       visualElements: initialBrief?.visualElements ?? null,
       detailNotesSummary: detailNotesSummary || null,
+      conversationText: initialBrief?.conversationText ?? null,
     };
   }, [initialBrief, initialDetailNotes]);
 
@@ -198,8 +199,11 @@ export default function CadPrecheckCard({
         delete nextConfirmed[key];
         if (key === 'stoneConfig') {
           for (const child of ['cut', 'stoneSize', 'setting', 'pearlShape', 'pearlSize', 'pearlMount'] as const) {
-            delete nextConfirmed[child];
-            delete nextDel[child];
+            if (!nextConfirmed[child]) {
+              delete nextDel[child];
+            } else {
+              nextDel[child] = false;
+            }
           }
         }
       }
@@ -700,9 +704,24 @@ export default function CadPrecheckCard({
             </div>
 
             {current.delegated.stoneConfig ? (
-              <p className={styles.noteBorder}>
-                {t('◇ 已委託 NOVORA 設計師配置最適寶石、切割比例與鑲法（影響外觀或預算前會先與您確認）。', '◇ Gemstones, cut, and setting delegated to NOVORA (we confirm before affecting look or budget).')}
-              </p>
+              <div className={styles.noteBorder} style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                <span>
+                  {t('◇ 已委託 NOVORA 設計師配置最適寶石、切割比例與鑲法（影響外觀或預算前會先與您確認）。', '◇ Gemstones, cut, and setting delegated to NOVORA (we confirm before affecting look or budget).')}
+                </span>
+                {summary.confirmed.some((r) =>
+                  ['cut', 'stoneSize', 'setting', 'pearlShape', 'pearlSize', 'pearlMount'].includes(r.slotKey),
+                ) ? (
+                  <span style={{ color: 'var(--nv-green)', fontSize: '0.74rem' }}>
+                    ✓ {t('已保留原確認條件：', 'Preserved confirmed specs: ')}
+                    {summary.confirmed
+                      .filter((r) =>
+                        ['cut', 'stoneSize', 'setting', 'pearlShape', 'pearlSize', 'pearlMount'].includes(r.slotKey),
+                      )
+                      .map((r) => r.value)
+                      .join(' · ')}
+                  </span>
+                ) : null}
+              </div>
             ) : current.hasStones ? (
               <>
                 <div className={styles.chipRow}>
