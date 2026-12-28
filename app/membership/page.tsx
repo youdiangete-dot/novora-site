@@ -4,6 +4,7 @@ import { useI18n } from "../../lib/i18n/client";
 import { localizePath } from "../../lib/i18n/routing";
 import MemberDesignHistory from "../../components/MemberDesignHistory";
 import MemberStudioGallery from "../../components/MemberStudioGallery";
+import MemberCadOrders from "../../components/MemberCadOrders";
 import MemberOrders from "../../components/MemberOrders";
 import DesignAllowanceCard, { parseDesignAllowance, type DesignAllowance } from "../../components/DesignAllowanceCard";
 import { MEMBER_EMAIL_OTP_PATTERN } from "../../lib/membership-email-otp";
@@ -436,6 +437,7 @@ export default function Membership() {
         {status === "member" && (
           <>
             <MemberStudioGallery />
+            <MemberCadOrders />
             <MemberDesignHistory />
             <MemberOrders />
           </>

@@ -5,6 +5,7 @@ import {
   type CadOriginalSketchContext,
   type CadPrecheckSnapshot,
 } from '../../../lib/studio/cad-precheck';
+import { createOrReuseCadOrder, getDefaultCadAmountMinor } from '../../../lib/studio/cad-orders';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { readStudioAssetBytes, readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
@@ -159,6 +160,7 @@ export async function POST(request: NextRequest) {
             : `NOVORA Sketch Inquiry — ${title}`);
       const text = [
         validatedCad ? `CAD Receipt: ${validatedCad.receipt}` : null,
+        validatedCad ? `Admin Review & Unlock Payment: https://www.novora.design/admin/cad-orders` : null,
         sketchId ? `Sketch ID: ${sketchId}` : null,
         assetId ? `Asset ID: ${assetId}` : null,
         emailAttachment ? `Attached Sketch File: ${emailAttachment.filename}` : null,
@@ -237,11 +239,43 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let cadOrderSummary: { orderId: string; orderRef: string; status: string } | null = null;
+  if (validatedCad && persisted && cadFormatted) {
+    try {
+      const currency: 'TWD' | 'USD' = validatedCad.spec.currency;
+      const created = await createOrReuseCadOrder({
+        inquiryId: inquiry.inquiryId,
+        cadReceipt: validatedCad.receipt,
+        memberId: member?.id ?? null,
+        clientEmail,
+        clientName,
+        sketchId,
+        assetId,
+        title,
+        locale,
+        currency,
+        cadAmountMinor: getDefaultCadAmountMinor(currency),
+        cadSpec: validatedCad.spec,
+        handoffText: cadFormatted.handoffText,
+      });
+      if (created.order) {
+        cadOrderSummary = {
+          orderId: created.order.orderId,
+          orderRef: created.order.orderRef,
+          status: created.order.status,
+        };
+      }
+    } catch (err) {
+      console.error('[novora] createOrReuseCadOrder failed:', err instanceof Error ? err.message : err);
+    }
+  }
+
   return NextResponse.json(
     {
       inquiry,
       persisted,
       sketchAttached: Boolean(emailAttachment && emailStatus === 'sent'),
+      cadOrder: cadOrderSummary,
       studioEmail: NOVORA_STUDIO_EMAIL,
       mailtoUrl,
     },
