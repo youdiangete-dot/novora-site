@@ -3,15 +3,16 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   BAILS,
+  BAND_WIDTH_OPTIONS,
   BANDS,
   buildCadPrecheckSnapshot,
   buildCadPrecheckSummary,
   CAD_CATEGORIES,
   CAD_HERO_PLATES,
   CHAINS,
-  CLASPS,
   computeCadPrecheckIssues,
   computeCadReceiptFingerprint,
+  confirmAllDisplayedDefaults,
   createDefaultCadPrecheckState,
   CUT_WIDTH_FACTORS,
   CUTS,
@@ -34,12 +35,13 @@ import {
   PEARL_SHAPES,
   PEARL_TYPES,
   PEARL_WIDTH_FACTORS,
-  POINTED_CUTS,
+  POINTED_OR_CUSTOM_CUTS,
+  resolveActiveStoneMetrics,
   RING_SIZES,
   sanitizeCadPrecheckState,
+  SPECIALTY_CUT_PRESETS,
   STONE_SCALES,
   type CadBandWidth,
-  type CadCategory,
   type CadChainLen,
   type CadChainThickness,
   type CadDelegateKey,
@@ -51,11 +53,12 @@ import {
   type CadPendantOrient,
   type CadPendantSize,
   type CadPrecheckState,
+  type CadSlotKey,
   type CadStoneSource,
 } from '../lib/studio/cad-precheck';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../lib/studio/i18n';
 import { getStudioPricing } from '../lib/studio/pricing';
-import type { SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
+import type { LocalizedDetailCard, SketchBriefForGuard } from '../lib/studio/sketch-guardrails';
 import type { StudioLocale } from '../lib/studio/style-archetypes';
 import styles from './cad-precheck-card.module.css';
 
@@ -63,6 +66,7 @@ export type CadPrecheckCardProps = {
   locale: StudioLocale;
   mode: 'studio' | 'standalone';
   initialBrief?: SketchBriefForGuard | null;
+  initialDetailNotes?: LocalizedDetailCard | null;
   sketchId?: string | null;
   assetId?: string | null;
   sketchTitle?: string | null;
@@ -79,10 +83,37 @@ type SubmitSuccess = {
   mailtoUrl: string;
 };
 
+function BenzeneCutSvg({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 80 80" className={className} aria-hidden="true">
+      <polygon
+        points="40,6 69,23 69,57 40,74 11,57 11,23"
+        fill="rgba(244,247,248,0.85)"
+        stroke="#4a433a"
+        strokeWidth="1.6"
+      />
+      <polygon
+        points="40,18 59,29 59,51 40,62 21,51 21,29"
+        fill="rgba(255,255,255,0.75)"
+        stroke="#7a7062"
+        strokeWidth="1.1"
+      />
+      <line x1="40" y1="6" x2="40" y2="18" stroke="#7a7062" strokeWidth="1" />
+      <line x1="69" y1="23" x2="59" y2="29" stroke="#7a7062" strokeWidth="1" />
+      <line x1="69" y1="57" x2="59" y2="51" stroke="#7a7062" strokeWidth="1" />
+      <line x1="40" y1="74" x2="40" y2="62" stroke="#7a7062" strokeWidth="1" />
+      <line x1="11" y1="57" x2="21" y2="51" stroke="#7a7062" strokeWidth="1" />
+      <line x1="11" y1="23" x2="21" y2="29" stroke="#7a7062" strokeWidth="1" />
+      <circle cx="40" cy="40" r="10" fill="none" stroke="#9a7b4f" strokeWidth="1" strokeDasharray="3 2" />
+    </svg>
+  );
+}
+
 export default function CadPrecheckCard({
   locale,
   mode,
   initialBrief = null,
+  initialDetailNotes = null,
   sketchId = null,
   assetId = null,
   sketchTitle = null,
@@ -95,7 +126,12 @@ export default function CadPrecheckCard({
   const pricing = getStudioPricing(locale);
 
   const [state, setState] = useState<CadPrecheckState>(() =>
-    createDefaultCadPrecheckState({ locale, brief: initialBrief }),
+    createDefaultCadPrecheckState({
+      locale,
+      brief: initialBrief,
+      detailNotes: initialDetailNotes,
+      mode,
+    }),
   );
   const [showMeasureHelp, setShowMeasureHelp] = useState(false);
   const [showJson, setShowJson] = useState(false);
@@ -110,22 +146,49 @@ export default function CadPrecheckCard({
 
   const stripRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const updateState = (updater: (prev: CadPrecheckState) => CadPrecheckState) => {
+  const updateState = (
+    updater: (prev: CadPrecheckState) => CadPrecheckState,
+    markSlots: CadSlotKey[] = [],
+    options?: { skipSanitize?: boolean },
+  ) => {
     setLockedReceipt(null);
     setSubmitDone(null);
     setSubmitErr(null);
     setSubmitFallbackMailto(null);
-    setState((prev) => sanitizeCadPrecheckState(updater({ ...prev, locale })));
+    setState((prev) => {
+      const next = updater({ ...prev, locale });
+      if (markSlots.length > 0) {
+        const cf = { ...next.confirmedFields };
+        const del = { ...next.delegated };
+        for (const sk of markSlots) {
+          cf[sk] = 'user';
+          if (sk in del) del[sk as CadDelegateKey] = false;
+        }
+        next.confirmedFields = cf;
+        next.delegated = del;
+      }
+      return options?.skipSanitize ? next : sanitizeCadPrecheckState(next);
+    });
   };
 
   const toggleDelegate = (key: CadDelegateKey) => {
-    updateState((prev) => ({
-      ...prev,
-      delegated: {
-        ...prev.delegated,
-        [key]: !prev.delegated[key],
-      },
-    }));
+    updateState((prev) => {
+      const willDelegate = !prev.delegated[key];
+      const nextConfirmed = { ...prev.confirmedFields };
+      if (willDelegate) delete nextConfirmed[key as CadSlotKey];
+      return {
+        ...prev,
+        delegated: {
+          ...prev.delegated,
+          [key]: willDelegate,
+        },
+        confirmedFields: nextConfirmed,
+      };
+    });
+  };
+
+  const handleConfirmAllDefaults = () => {
+    updateState((prev) => confirmAllDisplayedDefaults(prev));
   };
 
   const scrollStrip = (id: string, dir: -1 | 1) => {
@@ -133,42 +196,58 @@ export default function CadPrecheckCard({
     if (el) el.scrollBy({ left: dir * 320, behavior: 'smooth' });
   };
 
-  const sanitized = useMemo(
-    () => sanitizeCadPrecheckState({ ...state, locale }),
-    [state, locale],
-  );
-  const issues = useMemo(() => computeCadPrecheckIssues(sanitized), [sanitized]);
-  const summary = useMemo(() => buildCadPrecheckSummary(sanitized), [sanitized]);
-  const snapshot = useMemo(() => buildCadPrecheckSnapshot(sanitized), [sanitized]);
-  const allowedSettings = useMemo(() => getAllowedSettings(sanitized), [sanitized]);
-  const allowedPearlMounts = useMemo(() => getAllowedPearlMounts(sanitized), [sanitized]);
-  const allowedClasps = useMemo(() => getAllowedClasps(sanitized), [sanitized]);
+  const current = useMemo(() => ({ ...state, locale }), [state, locale]);
+  const issues = useMemo(() => computeCadPrecheckIssues(current), [current]);
+  const summary = useMemo(() => buildCadPrecheckSummary(current), [current]);
+  const snapshot = useMemo(() => buildCadPrecheckSnapshot(current), [current]);
+  const allowedSettings = useMemo(() => getAllowedSettings(current), [current]);
+  const allowedPearlMounts = useMemo(() => getAllowedPearlMounts(current), [current]);
+  const allowedClasps = useMemo(() => getAllowedClasps(current), [current]);
   const engPosOptions = useMemo(
-    () => getEngravingPosOptions(sanitized.category, locale),
-    [sanitized.category, locale],
+    () => getEngravingPosOptions(current.category, locale),
+    [current.category, locale],
+  );
+  const stoneMetrics = useMemo(() => resolveActiveStoneMetrics(current), [current]);
+
+  const rs = RING_SIZES[current.ringSizeIdx] ?? RING_SIZES[2];
+  const sc = STONE_SCALES[current.stoneScaleIdx] ?? STONE_SCALES[5];
+  const pm = PEARL_SCALES[current.pearlMmIdx] ?? PEARL_SCALES[1];
+  const isColored =
+    current.stoneSource === 'sapphire' || current.stoneSource === 'emerald';
+
+  const totalSlots =
+    summary.confirmed.length + summary.delegated.length + summary.pending.length;
+  const resolvedSlots = summary.confirmed.length + summary.delegated.length;
+  const pct = Math.round((resolvedSlots / Math.max(1, totalSlots)) * 100);
+
+  const pendingKeySet = useMemo(
+    () => new Set(summary.pending.map((p) => p.slotKey)),
+    [summary.pending],
   );
 
-  const rs = RING_SIZES[sanitized.ringSizeIdx] ?? RING_SIZES[2];
-  const sc = STONE_SCALES[sanitized.stoneScaleIdx] ?? STONE_SCALES[3];
-  const pm = PEARL_SCALES[sanitized.pearlMmIdx] ?? PEARL_SCALES[1];
-  const isColored =
-    sanitized.stoneSource === 'sapphire' || sanitized.stoneSource === 'emerald';
-
-  const totalSlots = summary.confirmed.length + summary.delegated.length;
-  const pct = Math.round((summary.confirmed.length / Math.max(1, totalSlots)) * 100);
+  const sectionHasPending = (keys: CadSlotKey[]) => keys.some((k) => pendingKeySet.has(k));
 
   const heroSrc =
-    mode === 'studio' && sketchAssetUrl && sanitized.category === (initialBrief?.category ?? sanitized.category)
+    mode === 'studio' &&
+    sketchAssetUrl &&
+    current.category === (initialBrief?.category ?? current.category)
       ? sketchAssetUrl
-      : CAD_HERO_PLATES[sanitized.category];
+      : CAD_HERO_PLATES[current.category];
 
   const scaleCaption =
-    sanitized.category === 'ring'
+    current.category === 'ring'
       ? t('實物比例參考 · 女生無名指寬約 15.5 mm', 'True scale · ~15.5 mm finger width')
       : t(
           '實物毫米參照（借 15.5 mm 指寬做 1:1 比例尺，非戒指造型）',
           'True mm benchmark (15.5 mm finger width, not a ring layout)',
         );
+
+  const displayStoneMm = stoneMetrics.valid && stoneMetrics.mm !== null ? stoneMetrics.mm : sc.mm;
+  const stoneOverlayWidthPct = Math.min(
+    42,
+    HAND_SCALE_META.fingerWidthPct *
+      ((displayStoneMm * CUT_WIDTH_FACTORS[current.cut]) / 15.5),
+  ).toFixed(2);
 
   const handleLockSpec = () => {
     if (issues.blocking.length > 0) return;
@@ -265,17 +344,26 @@ export default function CadPrecheckCard({
     }
   };
 
+  function renderSlotBadge(keys: CadSlotKey[]) {
+    if (sectionHasPending(keys)) {
+      return <span className={styles.pendingBadge}>{t('尚有待確認', 'Pending')}</span>;
+    }
+    return <span className={styles.confirmedBadge}>✓ {t('已確認', 'Ready')}</span>;
+  }
+
   function renderStrip<T extends string>(
     id: string,
     title: string,
     items: readonly CadOptionItem<T>[],
     currentValue: T,
+    slotKey: CadSlotKey,
     delegateKey: CadDelegateKey,
     onPick: (value: T) => void,
     extraControl?: React.ReactNode,
     disabledReasonFn?: (item: CadOptionItem<T>) => string | null,
   ) {
-    const isDel = Boolean(sanitized.delegated[delegateKey]);
+    const isDel = Boolean(current.delegated[delegateKey]);
+    const isConfirmed = Boolean(current.confirmedFields[slotKey]);
     return (
       <div className={styles.stripWrap}>
         <div className={styles.stripHead}>
@@ -285,6 +373,8 @@ export default function CadPrecheckCard({
               <span className={styles.delegatedTag}>
                 ◇ {t('已委託設計師建議', 'Delegated to atelier')}
               </span>
+            ) : !isConfirmed ? (
+              <span className={styles.pendingBadge}>{t('待點選', 'Select')}</span>
             ) : null}
           </div>
           <div className={styles.stripControls}>
@@ -339,13 +429,17 @@ export default function CadPrecheckCard({
                 }}
                 className={`${styles.specimen} ${active ? styles.specimenSelected : ''}`}
               >
-                {active ? <span className={styles.stampCheck}>✓</span> : null}
+                {active && isConfirmed ? <span className={styles.stampCheck}>✓</span> : null}
                 <div className={styles.artFrame}>
-                  <img
-                    src={getCadTileUrl(item.img)}
-                    alt={t(item.zh, item.en)}
-                    loading="lazy"
-                  />
+                  {item.img === 'cut_custom' ? (
+                    <BenzeneCutSvg className={styles.inlineHexSvg} />
+                  ) : (
+                    <img
+                      src={getCadTileUrl(item.img)}
+                      alt={t(item.zh, item.en)}
+                      loading="lazy"
+                    />
+                  )}
                 </div>
                 <div className={styles.specimenTitle}>{t(item.zh, item.en)}</div>
                 <div className={styles.specimenTip}>
@@ -385,10 +479,7 @@ export default function CadPrecheckCard({
         </div>
       </header>
 
-      <nav
-        className={styles.catNav}
-        aria-label={t('切換作品品類', 'Piece categories')}
-      >
+      <nav className={styles.catNav} aria-label={t('切換作品品類', 'Piece categories')}>
         <span className={styles.catNavLabel}>
           {t('依作品類型展開：', 'Switch piece study:')}
         </span>
@@ -396,8 +487,8 @@ export default function CadPrecheckCard({
           <button
             key={c.id}
             type="button"
-            onClick={() => updateState((prev) => ({ ...prev, category: c.id }))}
-            className={`${styles.stageTab} ${sanitized.category === c.id ? styles.stageTabActive : ''}`}
+            onClick={() => updateState((prev) => ({ ...prev, category: c.id }), ['category'])}
+            className={`${styles.stageTab} ${current.category === c.id ? styles.stageTabActive : ''}`}
           >
             <span className={styles.tabNum}>0{idx + 1}</span>
             {t(c.zh, c.en)}
@@ -438,9 +529,14 @@ export default function CadPrecheckCard({
             <div className={styles.progressWrap}>
               <div className={styles.progressRow}>
                 <span>{t('規格確認進度', 'Specification progress')}</span>
-                <span className={styles.progressVal}>
-                  {summary.confirmed.length} / {totalSlots}（{summary.delegated.length}{' '}
-                  {t('項委託建議', 'delegated')}）
+                <span className={styles.progressVal} data-testid="cad-progress">
+                  {summary.confirmed.length} / {totalSlots}
+                  {summary.delegated.length > 0
+                    ? `（${summary.delegated.length} ${t('委託', 'del.')}）`
+                    : ''}
+                  {summary.pending.length > 0
+                    ? ` · ${summary.pending.length} ${t('待確認', 'pending')}`
+                    : ''}
                 </span>
               </div>
               <div className={styles.progressTrack}>
@@ -453,8 +549,8 @@ export default function CadPrecheckCard({
             <div className={styles.issueOk}>
               ✓{' '}
               {t(
-                '目前所有工藝與結構選項彼此相容，可直接鎖定規格並送交工作室準備 CAD。',
-                'All selected craft details are consistent and ready for CAD drafting.',
+                '目前所有工藝與結構選項均已確認且彼此相容，可直接鎖定規格並送交工作室準備 CAD。',
+                'All selected craft details are confirmed, consistent, and ready for CAD drafting.',
               )}
             </div>
           ) : (
@@ -488,6 +584,7 @@ export default function CadPrecheckCard({
                 <h3 className={styles.sectionTitle}>
                   {t('貴金屬純度、色澤與表面肌理', 'Precious Metal, Purity & Finish')}
                 </h3>
+                {renderSlotBadge(['metal', 'finish'])}
               </div>
               <div className={styles.sectionHeadRight}>
                 <span className={styles.mutedItalic}>
@@ -496,29 +593,23 @@ export default function CadPrecheckCard({
                 <button
                   type="button"
                   onClick={() => toggleDelegate('metal')}
-                  className={`${styles.delegateLink} ${sanitized.delegated.metal ? styles.delegateLinkActive : ''}`}
+                  className={`${styles.delegateLink} ${current.delegated.metal ? styles.delegateLinkActive : ''}`}
                 >
-                  {sanitized.delegated.metal
+                  {current.delegated.metal
                     ? t('改回自選', 'Choose myself')
                     : t('不確定，請設計師建議', 'Let studio recommend')}
                 </button>
               </div>
             </div>
 
-            <div className={`${styles.metalGrid} ${sanitized.delegated.metal ? styles.dimmed : ''}`}>
+            <div className={`${styles.metalGrid} ${current.delegated.metal ? styles.dimmed : ''}`}>
               {METALS.map((m) => {
-                const active = !sanitized.delegated.metal && sanitized.metal === m.id;
+                const active = !current.delegated.metal && current.metal === m.id;
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() =>
-                      updateState((prev) => ({
-                        ...prev,
-                        metal: m.id,
-                        delegated: { ...prev.delegated, metal: false },
-                      }))
-                    }
+                    onClick={() => updateState((prev) => ({ ...prev, metal: m.id }), ['metal'])}
                     className={`${styles.metalBtn} ${active ? styles.metalBtnActive : ''}`}
                   >
                     <span className={styles.swatch} style={{ background: m.swatch }} />
@@ -535,14 +626,10 @@ export default function CadPrecheckCard({
               'finishes',
               t('金屬表面肌理圖鑑（左右滑動挑選）', 'Surface Finish Studies'),
               FINISHES,
-              sanitized.finish,
+              current.finish,
               'finish',
-              (v) =>
-                updateState((prev) => ({
-                  ...prev,
-                  finish: v,
-                  delegated: { ...prev.delegated, finish: false },
-                })),
+              'finish',
+              (v) => updateState((prev) => ({ ...prev, finish: v }), ['finish']),
             )}
           </section>
 
@@ -552,24 +639,34 @@ export default function CadPrecheckCard({
               <div className={styles.sectionHeadTitle}>
                 <span className={styles.sectionNum}>II.</span>
                 <h3 className={styles.sectionTitle}>
-                  {sanitized.stoneSource === 'pearl'
+                  {current.stoneSource === 'pearl'
                     ? t('珍珠品系、珠形直徑與珠托工藝', 'Pearl Origin, Shape & Mounting Craft')
                     : t('寶石來源、佈局與鑲嵌工藝', 'Gemstones, Layout & Setting Craft')}
                 </h3>
+                {renderSlotBadge(
+                  current.hasStones
+                    ? current.stoneSource === 'pearl'
+                      ? ['stoneConfig', 'pearlShape', 'pearlSize', 'pearlMount']
+                      : ['stoneConfig', 'cut', 'stoneSize', 'setting']
+                    : ['stoneConfig'],
+                )}
               </div>
               <label className={styles.toggleLabel}>
                 <input
                   type="checkbox"
-                  checked={sanitized.hasStones}
+                  checked={current.hasStones}
                   onChange={(e) =>
-                    updateState((prev) => ({ ...prev, hasStones: e.target.checked }))
+                    updateState(
+                      (prev) => ({ ...prev, hasStones: e.target.checked }),
+                      ['stoneConfig'],
+                    )
                   }
                 />
                 {t('包含寶石／珍珠（素金可取消）', 'Includes stones / pearls')}
               </label>
             </div>
 
-            {sanitized.hasStones ? (
+            {current.hasStones ? (
               <>
                 <div className={styles.chipRow}>
                   {(
@@ -584,15 +681,17 @@ export default function CadPrecheckCard({
                     <button
                       key={val}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, stoneSource: val }))}
-                      className={`${styles.chip} ${sanitized.stoneSource === val ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, stoneSource: val }), ['stoneConfig'])
+                      }
+                      className={`${styles.chip} ${current.stoneSource === val ? styles.chipActive : ''}`}
                     >
                       {lbl}
                     </button>
                   ))}
                 </div>
 
-                {sanitized.stoneSource === 'pearl' ? (
+                {current.stoneSource === 'pearl' ? (
                   <div className={styles.sectionDivider}>
                     <div className={styles.chipRow}>
                       <span className={styles.mutedItalic}>
@@ -602,8 +701,10 @@ export default function CadPrecheckCard({
                         <button
                           key={pt.id}
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, pearlType: pt.id }))}
-                          className={`${styles.chip} ${sanitized.pearlType === pt.id ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, pearlType: pt.id }), ['stoneConfig'])
+                          }
+                          className={`${styles.chip} ${current.pearlType === pt.id ? styles.chipActive : ''}`}
                         >
                           {t(pt.zh, pt.en)}
                         </button>
@@ -619,14 +720,10 @@ export default function CadPrecheckCard({
                       'pearl-shapes',
                       t('珍珠形狀水彩圖鑑（4 款）', 'Pearl Shape Studies (4)'),
                       PEARL_SHAPES,
-                      sanitized.pearlShape,
+                      current.pearlShape,
                       'pearlShape',
-                      (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          pearlShape: v,
-                          delegated: { ...prev.delegated, pearlShape: false },
-                        })),
+                      'pearlShape',
+                      (v) => updateState((prev) => ({ ...prev, pearlShape: v }), ['pearlShape']),
                     )}
                     <div className={styles.subBox}>
                       <div className={styles.subBoxTop}>
@@ -644,15 +741,15 @@ export default function CadPrecheckCard({
                         <button
                           type="button"
                           onClick={() => toggleDelegate('pearlSize')}
-                          className={`${styles.delegateLink} ${sanitized.delegated.pearlSize ? styles.delegateLinkActive : ''}`}
+                          className={`${styles.delegateLink} ${current.delegated.pearlSize ? styles.delegateLinkActive : ''}`}
                         >
-                          {sanitized.delegated.pearlSize
+                          {current.delegated.pearlSize
                             ? t('改回自選直徑', 'Set myself')
                             : t('不確定，請設計師建議', 'Let studio recommend')}
                         </button>
                       </div>
                       <div
-                        className={`${styles.scaleGrid} ${sanitized.delegated.pearlSize ? styles.dimmed : ''}`}
+                        className={`${styles.scaleGrid} ${current.delegated.pearlSize ? styles.dimmed : ''}`}
                       >
                         <div className={styles.rangeCol}>
                           <input
@@ -661,13 +758,12 @@ export default function CadPrecheckCard({
                             min={0}
                             max={PEARL_SCALES.length - 1}
                             step={1}
-                            value={sanitized.pearlMmIdx}
+                            value={current.pearlMmIdx}
                             onChange={(e) =>
-                              updateState((prev) => ({
-                                ...prev,
-                                pearlMmIdx: Number(e.target.value),
-                                delegated: { ...prev.delegated, pearlSize: false },
-                              }))
+                              updateState(
+                                (prev) => ({ ...prev, pearlMmIdx: Number(e.target.value) }),
+                                ['pearlSize'],
+                              )
                             }
                           />
                           <div className={styles.scaleTicks}>
@@ -690,15 +786,15 @@ export default function CadPrecheckCard({
                               className={styles.handBaseImg}
                             />
                             <img
-                              src={getPearlOverlayUrl(sanitized.pearlShape)}
-                              alt={sanitized.pearlShape}
+                              src={getPearlOverlayUrl(current.pearlShape)}
+                              alt={current.pearlShape}
                               className={styles.handOverlayImg}
                               style={{
                                 left: `${HAND_SCALE_META.cxPct}%`,
                                 top: `${HAND_SCALE_META.cyPct}%`,
                                 width: `${(
                                   HAND_SCALE_META.fingerWidthPct *
-                                  ((pm.mm * PEARL_WIDTH_FACTORS[sanitized.pearlShape]) / 15.5)
+                                  ((pm.mm * PEARL_WIDTH_FACTORS[current.pearlShape]) / 15.5)
                                 ).toFixed(2)}%`,
                               }}
                             />
@@ -714,14 +810,10 @@ export default function CadPrecheckCard({
                         `Pearl Mounting Studies (${allowedPearlMounts.length} for piece)`,
                       ),
                       allowedPearlMounts,
-                      sanitized.pearlMount,
+                      current.pearlMount,
                       'pearlMount',
-                      (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          pearlMount: v,
-                          delegated: { ...prev.delegated, pearlMount: false },
-                        })),
+                      'pearlMount',
+                      (v) => updateState((prev) => ({ ...prev, pearlMount: v }), ['pearlMount']),
                     )}
                   </div>
                 ) : (
@@ -740,15 +832,17 @@ export default function CadPrecheckCard({
                         <button
                           key={v}
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, stoneLogic: v }))}
-                          className={`${styles.chip} ${sanitized.stoneLogic === v ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, stoneLogic: v }), ['stoneConfig'])
+                          }
+                          className={`${styles.chip} ${current.stoneLogic === v ? styles.chipActive : ''}`}
                         >
                           {l}
                         </button>
                       ))}
                     </div>
 
-                    {sanitized.stoneLogic === 'center_plus_accent' ? (
+                    {current.stoneLogic === 'center_plus_accent' ? (
                       <div className={styles.chipRow}>
                         <span className={styles.mutedItalic}>
                           {t('配石配置：', 'Accent stones:')}
@@ -764,8 +858,10 @@ export default function CadPrecheckCard({
                           <button
                             key={v}
                             type="button"
-                            onClick={() => updateState((prev) => ({ ...prev, accentStyle: v }))}
-                            className={`${styles.chip} ${sanitized.accentStyle === v ? styles.chipActive : ''}`}
+                            onClick={() =>
+                              updateState((prev) => ({ ...prev, accentStyle: v }), ['stoneConfig'])
+                            }
+                            className={`${styles.chip} ${current.accentStyle === v ? styles.chipActive : ''}`}
                           >
                             {l}
                           </button>
@@ -773,24 +869,28 @@ export default function CadPrecheckCard({
                       </div>
                     ) : null}
 
-                    {sanitized.stoneLogic === 'continuous_line' ? (
+                    {current.stoneLogic === 'continuous_line' ? (
                       <div className={styles.chipRow}>
                         <span className={styles.mutedItalic}>{t('排數：', 'Rows:')}</span>
                         <button
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, lineRows: 'single' }))}
-                          className={`${styles.chip} ${sanitized.lineRows === 'single' ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, lineRows: 'single' }), ['stoneConfig'])
+                          }
+                          className={`${styles.chip} ${current.lineRows === 'single' ? styles.chipActive : ''}`}
                         >
                           {t('單排', 'Single row')}
                         </button>
                         <button
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, lineRows: 'double' }))}
-                          className={`${styles.chip} ${sanitized.lineRows === 'double' ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, lineRows: 'double' }), ['stoneConfig'])
+                          }
+                          className={`${styles.chip} ${current.lineRows === 'double' ? styles.chipActive : ''}`}
                         >
                           {t('雙排', 'Double row')}
                         </button>
-                        {sanitized.category === 'ring' ? (
+                        {current.category === 'ring' ? (
                           <>
                             <span className={styles.mutedItalic} style={{ marginLeft: '0.4rem' }}>
                               {t('覆蓋範圍：', 'Coverage:')}
@@ -798,18 +898,24 @@ export default function CadPrecheckCard({
                             <button
                               type="button"
                               onClick={() =>
-                                updateState((prev) => ({ ...prev, lineCoverage: 'full' }))
+                                updateState(
+                                  (prev) => ({ ...prev, lineCoverage: 'full' }),
+                                  ['stoneConfig'],
+                                )
                               }
-                              className={`${styles.chip} ${sanitized.lineCoverage === 'full' ? styles.chipActive : ''}`}
+                              className={`${styles.chip} ${current.lineCoverage === 'full' ? styles.chipActive : ''}`}
                             >
                               {t('全圈滿鑲', 'Full eternity')}
                             </button>
                             <button
                               type="button"
                               onClick={() =>
-                                updateState((prev) => ({ ...prev, lineCoverage: 'half' }))
+                                updateState(
+                                  (prev) => ({ ...prev, lineCoverage: 'half' }),
+                                  ['stoneConfig'],
+                                )
                               }
-                              className={`${styles.chip} ${sanitized.lineCoverage === 'half' ? styles.chipActive : ''}`}
+                              className={`${styles.chip} ${current.lineCoverage === 'half' ? styles.chipActive : ''}`}
                             >
                               {t('半圈覆蓋', 'Half band')}
                             </button>
@@ -820,17 +926,57 @@ export default function CadPrecheckCard({
 
                     {renderStrip(
                       'cuts',
-                      t('寶石切割水彩圖鑑（8 款）', 'Gemstone Cut Studies (8)'),
+                      t('寶石切割水彩圖鑑（含特殊／苯環切割，共 9 款）', 'Gemstone Cut Studies (9 incl. Specialty)'),
                       CUTS,
-                      sanitized.cut,
+                      current.cut,
                       'cut',
-                      (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          cut: v,
-                          delegated: { ...prev.delegated, cut: false },
-                        })),
+                      'cut',
+                      (v) => updateState((prev) => ({ ...prev, cut: v }), ['cut']),
                     )}
+
+                    {current.cut === 'custom_cut' && !current.delegated.cut ? (
+                      <div className={styles.customCutBox}>
+                        <div className={styles.chipRow}>
+                          <span className={styles.mutedItalic}>
+                            {t('常見特殊切割快選：', 'Specialty presets:')}
+                          </span>
+                          {SPECIALTY_CUT_PRESETS.map((preset) => {
+                            const label = t(preset.zh, preset.en);
+                            return (
+                              <button
+                                key={preset.en}
+                                type="button"
+                                onClick={() =>
+                                  updateState(
+                                    (prev) => ({ ...prev, customCutName: label }),
+                                    ['cut'],
+                                  )
+                                }
+                                className={`${styles.chip} ${current.customCutName === label ? styles.chipActive : ''}`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          className={styles.input}
+                          value={current.customCutName}
+                          onChange={(e) =>
+                            updateState(
+                              (prev) => ({ ...prev, customCutName: e.target.value }),
+                              ['cut'],
+                            )
+                          }
+                          placeholder={t(
+                            '或輸入自訂切割名稱，例如：苯環切割（六角形）、盾形、星芒切…',
+                            'Or enter custom cut name, e.g. Benzene / Hexagon Cut…',
+                          )}
+                        />
+                      </div>
+                    ) : null}
 
                     {isColored ? (
                       <p className={styles.noteBorder}>
@@ -846,79 +992,164 @@ export default function CadPrecheckCard({
                         <div>
                           <h4 className={styles.subBoxHeading}>
                             {isColored
-                              ? t('主石視覺比例尺（以 mm 為主）', 'Visual Gem Scale (mm basis)')
-                              : t('寶石視覺比例尺（克拉 ≠ 實際直徑）', 'Visual Stone Scale (ct vs mm)')}
+                              ? t('主石視覺比例尺（0.10–10.00 ct / 自訂 mm）', 'Visual Gem Scale (0.10–10.00 ct / Custom mm)')
+                              : t('寶石視覺比例尺（0.10–10.00 ct / 精確自訂）', 'Visual Stone Scale (0.10–10.00 ct / Custom)')}
                           </h4>
                           <p className={styles.subBoxSub}>
                             {t(
-                              '拖動滑桿或切換上方切割形狀，即時預覽比例',
-                              'Slide or switch cut above to preview true scale',
+                              '可選擇常用預設或切換為「精確自訂」輸入 0.05–20.00 ct／1.0–25.0 mm',
+                              'Choose a preset or enter exact 0.05–20.00 ct / 1.0–25.0 mm',
                             )}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleDelegate('stoneSize')}
-                          className={`${styles.delegateLink} ${sanitized.delegated.stoneSize ? styles.delegateLinkActive : ''}`}
-                        >
-                          {sanitized.delegated.stoneSize
-                            ? t('改回自選大小', 'Set myself')
-                            : t('不確定，請設計師建議', 'Let studio recommend')}
-                        </button>
+                        <div className={styles.rowFlex}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateState((prev) => ({ ...prev, stoneSizeMode: 'preset' }), [
+                                'stoneSize',
+                              ])
+                            }
+                            className={`${styles.chip} ${current.stoneSizeMode === 'preset' ? styles.chipActive : ''}`}
+                          >
+                            {t('常用預設', 'Presets')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateState(
+                                (prev) => ({
+                                  ...prev,
+                                  stoneSizeMode: 'custom',
+                                  customStoneCt: prev.customStoneCt || String(STONE_SCALES[prev.stoneScaleIdx]?.ct ?? '1.00'),
+                                  customStoneMm: prev.customStoneMm || String(STONE_SCALES[prev.stoneScaleIdx]?.mm ?? '6.5'),
+                                }),
+                                ['stoneSize'],
+                              )
+                            }
+                            className={`${styles.chip} ${current.stoneSizeMode === 'custom' ? styles.chipActive : ''}`}
+                          >
+                            {t('精確自訂 ct / mm', 'Exact ct / mm')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleDelegate('stoneSize')}
+                            className={`${styles.delegateLink} ${current.delegated.stoneSize ? styles.delegateLinkActive : ''}`}
+                          >
+                            {current.delegated.stoneSize
+                              ? t('改回自選大小', 'Set myself')
+                              : t('不確定，請設計師建議', 'Let studio recommend')}
+                          </button>
+                        </div>
                       </div>
                       <div
-                        className={`${styles.scaleGrid} ${sanitized.delegated.stoneSize ? styles.dimmed : ''}`}
+                        className={`${styles.scaleGrid} ${current.delegated.stoneSize ? styles.dimmed : ''}`}
                       >
                         <div className={styles.rangeCol}>
-                          <input
-                            type="range"
-                            className={styles.range}
-                            min={0}
-                            max={STONE_SCALES.length - 1}
-                            step={1}
-                            value={sanitized.stoneScaleIdx}
-                            onChange={(e) =>
-                              updateState((prev) => ({
-                                ...prev,
-                                stoneScaleIdx: Number(e.target.value),
-                                delegated: { ...prev.delegated, stoneSize: false },
-                              }))
-                            }
-                          />
-                          <div className={styles.scaleTicks}>
-                            {isColored ? (
-                              <>
-                                <span>4.3mm</span>
-                                <span>5.1mm</span>
-                                <span>5.7mm</span>
-                                <span>6.5mm</span>
-                                <span>7.3mm</span>
-                                <span>8.1mm</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>0.3ct</span>
+                          {current.stoneSizeMode === 'preset' ? (
+                            <>
+                              <input
+                                type="range"
+                                className={styles.range}
+                                min={0}
+                                max={STONE_SCALES.length - 1}
+                                step={1}
+                                value={current.stoneScaleIdx}
+                                onChange={(e) =>
+                                  updateState(
+                                    (prev) => ({ ...prev, stoneScaleIdx: Number(e.target.value) }),
+                                    ['stoneSize'],
+                                  )
+                                }
+                              />
+                              <div className={styles.scaleTicks}>
+                                <span>0.1ct</span>
+                                <span>0.2ct</span>
                                 <span>0.5ct</span>
-                                <span>0.7ct</span>
-                                <span>1.0ct</span>
-                                <span>1.5ct</span>
-                                <span>2.0ct</span>
-                              </>
-                            )}
-                          </div>
+                                <span>1ct</span>
+                                <span>2ct</span>
+                                <span>5ct</span>
+                                <span>10ct</span>
+                              </div>
+                            </>
+                          ) : (
+                            <div className={styles.customSizeGrid}>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--nv-muted)' }}>
+                                {t('克拉數（ct，0.05–20.00）', 'Carat (0.05–20.00)')}
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.05"
+                                  max="20"
+                                  className={styles.input}
+                                  value={current.customStoneCt}
+                                  onChange={(e) => {
+                                    const nextCt = e.target.value;
+                                    const n = Number(nextCt);
+                                    const estMm =
+                                      Number.isFinite(n) && n > 0
+                                        ? String(Math.round(6.5 * Math.cbrt(n) * 10) / 10)
+                                        : '';
+                                    updateState(
+                                      (prev) => ({
+                                        ...prev,
+                                        customStoneCt: nextCt,
+                                        customStoneMm: estMm || prev.customStoneMm,
+                                      }),
+                                      ['stoneSize'],
+                                    );
+                                  }}
+                                  placeholder="0.20"
+                                />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--nv-muted)' }}>
+                                {t('直徑（mm，1.0–25.0）', 'Diameter mm (1.0–25.0)')}
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="1"
+                                  max="25"
+                                  className={styles.input}
+                                  value={current.customStoneMm}
+                                  onChange={(e) =>
+                                    updateState(
+                                      (prev) => ({ ...prev, customStoneMm: e.target.value }),
+                                      ['stoneSize'],
+                                    )
+                                  }
+                                  placeholder="3.8"
+                                />
+                              </label>
+                            </div>
+                          )}
                           <div className={styles.readout}>
-                            {isColored ? (
-                              <>
-                                <strong>{sc.mm} mm</strong> · {t('約當鑽徑', 'approx. diamond eq.')}{' '}
-                                {sc.ct} ct ·{' '}
-                                <span className={styles.brassItalic}>{t(sc.zh, sc.en)}</span>
-                              </>
+                            {stoneMetrics.valid ? (
+                              isColored ? (
+                                <>
+                                  <strong>{stoneMetrics.mm?.toFixed(1)} mm</strong> ·{' '}
+                                  {t('約當鑽徑', 'approx. diamond eq.')}{' '}
+                                  {stoneMetrics.ct?.toFixed(2) ?? '-'} ct
+                                </>
+                              ) : (
+                                <>
+                                  <strong>{stoneMetrics.ct?.toFixed(2) ?? '-'} ct</strong> ·{' '}
+                                  {t('直徑約', 'approx.')}{' '}
+                                  <strong>{stoneMetrics.mm?.toFixed(1)} mm</strong>
+                                  {current.stoneSizeMode === 'preset' ? (
+                                    <>
+                                      {' '}
+                                      · <span className={styles.brassItalic}>{t(sc.zh, sc.en)}</span>
+                                    </>
+                                  ) : null}
+                                </>
+                              )
                             ) : (
-                              <>
-                                <strong>{sc.ct} ct</strong> · {t('直徑約', 'approx.')}{' '}
-                                <strong>{sc.mm} mm</strong> ·{' '}
-                                <span className={styles.brassItalic}>{t(sc.zh, sc.en)}</span>
-                              </>
+                              <span style={{ color: 'var(--nv-warn)' }}>
+                                {t(
+                                  '請輸入有效尺寸（0.05–20.00 ct 或 1.0–25.0 mm）',
+                                  'Enter valid size (0.05–20.00 ct or 1.0–25.0 mm)',
+                                )}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -929,19 +1160,42 @@ export default function CadPrecheckCard({
                               alt={t('手部比例尺', 'Hand scale study')}
                               className={styles.handBaseImg}
                             />
-                            <img
-                              src={getCutOverlayUrl(sanitized.cut)}
-                              alt={sanitized.cut}
-                              className={styles.handOverlayImg}
-                              style={{
-                                left: `${HAND_SCALE_META.cxPct}%`,
-                                top: `${HAND_SCALE_META.cyPct}%`,
-                                width: `${(
-                                  HAND_SCALE_META.fingerWidthPct *
-                                  ((sc.mm * CUT_WIDTH_FACTORS[sanitized.cut]) / 15.5)
-                                ).toFixed(2)}%`,
-                              }}
-                            />
+                            {current.cut === 'custom_cut' ? (
+                              <svg
+                                viewBox="0 0 80 80"
+                                className={styles.handOverlaySvg}
+                                style={{
+                                  left: `${HAND_SCALE_META.cxPct}%`,
+                                  top: `${HAND_SCALE_META.cyPct}%`,
+                                  width: `${stoneOverlayWidthPct}%`,
+                                }}
+                                aria-label="custom_cut"
+                              >
+                                <polygon
+                                  points="40,6 69,23 69,57 40,74 11,57 11,23"
+                                  fill="rgba(245,248,250,0.92)"
+                                  stroke="#4a433a"
+                                  strokeWidth="2.4"
+                                />
+                                <polygon
+                                  points="40,18 59,29 59,51 40,62 21,51 21,29"
+                                  fill="rgba(255,255,255,0.9)"
+                                  stroke="#7a7062"
+                                  strokeWidth="1.6"
+                                />
+                              </svg>
+                            ) : (
+                              <img
+                                src={getCutOverlayUrl(current.cut)}
+                                alt={current.cut}
+                                className={styles.handOverlayImg}
+                                style={{
+                                  left: `${HAND_SCALE_META.cxPct}%`,
+                                  top: `${HAND_SCALE_META.cyPct}%`,
+                                  width: `${stoneOverlayWidthPct}%`,
+                                }}
+                              />
+                            )}
                           </div>
                           <div className={styles.handCaption}>{scaleCaption}</div>
                         </div>
@@ -955,18 +1209,17 @@ export default function CadPrecheckCard({
                         `Setting Studies (${allowedSettings.length} for layout)`,
                       ),
                       allowedSettings,
-                      sanitized.setting,
+                      current.setting,
+                      'setting',
                       'setting',
                       (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          setting: v,
-                          delegated: { ...prev.delegated, setting: false },
-                        })),
+                        updateState((prev) => ({ ...prev, setting: v }), ['setting'], {
+                          skipSanitize: false,
+                        }),
                       undefined,
                       (item) =>
-                        item.id === 'vprong' && !POINTED_CUTS.has(sanitized.cut)
-                          ? t('限水滴・馬眼・公主方', 'Pointed cuts only')
+                        item.id === 'vprong' && !POINTED_OR_CUSTOM_CUTS.has(current.cut)
+                          ? t('限尖角／特殊切割', 'Pointed & specialty cuts')
                           : null,
                     )}
                   </div>
@@ -988,20 +1241,35 @@ export default function CadPrecheckCard({
               <div className={styles.sectionHeadTitle}>
                 <span className={styles.sectionNum}>III.</span>
                 <h3 className={styles.sectionTitle}>
-                  {sanitized.category === 'ring'
+                  {current.category === 'ring'
                     ? t('戒指專屬結構（戒圍、戒臂剖面與托高疊戴）', 'Ring Architecture — Size, Band Profile & Height')
-                    : sanitized.category === 'pendant'
+                    : current.category === 'pendant'
                       ? t('吊墜與項鍊專屬結構（穿鏈吊環、鏈型粗細與開關）', 'Pendant & Necklace — Bail, Chain & Clasp')
-                      : sanitized.category === 'bracelet'
+                      : current.category === 'bracelet'
                         ? t('手鍊與手鐲專屬結構（尺寸換算與開合扣件）', 'Bracelet & Bangle — Fit & Closure Mechanics')
-                        : sanitized.category === 'earring'
+                        : current.category === 'earring'
                           ? t('耳飾專屬結構（耳針、耳迫與扣件圖鑑）', 'Earrings — Post, Backing & Fastener Studies')
                           : t('客製異形件專屬結構（尺寸與背面固定）', 'Custom Piece — Scale & Rear Fixing')}
                 </h3>
+                {renderSlotBadge(
+                  current.category === 'ring'
+                    ? ['ringSize', 'band', 'height']
+                    : current.category === 'pendant'
+                      ? current.chainIncluded
+                        ? ['pendantDims', 'bail', 'chain', 'clasp']
+                        : ['pendantDims', 'bail']
+                      : current.category === 'bracelet'
+                        ? current.braceletStyle === 'bangle'
+                          ? ['wrist', 'clasp']
+                          : ['wrist', 'clasp', 'claspStones']
+                        : current.category === 'earring'
+                          ? ['earConfig', 'earBack']
+                          : ['customDims', 'customBack'],
+                )}
               </div>
             </div>
 
-            {sanitized.category === 'ring' ? (
+            {current.category === 'ring' ? (
               <>
                 <div className={styles.subBox}>
                   <div className={styles.subBoxTop}>
@@ -1021,16 +1289,16 @@ export default function CadPrecheckCard({
                       <button
                         type="button"
                         onClick={() => toggleDelegate('ringSize')}
-                        className={`${styles.delegateLink} ${sanitized.delegated.ringSize ? styles.delegateLinkActive : ''}`}
+                        className={`${styles.delegateLink} ${current.delegated.ringSize ? styles.delegateLinkActive : ''}`}
                       >
-                        {sanitized.delegated.ringSize
+                        {current.delegated.ringSize
                           ? t('改回自填戒圍', 'Set size')
                           : t('不確定，請設計師建議', 'Let studio recommend')}
                       </button>
                     </div>
                   </div>
                   <div
-                    className={`${styles.ringSizeGrid} ${sanitized.delegated.ringSize ? styles.dimmed : ''}`}
+                    className={`${styles.ringSizeGrid} ${current.delegated.ringSize ? styles.dimmed : ''}`}
                   >
                     <div className={styles.rangeCol}>
                       <input
@@ -1038,13 +1306,12 @@ export default function CadPrecheckCard({
                         className={styles.range}
                         min={0}
                         max={RING_SIZES.length - 1}
-                        value={sanitized.ringSizeIdx}
+                        value={current.ringSizeIdx}
                         onChange={(e) =>
-                          updateState((prev) => ({
-                            ...prev,
-                            ringSizeIdx: Number(e.target.value),
-                            delegated: { ...prev.delegated, ringSize: false },
-                          }))
+                          updateState(
+                            (prev) => ({ ...prev, ringSizeIdx: Number(e.target.value) }),
+                            ['ringSize'],
+                          )
                         }
                       />
                       <div className={styles.scaleTicks}>
@@ -1074,7 +1341,10 @@ export default function CadPrecheckCard({
                     </div>
                   </div>
                   {showMeasureHelp ? (
-                    <div className={styles.sectionDivider} style={{ fontSize: '0.76rem', color: 'var(--nv-muted)' }}>
+                    <div
+                      className={styles.sectionDivider}
+                      style={{ fontSize: '0.76rem', color: 'var(--nv-muted)' }}
+                    >
                       <div>
                         1.{' '}
                         {t(
@@ -1097,26 +1367,22 @@ export default function CadPrecheckCard({
                   'bands',
                   t('戒臂剖面與造型圖鑑（5 款）', 'Band Profile Studies (5)'),
                   BANDS,
-                  sanitized.band,
+                  current.band,
                   'band',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      band: v,
-                      delegated: { ...prev.delegated, band: false },
-                    })),
+                  'band',
+                  (v) => updateState((prev) => ({ ...prev, band: v }), ['band']),
                   <select
                     className={styles.selectInput}
-                    value={sanitized.bandWidth}
+                    value={current.bandWidth}
                     aria-label={t('戒臂寬度', 'Band width')}
                     onChange={(e) =>
-                      updateState((prev) => ({
-                        ...prev,
-                        bandWidth: e.target.value as CadBandWidth,
-                      }))
+                      updateState(
+                        (prev) => ({ ...prev, bandWidth: e.target.value as CadBandWidth }),
+                        ['band'],
+                      )
                     }
                   >
-                    {(['1.5-1.8mm', '2.0-2.5mm', '3.0-5.0mm', '6mm+'] as const).map((w) => (
+                    {BAND_WIDTH_OPTIONS.map((w) => (
                       <option key={w} value={w}>
                         {w}
                       </option>
@@ -1128,14 +1394,10 @@ export default function CadPrecheckCard({
                   'heights',
                   t('主石托高側視圖鑑（3 款）', 'Setting Height Profiles (3)'),
                   HEIGHTS,
-                  sanitized.height,
+                  current.height,
                   'height',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      height: v,
-                      delegated: { ...prev.delegated, height: false },
-                    })),
+                  'height',
+                  (v) => updateState((prev) => ({ ...prev, height: v }), ['height']),
                 )}
 
                 <div className={styles.chipRow}>
@@ -1144,15 +1406,19 @@ export default function CadPrecheckCard({
                   </span>
                   <button
                     type="button"
-                    onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'solo' }))}
-                    className={`${styles.chip} ${sanitized.ringStacking === 'solo' ? styles.chipActive : ''}`}
+                    onClick={() =>
+                      updateState((prev) => ({ ...prev, ringStacking: 'solo' }), ['height'])
+                    }
+                    className={`${styles.chip} ${current.ringStacking === 'solo' ? styles.chipActive : ''}`}
                   >
                     {t('單獨佩戴', 'Worn solo')}
                   </button>
                   <button
                     type="button"
-                    onClick={() => updateState((prev) => ({ ...prev, ringStacking: 'flush' }))}
-                    className={`${styles.chip} ${sanitized.ringStacking === 'flush' ? styles.chipActive : ''}`}
+                    onClick={() =>
+                      updateState((prev) => ({ ...prev, ringStacking: 'flush' }), ['height'])
+                    }
+                    className={`${styles.chip} ${current.ringStacking === 'flush' ? styles.chipActive : ''}`}
                   >
                     {t('需與直臂婚戒無縫疊戴', 'Flush stack with straight band')}
                   </button>
@@ -1160,7 +1426,7 @@ export default function CadPrecheckCard({
               </>
             ) : null}
 
-            {sanitized.category === 'pendant' ? (
+            {current.category === 'pendant' ? (
               <>
                 <div className={styles.chipRow}>
                   <span className={styles.mutedItalic}>{t('吊墜尺寸感：', 'Scale:')}</span>
@@ -1174,8 +1440,10 @@ export default function CadPrecheckCard({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, pendantSize: v }))}
-                      className={`${styles.chip} ${sanitized.pendantSize === v ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, pendantSize: v }), ['pendantDims'])
+                      }
+                      className={`${styles.chip} ${current.pendantSize === v ? styles.chipActive : ''}`}
                     >
                       {v} · {l}
                     </button>
@@ -1192,8 +1460,10 @@ export default function CadPrecheckCard({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, pendantOrient: v }))}
-                      className={`${styles.chip} ${sanitized.pendantOrient === v ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, pendantOrient: v }), ['pendantDims'])
+                      }
+                      className={`${styles.chip} ${current.pendantOrient === v ? styles.chipActive : ''}`}
                     >
                       {l}
                     </button>
@@ -1201,9 +1471,12 @@ export default function CadPrecheckCard({
                   <label className={styles.toggleLabel} style={{ marginLeft: '0.4rem' }}>
                     <input
                       type="checkbox"
-                      checked={sanitized.chainIncluded}
+                      checked={current.chainIncluded}
                       onChange={(e) =>
-                        updateState((prev) => ({ ...prev, chainIncluded: e.target.checked }))
+                        updateState(
+                          (prev) => ({ ...prev, chainIncluded: e.target.checked }),
+                          ['pendantDims'],
+                        )
                       }
                     />
                     {t('包含配鏈', 'Include chain')}
@@ -1214,40 +1487,35 @@ export default function CadPrecheckCard({
                   'bails',
                   t('穿鏈吊環方式圖鑑（4 款）', 'Pendant Bail Studies (4)'),
                   BAILS,
-                  sanitized.bail,
+                  current.bail,
                   'bail',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      bail: v,
-                      delegated: { ...prev.delegated, bail: false },
-                    })),
+                  'bail',
+                  (v) => updateState((prev) => ({ ...prev, bail: v }), ['bail']),
                 )}
 
-                {sanitized.chainIncluded ? (
+                {current.chainIncluded ? (
                   <>
                     {renderStrip(
                       'chains',
                       t('配鏈鏈型微距圖鑑（5 款）', 'Chain Link Studies (5)'),
                       CHAINS,
-                      sanitized.chain,
+                      current.chain,
                       'chain',
-                      (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          chain: v,
-                          delegated: { ...prev.delegated, chain: false },
-                        })),
+                      'chain',
+                      (v) => updateState((prev) => ({ ...prev, chain: v }), ['chain']),
                       <div className={styles.rowFlex}>
                         <select
                           className={styles.selectInput}
-                          value={sanitized.chainThickness}
+                          value={current.chainThickness}
                           aria-label={t('配鏈粗細', 'Chain width')}
                           onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              chainThickness: e.target.value as CadChainThickness,
-                            }))
+                            updateState(
+                              (prev) => ({
+                                ...prev,
+                                chainThickness: e.target.value as CadChainThickness,
+                              }),
+                              ['chain'],
+                            )
                           }
                         >
                           <option value="1.0mm">{t('1.0mm 纖細', '1.0mm Delicate')}</option>
@@ -1256,13 +1524,13 @@ export default function CadPrecheckCard({
                         </select>
                         <select
                           className={styles.selectInput}
-                          value={sanitized.chainLen}
+                          value={current.chainLen}
                           aria-label={t('項鍊長度', 'Chain length')}
                           onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              chainLen: e.target.value as CadChainLen,
-                            }))
+                            updateState(
+                              (prev) => ({ ...prev, chainLen: e.target.value as CadChainLen }),
+                              ['chain'],
+                            )
                           }
                         >
                           {(['40+5cm', '45cm', '50+5cm', '60cm'] as const).map((l) => (
@@ -1277,21 +1545,17 @@ export default function CadPrecheckCard({
                       'clasps-neck',
                       t('項鍊開關扣件圖鑑（5 款）', 'Necklace Clasp Studies (5)'),
                       allowedClasps,
-                      sanitized.clasp,
+                      current.clasp,
                       'clasp',
-                      (v) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          clasp: v,
-                          delegated: { ...prev.delegated, clasp: false },
-                        })),
+                      'clasp',
+                      (v) => updateState((prev) => ({ ...prev, clasp: v }), ['clasp']),
                     )}
                   </>
                 ) : null}
               </>
             ) : null}
 
-            {sanitized.category === 'bracelet' ? (
+            {current.category === 'bracelet' ? (
               <>
                 <div className={styles.subBox}>
                   <div className={styles.subBoxTop}>
@@ -1307,7 +1571,7 @@ export default function CadPrecheckCard({
                           key={v}
                           type="button"
                           onClick={() => updateState((prev) => ({ ...prev, braceletStyle: v }))}
-                          className={`${styles.chip} ${sanitized.braceletStyle === v ? styles.chipActive : ''}`}
+                          className={`${styles.chip} ${current.braceletStyle === v ? styles.chipActive : ''}`}
                         >
                           {l}
                         </button>
@@ -1316,23 +1580,23 @@ export default function CadPrecheckCard({
                     <button
                       type="button"
                       onClick={() => toggleDelegate('wrist')}
-                      className={`${styles.delegateLink} ${sanitized.delegated.wrist ? styles.delegateLinkActive : ''}`}
+                      className={`${styles.delegateLink} ${current.delegated.wrist ? styles.delegateLinkActive : ''}`}
                     >
-                      {sanitized.delegated.wrist
+                      {current.delegated.wrist
                         ? t('改回自填尺寸', 'Set size')
                         : t('不確定，請設計師建議', 'Let studio recommend')}
                     </button>
                   </div>
 
-                  {sanitized.braceletStyle === 'bangle' ? (
+                  {current.braceletStyle === 'bangle' ? (
                     <div
-                      className={`${styles.ringSizeGrid} ${sanitized.delegated.wrist ? styles.dimmed : ''}`}
+                      className={`${styles.ringSizeGrid} ${current.delegated.wrist ? styles.dimmed : ''}`}
                     >
                       <div className={styles.rangeCol}>
                         <div style={{ fontSize: '0.8rem', color: 'var(--nv-muted)' }}>
                           {t('手鐲內徑：', 'Bangle inner diameter:')}{' '}
                           <strong style={{ color: 'var(--nv-ink)' }}>
-                            {sanitized.bangleInnerMm} mm
+                            {current.bangleInnerMm} mm
                           </strong>
                         </div>
                         <input
@@ -1341,13 +1605,12 @@ export default function CadPrecheckCard({
                           min={52}
                           max={64}
                           step={1}
-                          value={sanitized.bangleInnerMm}
+                          value={current.bangleInnerMm}
                           onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              bangleInnerMm: Number(e.target.value),
-                              delegated: { ...prev.delegated, wrist: false },
-                            }))
+                            updateState(
+                              (prev) => ({ ...prev, bangleInnerMm: Number(e.target.value) }),
+                              ['wrist'],
+                            )
                           }
                         />
                         <div className={styles.scaleTicks}>
@@ -1360,15 +1623,19 @@ export default function CadPrecheckCard({
                       <div className={styles.chipRow}>
                         <button
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, bangleShape: 'oval' }))}
-                          className={`${styles.chip} ${sanitized.bangleShape === 'oval' ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, bangleShape: 'oval' }), ['wrist'])
+                          }
+                          className={`${styles.chip} ${current.bangleShape === 'oval' ? styles.chipActive : ''}`}
                         >
                           {t('橢圓貼腕鐲', 'Oval ergonomic')}
                         </button>
                         <button
                           type="button"
-                          onClick={() => updateState((prev) => ({ ...prev, bangleShape: 'round' }))}
-                          className={`${styles.chip} ${sanitized.bangleShape === 'round' ? styles.chipActive : ''}`}
+                          onClick={() =>
+                            updateState((prev) => ({ ...prev, bangleShape: 'round' }), ['wrist'])
+                          }
+                          className={`${styles.chip} ${current.bangleShape === 'round' ? styles.chipActive : ''}`}
                         >
                           {t('經典圓鐲', 'Round bangle')}
                         </button>
@@ -1376,13 +1643,13 @@ export default function CadPrecheckCard({
                     </div>
                   ) : (
                     <div
-                      className={`${styles.ringSizeGrid} ${sanitized.delegated.wrist ? styles.dimmed : ''}`}
+                      className={`${styles.ringSizeGrid} ${current.delegated.wrist ? styles.dimmed : ''}`}
                     >
                       <div className={styles.rangeCol}>
                         <div style={{ fontSize: '0.8rem', color: 'var(--nv-muted)' }}>
                           {t('淨手圍：', 'Snug wrist:')}{' '}
                           <strong style={{ color: 'var(--nv-ink)' }}>
-                            {sanitized.wristCm.toFixed(1)} cm
+                            {current.wristCm.toFixed(1)} cm
                           </strong>
                         </div>
                         <input
@@ -1391,13 +1658,12 @@ export default function CadPrecheckCard({
                           min={13}
                           max={20}
                           step={0.5}
-                          value={sanitized.wristCm}
+                          value={current.wristCm}
                           onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              wristCm: Number(e.target.value),
-                              delegated: { ...prev.delegated, wrist: false },
-                            }))
+                            updateState(
+                              (prev) => ({ ...prev, wristCm: Number(e.target.value) }),
+                              ['wrist'],
+                            )
                           }
                         />
                       </div>
@@ -1407,15 +1673,17 @@ export default function CadPrecheckCard({
                             <button
                               key={v}
                               type="button"
-                              onClick={() => updateState((prev) => ({ ...prev, wristFitAdd: v }))}
-                              className={`${styles.chip} ${sanitized.wristFitAdd === v ? styles.chipActive : ''}`}
+                              onClick={() =>
+                                updateState((prev) => ({ ...prev, wristFitAdd: v }), ['wrist'])
+                              }
+                              className={`${styles.chip} ${current.wristFitAdd === v ? styles.chipActive : ''}`}
                             >
                               +{v.toFixed(1)} cm
                             </button>
                           ))}
                         </div>
                         <strong style={{ fontSize: '0.82rem', color: 'var(--nv-green)' }}>
-                          {t('建議總長', 'Target')} {(sanitized.wristCm + sanitized.wristFitAdd).toFixed(1)} cm
+                          {t('建議總長', 'Target')} {(current.wristCm + current.wristFitAdd).toFixed(1)} cm
                         </strong>
                       </div>
                     </div>
@@ -1424,36 +1692,36 @@ export default function CadPrecheckCard({
 
                 {renderStrip(
                   'clasps-brac',
-                  sanitized.braceletStyle === 'bangle'
+                  current.braceletStyle === 'bangle'
                     ? t('手鐲開合結構圖鑑（3 款專屬）', 'Bangle Closure Studies (3)')
                     : t('手鍊開關扣件圖鑑（5 款專屬）', 'Bracelet Clasp Studies (5)'),
                   allowedClasps,
-                  sanitized.clasp,
+                  current.clasp,
                   'clasp',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      clasp: v,
-                      delegated: { ...prev.delegated, clasp: false },
-                    })),
+                  'clasp',
+                  (v) => updateState((prev) => ({ ...prev, clasp: v }), ['clasp']),
                 )}
 
-                {sanitized.braceletStyle !== 'bangle' ? (
+                {current.braceletStyle !== 'bangle' ? (
                   <div className={styles.chipRow}>
                     <span className={styles.mutedItalic}>
                       {t('扣面是否鑲鑽：', 'Stones on clasp:')}
                     </span>
                     <button
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, claspStones: 'set' }))}
-                      className={`${styles.chip} ${sanitized.claspStones === 'set' ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, claspStones: 'set' }), ['claspStones'])
+                      }
+                      className={`${styles.chip} ${current.claspStones === 'set' ? styles.chipActive : ''}`}
                     >
                       {t('正面連續鑲鑽', 'Stone-set clasp')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, claspStones: 'plain' }))}
-                      className={`${styles.chip} ${sanitized.claspStones === 'plain' ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, claspStones: 'plain' }), ['claspStones'])
+                      }
+                      className={`${styles.chip} ${current.claspStones === 'plain' ? styles.chipActive : ''}`}
                     >
                       {t('光金素面扣', 'Plain metal clasp')}
                     </button>
@@ -1462,7 +1730,7 @@ export default function CadPrecheckCard({
               </>
             ) : null}
 
-            {sanitized.category === 'earring' ? (
+            {current.category === 'earring' ? (
               <>
                 <div className={styles.chipRow}>
                   <span className={styles.mutedItalic}>
@@ -1478,8 +1746,10 @@ export default function CadPrecheckCard({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, earPair: v }))}
-                      className={`${styles.chip} ${sanitized.earPair === v ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, earPair: v }), ['earConfig'])
+                      }
+                      className={`${styles.chip} ${current.earPair === v ? styles.chipActive : ''}`}
                     >
                       {l}
                     </button>
@@ -1491,8 +1761,10 @@ export default function CadPrecheckCard({
                     <button
                       key={sz}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, earSizeMm: sz }))}
-                      className={`${styles.chip} ${sanitized.earSizeMm === sz ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, earSizeMm: sz }), ['earConfig'])
+                      }
+                      className={`${styles.chip} ${current.earSizeMm === sz ? styles.chipActive : ''}`}
                     >
                       {sz}
                     </button>
@@ -1502,19 +1774,15 @@ export default function CadPrecheckCard({
                   'earbacks',
                   t('耳針、耳迫與扣件構造圖鑑（6 款）', 'Post, Ear Back & Fastener Studies (6)'),
                   EAR_BACKS,
-                  sanitized.earBack,
+                  current.earBack,
                   'earBack',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      earBack: v,
-                      delegated: { ...prev.delegated, earBack: false },
-                    })),
+                  'earBack',
+                  (v) => updateState((prev) => ({ ...prev, earBack: v }), ['earBack']),
                 )}
               </>
             ) : null}
 
-            {sanitized.category === 'custom' ? (
+            {current.category === 'custom' ? (
               <>
                 <div className={styles.rowFlex}>
                   <label className={styles.mutedItalic} htmlFor="cad-custom-dim">
@@ -1525,9 +1793,9 @@ export default function CadPrecheckCard({
                     type="text"
                     className={styles.input}
                     style={{ width: '12rem' }}
-                    value={sanitized.customDim}
+                    value={current.customDim}
                     onChange={(e) =>
-                      updateState((prev) => ({ ...prev, customDim: e.target.value }))
+                      updateState((prev) => ({ ...prev, customDim: e.target.value }), ['customDims'])
                     }
                   />
                 </div>
@@ -1535,14 +1803,10 @@ export default function CadPrecheckCard({
                   'custombacks',
                   t('背面固定機構圖鑑（4 款）', 'Rear Fixing Mechanism Studies (4)'),
                   CUSTOM_BACKS,
-                  sanitized.customBack,
+                  current.customBack,
                   'customBack',
-                  (v) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      customBack: v,
-                      delegated: { ...prev.delegated, customBack: false },
-                    })),
+                  'customBack',
+                  (v) => updateState((prev) => ({ ...prev, customBack: v }), ['customBack']),
                 )}
               </>
             ) : null}
@@ -1556,19 +1820,20 @@ export default function CadPrecheckCard({
                 <h3 className={styles.sectionTitle}>
                   {t('金屬實物刻字與工藝備註', 'Physical Engraving & Studio Notes')}
                 </h3>
+                {renderSlotBadge(['engraving'])}
               </div>
               <button
                 type="button"
                 onClick={() => toggleDelegate('engraving')}
-                className={`${styles.delegateLink} ${sanitized.delegated.engraving ? styles.delegateLinkActive : ''}`}
+                className={`${styles.delegateLink} ${current.delegated.engraving ? styles.delegateLinkActive : ''}`}
               >
-                {sanitized.delegated.engraving
+                {current.delegated.engraving
                   ? t('改回自訂刻字', 'Set myself')
                   : t('不確定，請設計師建議', 'Let studio recommend')}
               </button>
             </div>
 
-            <div className={`${styles.engGrid} ${sanitized.delegated.engraving ? styles.dimmed : ''}`}>
+            <div className={`${styles.engGrid} ${current.delegated.engraving ? styles.dimmed : ''}`}>
               {(
                 [
                   ['none', t('無刻字（預設）', 'No engraving'), t('金屬表面保持純淨平滑', 'All metal stays smooth')],
@@ -1576,17 +1841,13 @@ export default function CadPrecheckCard({
                   ['brand', t('加刻 NOVORA 品牌字印', 'NOVORA hallmark'), t('僅刻背面 180° 佩戴面', 'Inner wearing face only')],
                 ] as [CadEngravingMode, string, string][]
               ).map(([v, label, sub]) => {
-                const active = !sanitized.delegated.engraving && sanitized.engravingMode === v;
+                const active = !current.delegated.engraving && current.engravingMode === v;
                 return (
                   <button
                     key={v}
                     type="button"
                     onClick={() =>
-                      updateState((prev) => ({
-                        ...prev,
-                        engravingMode: v,
-                        delegated: { ...prev.delegated, engraving: false },
-                      }))
+                      updateState((prev) => ({ ...prev, engravingMode: v }), ['engraving'])
                     }
                     className={`${styles.engBtn} ${active ? styles.engBtnActive : ''}`}
                   >
@@ -1599,15 +1860,15 @@ export default function CadPrecheckCard({
               })}
             </div>
 
-            {sanitized.engravingMode === 'custom' && !sanitized.delegated.engraving ? (
+            {current.engravingMode === 'custom' && !current.delegated.engraving ? (
               <div className={styles.sectionDivider}>
                 <input
                   type="text"
                   maxLength={24}
                   className={styles.input}
-                  value={sanitized.engravingText}
+                  value={current.engravingText}
                   onChange={(e) =>
-                    updateState((prev) => ({ ...prev, engravingText: e.target.value }))
+                    updateState((prev) => ({ ...prev, engravingText: e.target.value }), ['engraving'])
                   }
                   placeholder={t(
                     '輸入想刻於金屬的文字，例如 L&M 2026',
@@ -1620,8 +1881,10 @@ export default function CadPrecheckCard({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, engravingPos: v }))}
-                      className={`${styles.chip} ${sanitized.engravingPos === v ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, engravingPos: v }), ['engraving'])
+                      }
+                      className={`${styles.chip} ${current.engravingPos === v ? styles.chipActive : ''}`}
                     >
                       {l}
                     </button>
@@ -1639,8 +1902,10 @@ export default function CadPrecheckCard({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => updateState((prev) => ({ ...prev, engravingFont: v }))}
-                      className={`${styles.chip} ${sanitized.engravingFont === v ? styles.chipActive : ''}`}
+                      onClick={() =>
+                        updateState((prev) => ({ ...prev, engravingFont: v }), ['engraving'])
+                      }
+                      className={`${styles.chip} ${current.engravingFont === v ? styles.chipActive : ''}`}
                     >
                       {l}
                     </button>
@@ -1660,7 +1925,7 @@ export default function CadPrecheckCard({
                 id="cad-prod-note"
                 maxLength={200}
                 className={styles.textarea}
-                value={sanitized.productionConcernNote}
+                value={current.productionConcernNote}
                 onChange={(e) =>
                   updateState((prev) => ({ ...prev, productionConcernNote: e.target.value }))
                 }
@@ -1691,26 +1956,67 @@ export default function CadPrecheckCard({
               </div>
             </div>
 
+            {summary.pending.length > 0 ? (
+              <div className={styles.ledgerPendingBox}>
+                <div className={styles.ledgerColTitlePending}>
+                  ○ {t(`尚未確認規格（共 ${summary.pending.length} 項，需確認或委託後方可鎖定）`, `Pending Confirmation (${summary.pending.length})`)}
+                </div>
+                <div className={styles.pendingChipList}>
+                  {summary.pending.map((row) => (
+                    <span key={row.slotKey} className={styles.pendingPill}>
+                      {row.label}：{row.value}
+                    </span>
+                  ))}
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    onClick={handleConfirmAllDefaults}
+                  >
+                    {t(
+                      '一鍵採納目前顯示之預設建議值',
+                      'Confirm Current Displayed Defaults',
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             <div className={styles.ledgerGrid}>
               <div>
                 <div className={styles.ledgerColTitle}>
-                  ✓ {t('客戶已確認規格（建模基準）', 'Confirmed Specifications')}
+                  ✓ {t(`客戶已確認規格（${summary.confirmed.length} 項）`, `Confirmed Specifications (${summary.confirmed.length})`)}
                 </div>
-                {summary.confirmed.map((row, idx) => (
-                  <div key={`${row.label}-${idx}`} className={styles.ledgerRow}>
-                    <span className={styles.ledgerLabel}>{row.label}</span>
-                    <span className={styles.ledgerDots} />
-                    <span className={styles.ledgerVal}>{row.value}</span>
-                  </div>
-                ))}
+                {summary.confirmed.length > 0 ? (
+                  summary.confirmed.map((row, idx) => (
+                    <div key={`${row.slotKey}-${idx}`} className={styles.ledgerRow}>
+                      <span className={styles.ledgerLabel}>
+                        {row.label}
+                        {row.source === 'sketch'
+                          ? t('（帶自手稿）', ' (sketch)')
+                          : ''}
+                      </span>
+                      <span className={styles.ledgerDots} />
+                      <span className={styles.ledgerVal}>{row.value}</span>
+                    </div>
+                  ))
+                ) : (
+                  <p className={styles.mutedItalic}>
+                    {t(
+                      '尚未點選任何確認項目；請於上方逐項選擇，或明確點選「一鍵採納目前顯示之預設建議值」。',
+                      'No items confirmed yet. Select choices above or click "Confirm Current Displayed Defaults".',
+                    )}
+                  </p>
+                )}
               </div>
               <div>
                 <div className={`${styles.ledgerColTitle} ${styles.ledgerColTitleBrass}`}>
-                  ◇ {t('委託工作室建議（出 CAD 前確認）', 'Delegated to Atelier')}
+                  ◇ {t(`委託工作室建議（${summary.delegated.length} 項）`, `Delegated to Atelier (${summary.delegated.length})`)}
                 </div>
                 {summary.delegated.length > 0 ? (
                   summary.delegated.map((row, idx) => (
-                    <div key={`${row.label}-${idx}`} className={styles.ledgerRow}>
+                    <div key={`${row.slotKey}-${idx}`} className={styles.ledgerRow}>
                       <span className={styles.ledgerLabel}>{row.label}</span>
                       <span className={styles.ledgerDots} />
                       <span className={styles.ledgerValBrass}>{row.value}</span>
@@ -1718,10 +2024,7 @@ export default function CadPrecheckCard({
                   ))
                 ) : (
                   <p className={styles.mutedItalic}>
-                    {t(
-                      '所有項目皆已由您親自確認，無待建議項目。',
-                      'Every detail is directly confirmed by you.',
-                    )}
+                    {t('目前無委託建議項目。', 'No delegated items.')}
                   </p>
                 )}
               </div>
