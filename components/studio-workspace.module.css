@@ -2,7 +2,7 @@
   --nv-paper: #faf9f7;
   --nv-surface: #f5f0e7;
   --nv-ink: #2c2822;
-  --nv-muted: #645d53;
+  --nv-muted: #4a433a;
   --nv-graphite: #686055;
   --nv-rule: #e4ded5;
   --nv-rule-strong: #cfc7ba;
@@ -74,8 +74,27 @@
   font-family: var(--nv-script);
   font-style: normal;
   font-size: 1rem;
+  font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--nv-muted);
+  color: #1f1b16;
+}
+
+.importantHint {
+  margin: 0;
+  padding: 0.58rem 0.78rem;
+  border-left: 3px solid var(--nv-green);
+  border-radius: 0 8px 8px 0;
+  background: #f8f1e4;
+  color: #1a1612;
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+.importantHintWarn {
+  border-left-color: var(--nv-warn);
+  background: #fbf0ed;
+  color: #6f2618;
 }
 
 .layout {
