@@ -844,18 +844,20 @@
 }
 
 .input {
-  border: 0;
-  border-bottom: 1px solid var(--nv-rule-strong);
-  background: transparent;
-  padding: 0.38rem 0.25rem;
+  border: 1px solid var(--nv-rule-strong);
+  background: #fffefb;
+  padding: 0.48rem 0.65rem;
   color: var(--nv-ink);
   font-family: inherit;
   font-size: 0.84rem;
   outline: none;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .input:focus {
-  border-bottom-color: var(--nv-green);
+  border-color: var(--nv-green);
+  background: #ffffff;
 }
 
 .selectInput {
@@ -934,7 +936,7 @@
 }
 
 .inputRequiredEmpty {
-  border-color: rgba(140, 61, 45, 0.55);
+  border: 1.5px solid var(--nv-warn);
   background: #fffaf8;
 }
 
