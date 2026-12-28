@@ -202,12 +202,6 @@ export default function CadPrecheckCard({
             delete nextDel[child];
           }
         }
-        if (key === 'pendantDims') {
-          for (const child of ['chain', 'clasp'] as const) {
-            delete nextConfirmed[child];
-            delete nextDel[child];
-          }
-        }
       }
       return { ...prev, delegated: nextDel, confirmedFields: nextConfirmed };
     });
@@ -472,7 +466,7 @@ export default function CadPrecheckCard({
                   ) : item.img === 'ear_external' ? (
                     <ExternalEarBackSvg className={styles.inlineHexSvg} />
                   ) : (
-                    <img src={getCadTileUrl(item.img)} alt={t(item.zh, item.en)} loading="lazy" />
+                    <img src={getCadTileUrl(item.img)} alt={t(item.zh, item.en)} loading="eager" />
                   )}
                 </div>
                 <div className={styles.specimenTitle}>{t(item.zh, item.en)}</div>
@@ -545,7 +539,11 @@ export default function CadPrecheckCard({
                 <span>{t('規格確認進度', 'Specification progress')}</span>
                 <span className={styles.progressVal} data-testid="cad-progress">
                   {summary.confirmed.length} / {totalSlots}
-                  {summary.delegated.length > 0 ? `（${summary.delegated.length} ${t('委託', 'del.')}）` : ''}
+                  {summary.delegated.length > 0
+                    ? isTw
+                      ? `（${summary.delegated.length} 委託）`
+                      : ` (${summary.delegated.length} del.)`
+                    : ''}
                   {summary.pending.length > 0 ? ` · ${summary.pending.length} ${t('待確認', 'pending')}` : ''}
                 </span>
               </div>
@@ -1091,11 +1089,9 @@ export default function CadPrecheckCard({
                   current.category === 'ring'
                     ? ['ringSize', 'band', 'height']
                     : current.category === 'pendant'
-                      ? current.delegated.pendantDims
-                        ? ['pendantDims', 'bail']
-                        : current.chainIncluded
-                          ? ['pendantDims', 'bail', 'chain', 'clasp']
-                          : ['pendantDims', 'bail']
+                      ? current.chainIncluded
+                        ? ['pendantDims', 'bail', 'chain', 'clasp']
+                        : ['pendantDims', 'bail']
                       : current.category === 'bracelet'
                         ? current.braceletStyle === 'bangle'
                           ? ['wrist', 'clasp']
@@ -1199,7 +1195,7 @@ export default function CadPrecheckCard({
 
                 {renderStrip('bails', t('穿鏈吊環方式圖鑑（4 款）', 'Pendant Bail Studies (4)'), BAILS, current.bail, 'bail', 'bail', (v) => updateState((prev) => ({ ...prev, bail: v }), ['bail']))}
 
-                {!current.delegated.pendantDims && current.chainIncluded ? (
+                {current.chainIncluded ? (
                   <>
                     {renderStrip(
                       'chains',

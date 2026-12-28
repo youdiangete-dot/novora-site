@@ -702,7 +702,7 @@ export function getRequiredSlotKeys(
     slots.push('ringSize', 'band', 'height');
   } else if (state.category === 'pendant') {
     slots.push('pendantDims', 'bail');
-    if (!state.delegated.pendantDims && state.chainIncluded) {
+    if (state.chainIncluded) {
       slots.push('chain', 'clasp');
     }
   } else if (state.category === 'bracelet') {
@@ -765,6 +765,13 @@ export function delegateAllPendingCraft(input: CadPrecheckState): CadPrecheckSta
   if (!next.confirmedFields.category) {
     next.confirmedFields.category = 'user';
   }
+  const hasConfirmedStoneChild = (
+    ['cut', 'stoneSize', 'setting', 'pearlShape', 'pearlSize', 'pearlMount'] as const
+  ).some((child) => Boolean(next.confirmedFields[child]));
+  if (hasConfirmedStoneChild && !next.confirmedFields.stoneConfig) {
+    next.confirmedFields.stoneConfig = 'sketch';
+    next.delegated.stoneConfig = false;
+  }
   const required = getRequiredSlotKeys(next);
   for (const key of required) {
     if (key === 'category') continue;
@@ -772,12 +779,6 @@ export function delegateAllPendingCraft(input: CadPrecheckState): CadPrecheckSta
     next.delegated[key] = true;
     if (key === 'stoneConfig') {
       for (const child of ['cut', 'stoneSize', 'setting', 'pearlShape', 'pearlSize', 'pearlMount'] as const) {
-        delete next.confirmedFields[child];
-        delete next.delegated[child];
-      }
-    }
-    if (key === 'pendantDims') {
-      for (const child of ['chain', 'clasp'] as const) {
         delete next.confirmedFields[child];
         delete next.delegated[child];
       }
@@ -892,7 +893,11 @@ export function createDefaultCadPrecheckState(opts?: {
   }
 
   let hasStones = true;
-  if (/素金|無鑲石|无镶石|無鑽|无钻|plain\s*metal|no\s*stones/i.test(hay)) {
+  const explicitNoStones = /素金|無鑲石|无镶石|無鑽|无钻|plain\s*metal|no\s*stones/i.test(hay);
+  const isPlainBand =
+    /素圈|素戒|光圈|素面(?:婚)?戒|plain\s*band/i.test(hay) &&
+    !/鑽石|钻石|主石|排鑽|排钻|微鑲|微镶|藍寶石|蓝宝石|祖母綠|祖母绿|珍珠|\d\s*(?:ct|克拉)/i.test(hay);
+  if (explicitNoStones || isPlainBand) {
     hasStones = false;
     if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
   }
@@ -1083,6 +1088,86 @@ export function createDefaultCadPrecheckState(opts?: {
     if (explicitSetting && isStudioMode) confirmedFields.setting = 'sketch';
   }
 
+  if (
+    isStudioMode &&
+    hasStones &&
+    (confirmedFields.cut ||
+      confirmedFields.stoneSize ||
+      confirmedFields.setting ||
+      /主石|大主石|center\s*stone/i.test(hay))
+  ) {
+    confirmedFields.stoneConfig = 'sketch';
+  }
+
+  let pearlType: CadPearlTypeId = 'akoya';
+  let pearlShape: CadPearlShapeId = 'round';
+  let pearlMmIdx = 1;
+  let pearlMount: CadPearlMountId = 'peg_cup';
+  if (hasStones && stoneSource === 'pearl') {
+    if (/南洋(?:濃|浓)?金|golden\s*south\s*sea/i.test(hay)) {
+      pearlType = 'south_sea_gold';
+    } else if (/大溪地|孔雀綠黑|孔雀绿黑|tahitian/i.test(hay)) {
+      pearlType = 'tahitian';
+    } else if (/淡水|freshwater/i.test(hay)) {
+      pearlType = 'freshwater';
+    } else if (/akoya/i.test(hay)) {
+      pearlType = 'akoya';
+    }
+
+    let matchedPearlShape = false;
+    if (/巴洛克|異形珠|异形珠|baroque/i.test(hay)) {
+      pearlShape = 'baroque';
+      matchedPearlShape = true;
+    } else if (/水滴珠|淚滴珠|泪滴珠|drop\s*pearl|teardrop/i.test(hay)) {
+      pearlShape = 'drop';
+      matchedPearlShape = true;
+    } else if (/鈕扣珠|钮扣珠|扁圓珠|扁圆珠|button\s*pearl/i.test(hay)) {
+      pearlShape = 'button';
+      matchedPearlShape = true;
+    } else if (/正圓珠|正圆珠|round\s*pearl/i.test(hay)) {
+      pearlShape = 'round';
+      matchedPearlShape = true;
+    }
+    if (matchedPearlShape && isStudioMode) confirmedFields.pearlShape = 'sketch';
+
+    const preferredPearlMmMatch = hay.match(/(\d+(?:\.\d+)?)\s*mm\s*(?:珠徑|珠径|珍珠|直徑|直径)/i);
+    const anyPearlMmMatches = [...hay.matchAll(/(\d+(?:\.\d+)?)\s*mm/gi)];
+    const candidateMm = preferredPearlMmMatch
+      ? Number(preferredPearlMmMatch[1])
+      : anyPearlMmMatches
+          .map((m) => Number(m[1]))
+          .find((val) => Number.isFinite(val) && val >= 4 && val <= 20);
+    if (typeof candidateMm === 'number' && Number.isFinite(candidateMm) && candidateMm >= 4 && candidateMm <= 20) {
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      PEARL_SCALES.forEach((entry, idx) => {
+        const diff = Math.abs(entry.mm - candidateMm);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = idx;
+        }
+      });
+      pearlMmIdx = bestIdx;
+      if (isStudioMode) confirmedFields.pearlSize = 'sketch';
+    }
+
+    let matchedPearlMount = false;
+    if (/通孔貫穿|通孔贯穿|貫穿滑動|贯穿滑动|full[\s-]*drill|pass[\s-]*through/i.test(hay)) {
+      pearlMount = 'full_drill';
+      matchedPearlMount = true;
+    } else if (/珠針托盤|珠针托盘|半孔|peg\s*&?\s*cup/i.test(hay)) {
+      pearlMount = 'peg_cup';
+      matchedPearlMount = true;
+    } else if (/爪托環抱|爪托环抱|cradle/i.test(hay)) {
+      pearlMount = 'cradle';
+      matchedPearlMount = true;
+    } else if (/金邊半包|金边半包|partial\s*bezel|bezel\s*collar/i.test(hay)) {
+      pearlMount = 'bezel_collar';
+      matchedPearlMount = true;
+    }
+    if (matchedPearlMount && isStudioMode) confirmedFields.pearlMount = 'sketch';
+  }
+
   // Ring size parsing (HK / US / EU)
   let ringSizeIdx = 2;
   const hkMatch = hay.match(/(?:港圍|港围|港碼|港码|香港圍|香港围|戒圍|戒围|\bHK\s*#?)\s*(\d+(?:\.\d+)?)/i);
@@ -1121,10 +1206,12 @@ export function createDefaultCadPrecheckState(opts?: {
   }
 
   let bandWidth: CadBandWidth = '2.0-2.5mm';
+  let explicitBandWidth = false;
   const bwMatch = hay.match(
     /(\d+(?:\.\d+)?)\s*(?:[-–~到至]\s*(\d+(?:\.\d+)?))?\s*mm\s*(?:寬|宽|戒臂|band)/i,
   );
   if (bwMatch) {
+    explicitBandWidth = true;
     const val = Number(bwMatch[2] ?? bwMatch[1]);
     if (val <= 1.8) bandWidth = '1.5-1.8mm';
     else if (val <= 2.5) bandWidth = '2.0-2.5mm';
@@ -1132,6 +1219,67 @@ export function createDefaultCadPrecheckState(opts?: {
     else if (val <= 8.0) bandWidth = '6.0-8.0mm';
     else bandWidth = '8.0mm+';
     if (isStudioMode && category === 'ring') confirmedFields.band = 'sketch';
+  }
+  if (
+    !explicitBandWidth &&
+    category === 'ring' &&
+    hasStones &&
+    stoneSource !== 'pearl' &&
+    stoneLogic === 'continuous_line'
+  ) {
+    const mm = resolveActiveStoneMetrics({ stoneSizeMode, stoneScaleIdx, customStoneCt, customStoneMm }).mm ?? 3.8;
+    const reqMin =
+      lineRows === 'double'
+        ? mm * 2 + 1.2
+        : mm + (setting === 'channel' || setting === 'bezel_full' ? 1.0 : 0.4);
+    bandWidth =
+      reqMin <= 2.5
+        ? '2.0-2.5mm'
+        : reqMin <= 5.0
+          ? '3.0-5.0mm'
+          : reqMin <= 8.0
+            ? '6.0-8.0mm'
+            : '8.0mm+';
+  }
+
+  let height: CadHeightId = 'mid';
+  let ringStacking: CadRingStacking = 'solo';
+  if (category === 'ring') {
+    let matchedHeight = false;
+    if (/皇冠高托|高托|cathedral|high\s*crown/i.test(hay)) {
+      height = 'high';
+      matchedHeight = true;
+    } else if (/貼指低托|低托|low\s*flush/i.test(hay)) {
+      height = 'low';
+      matchedHeight = true;
+    } else if (/平衡中托|中托|medium\s*balanced/i.test(hay)) {
+      height = 'mid';
+      matchedHeight = true;
+    }
+    if (/無縫疊戴|无缝叠戴|疊戴婚戒|叠戴婚戒|flush\s*stack/i.test(hay)) {
+      ringStacking = 'flush';
+      matchedHeight = true;
+    }
+    if (matchedHeight && isStudioMode) confirmedFields.height = 'sketch';
+  }
+
+  let bail: CadBailId = 'hidden';
+  if (category === 'pendant') {
+    let matchedBail = false;
+    if (/隱藏背面孔|隐藏背面孔|隱藏背孔|隐藏背孔|背面隱藏孔|背面隐藏孔|hidden\s*(?:rear\s*)?bail/i.test(hay)) {
+      bail = 'hidden';
+      matchedBail = true;
+    } else if (/外露瓜子扣|瓜子扣|classic\s*bail/i.test(hay)) {
+      bail = 'visible';
+      matchedBail = true;
+    } else if (/固定雙側連|固定双侧连|雙側固定|双侧固定|fixed\s*dual/i.test(hay)) {
+      bail = 'fixed';
+      matchedBail = true;
+    } else if (/滑動穿鏈|滑动穿链|滑動墜|滑动坠|sliding\s*bezel/i.test(hay)) {
+      bail = 'slide';
+      matchedBail = true;
+    }
+    if (matchedBail && isStudioMode) confirmedFields.bail = 'sketch';
   }
 
   // Pendant custom chain spec & multi-segment length
@@ -1198,6 +1346,26 @@ export function createDefaultCadPrecheckState(opts?: {
     }
   }
 
+  let bangleInnerMm = 56;
+  let bangleShape: CadBangleShape = 'oval';
+  if (category === 'bracelet' && braceletStyle === 'bangle') {
+    const innerMatch = hay.match(/(?:內徑|内径|鐲徑|镯径|inner\s*diameter)\s*(\d+(?:\.\d+)?)\s*mm/i);
+    if (innerMatch) {
+      const mmVal = Math.round(Number(innerMatch[1]));
+      if (Number.isFinite(mmVal)) {
+        bangleInnerMm = Math.max(52, Math.min(64, mmVal));
+        if (isStudioMode) confirmedFields.wrist = 'sketch';
+      }
+    }
+    if (/橢圓|椭圆|貴妃鐲|贵妃镯|oval/i.test(hay)) {
+      bangleShape = 'oval';
+      if (isStudioMode) confirmedFields.wrist = 'sketch';
+    } else if (/圓鐲|圆镯|正圓手鐲|正圆手镯|round\s*bangle/i.test(hay)) {
+      bangleShape = 'round';
+      if (isStudioMode) confirmedFields.wrist = 'sketch';
+    }
+  }
+
   // Explicit clasp parsing (independent of braceletStyle so cross link bracelet keeps hidden_box!)
   let clasp: CadClaspId =
     category === 'bracelet'
@@ -1229,7 +1397,10 @@ export function createDefaultCadPrecheckState(opts?: {
   } else if (/半開口|半开口|open\s*cuff/i.test(hay)) {
     clasp = 'open_cuff';
     explicitClasp = true;
-  } else if (/閉口圈|闭口圈|無扣件|无扣件|closed\s*bangle/i.test(hay)) {
+  } else if (
+    /閉口圈|闭口圈|無扣件|无扣件|closed\s*bangle/i.test(hay) ||
+    (category === 'bracelet' && braceletStyle === 'bangle' && /一體無扣|一体无扣|無扣|无扣/i.test(hay))
+  ) {
     clasp = 'none';
     explicitClasp = true;
   }
@@ -1252,7 +1423,7 @@ export function createDefaultCadPrecheckState(opts?: {
 
   // Earring back & flush culet requirements (Case 4)
   let earBack: CadEarBackId = 'screw_back';
-  if (/外採耳迫|外采耳迫|外購耳迫|外购耳迫|自備耳迫|自备耳迫|external\s*(?:ear\s*)?back/i.test(hay)) {
+  if (/外採.{0,8}耳[迫扣背堵]|外采.{0,8}耳[迫扣背堵]|外購.{0,8}耳[迫扣背堵]|外购.{0,8}耳[迫扣背堵]|客供.{0,8}耳[迫扣背堵]|自備.{0,8}耳[迫扣背堵]|自备.{0,8}耳[迫扣背堵]|external\s*(?:sourced\s*)?(?:ear\s*)?back/i.test(hay)) {
     earBack = 'external_sourced';
     if (isStudioMode && category === 'earring') confirmedFields.earBack = 'sketch';
     pushReq(t(locale, '指定外採／客供耳迫', 'Externally sourced / client-supplied ear backs'));
@@ -1282,20 +1453,50 @@ export function createDefaultCadPrecheckState(opts?: {
     );
   }
 
-  // Physical engraving parsing (Case 5: inner band engraving L&M)
+  let customDim = '32 × 22 mm';
+  let customBack: CadCustomBackId = 'brooch_pin';
+  if (category === 'custom') {
+    const dimMatch = hay.match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*mm/i);
+    if (dimMatch) {
+      customDim = `${dimMatch[1]} × ${dimMatch[2]} mm`;
+      if (isStudioMode) confirmedFields.customDims = 'sketch';
+    }
+    let matchedBack = false;
+    if (/安全旋轉別針|安全旋转别针|安全別針|安全别针|胸針別針|胸针别针|brooch\s*pin|safety\s*pin/i.test(hay)) {
+      customBack = 'brooch_pin';
+      matchedBack = true;
+    } else if (/領針|领针|蝴蝶扣|lapel/i.test(hay)) {
+      customBack = 'lapel_clutch';
+      matchedBack = true;
+    } else if (/袖口|袖扣|cufflink/i.test(hay)) {
+      customBack = 'cufflink_t';
+      matchedBack = true;
+    } else if (/磁吸|magnet/i.test(hay)) {
+      customBack = 'magnet';
+      matchedBack = true;
+    }
+    if (matchedBack && isStudioMode) confirmedFields.customBack = 'sketch';
+  }
+
+  // Physical engraving parsing (Case 5: inner band engraving L&M, plus quoted CJK text)
   let engravingMode: CadEngravingMode = 'none';
   let engravingText = '';
   let engravingPos = category === 'ring' ? 'inner' : 'back';
-  if (/不要刻字|無刻字|无刻字|不加字印|no\s*engraving/i.test(hay)) {
+  if (/不要刻字|不需刻字|不需要刻字|無刻字|无刻字|不加字印|no\s*engraving/i.test(hay)) {
     engravingMode = 'none';
     if (isStudioMode) confirmedFields.engraving = 'sketch';
   } else if (/加刻\s*NOVORA|刻\s*NOVORA\s*字印|NOVORA\s*hallmark/i.test(hay)) {
     engravingMode = 'brand';
     if (isStudioMode) confirmedFields.engraving = 'sketch';
   } else {
-    const engMatch = hay.match(
-      /(內圈|内圈|內壁|内壁|背面|外側|外侧|扣頭背面|扣背)?[ \t]*(?:客製|客制|個人|个人)?[ \t]*(?:刻字|刻上|刻|engrav(?:e|ing)?)[ \t]*[:：「『"' \t]*([A-Za-z0-9&♥♡·.\-/]+(?:[ \t]+[A-Za-z0-9&♥♡·.\-/]+){0,3})/i,
+    const quotedEngMatch = hay.match(
+      /(內圈|内圈|內壁|内壁|背面|外側|外侧|扣頭背面|扣背)?[ \t]*(?:客製|客制|個人|个人)?[ \t]*(?:刻字|刻上|engrav(?:e|ing)?)[ \t]*[:：]?[ \t]*[「『"']([^」』"'\n]{1,24})[」』"']/i,
     );
+    const engMatch = quotedEngMatch
+      ? quotedEngMatch
+      : hay.match(
+          /(內圈|内圈|內壁|内壁|背面|外側|外侧|扣頭背面|扣背)?[ \t]*(?:客製|客制|個人|个人)?[ \t]*(?:刻字|刻上|刻|engrav(?:e|ing)?)[ \t]*[:：「『"' \t]*([A-Za-z0-9&♥♡·.\-/]+(?:[ \t]+[A-Za-z0-9&♥♡·.\-/]+){0,3})/i,
+        );
     const stopWords = new Set(['字印', '要求', '文字', '位置', '字體', '字体', '內容', '内容', 'LOGO', 'logo', 'no', 'none']);
     if (engMatch && engMatch[2] && !stopWords.has(engMatch[2].trim())) {
       engravingMode = 'custom';
@@ -1336,18 +1537,18 @@ export function createDefaultCadPrecheckState(opts?: {
     customStoneCt,
     customStoneMm,
     setting,
-    pearlType: 'akoya',
-    pearlShape: 'round',
-    pearlMmIdx: 1,
-    pearlMount: 'peg_cup',
+    pearlType,
+    pearlShape,
+    pearlMmIdx,
+    pearlMount,
     band,
     bandWidth,
     ringSizeIdx,
-    height: 'mid',
-    ringStacking: 'solo',
+    height,
+    ringStacking,
     pendantSize: '15mm',
     pendantOrient: 'vertical',
-    bail: 'hidden',
+    bail,
     chainIncluded,
     chain,
     chainThickness: '1.3mm',
@@ -1356,16 +1557,16 @@ export function createDefaultCadPrecheckState(opts?: {
     customChainLen,
     wristCm,
     wristFitAdd,
-    bangleInnerMm: 56,
-    bangleShape: 'oval',
+    bangleInnerMm,
+    bangleShape,
     braceletStyle,
     clasp,
     claspStones,
     earPair: 'matching',
     earBack,
     earSizeMm: '8-12mm',
-    customDim: '32 × 22 mm',
-    customBack: 'brooch_pin',
+    customDim,
+    customBack,
     engravingMode,
     engravingText,
     engravingPos,
@@ -1865,7 +2066,9 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
     const cObj = CUTS.find((c) => c.id === state.cut) ?? CUTS[0];
     const cutVal =
       state.cut === 'custom_cut'
-        ? `${t(locale, '特殊切割', 'Specialty')}${state.customCutName.trim() ? `（${state.customCutName.trim()}）` : t(locale, '（待填名稱）', ' (name pending)')}`
+        ? locale === 'zh-TW'
+          ? `特殊切割${state.customCutName.trim() ? `（${state.customCutName.trim()}）` : '（待填名稱）'}`
+          : `Specialty${state.customCutName.trim() ? ` (${state.customCutName.trim()})` : ' (name pending)'}`
         : t(locale, cObj.zh, cObj.en);
     add('cut', t(locale, '切割形狀', 'Stone Cut'), cutVal, 'cut');
 
@@ -1873,8 +2076,12 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
     const isColored = state.stoneSource === 'sapphire' || state.stoneSource === 'emerald';
     const sizeVal = metrics.valid
       ? isColored
-        ? `${metrics.mm?.toFixed(1)} mm${metrics.ct !== null ? `（${t(locale, '約', 'approx.')} ${metrics.ct.toFixed(2)} ct ${t(locale, '鑽徑參考', 'eq.')}）` : ''}`
-        : `${metrics.ct !== null ? `${metrics.ct.toFixed(2)} ct` : t(locale, '自訂尺寸', 'Custom')}${metrics.mm !== null ? `（≈ ${metrics.mm.toFixed(1)} mm）` : ''}`
+        ? locale === 'zh-TW'
+          ? `${metrics.mm?.toFixed(1)} mm${metrics.ct !== null ? `（約 ${metrics.ct.toFixed(2)} ct 鑽徑參考）` : ''}`
+          : `${metrics.mm?.toFixed(1)} mm${metrics.ct !== null ? ` (approx. ${metrics.ct.toFixed(2)} ct eq.)` : ''}`
+        : locale === 'zh-TW'
+          ? `${metrics.ct !== null ? `${metrics.ct.toFixed(2)} ct` : '自訂尺寸'}${metrics.mm !== null ? `（≈ ${metrics.mm.toFixed(1)} mm）` : ''}`
+          : `${metrics.ct !== null ? `${metrics.ct.toFixed(2)} ct` : 'Custom'}${metrics.mm !== null ? ` (~${metrics.mm.toFixed(1)} mm)` : ''}`
       : t(locale, '待輸入有效尺寸', 'Enter valid size');
     add(
       'stoneSize',
@@ -1891,7 +2098,14 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
 
   if (state.category === 'ring') {
     const rs = RING_SIZES[state.ringSizeIdx] ?? RING_SIZES[2];
-    add('ringSize', t(locale, '戒圍（三制式）', 'Ring Size'), `HK ${rs.hk} / US ${rs.us} / EU ${rs.eu}（${rs.mm} mm）`, 'ringSize');
+    add(
+      'ringSize',
+      t(locale, '戒圍（三制式）', 'Ring Size'),
+      locale === 'zh-TW'
+        ? `HK ${rs.hk} / US ${rs.us} / EU ${rs.eu}（${rs.mm} mm）`
+        : `HK ${rs.hk} / US ${rs.us} / EU ${rs.eu} (${rs.mm} mm)`,
+      'ringSize',
+    );
     const bObj = BANDS.find((b) => b.id === state.band) ?? BANDS[2];
     add('band', t(locale, '戒臂與寬度', 'Band Profile'), `${t(locale, bObj.zh, bObj.en)} · ${state.bandWidth}`, 'band');
     const hObj = HEIGHTS.find((h) => h.id === state.height) ?? HEIGHTS[1];
@@ -1910,7 +2124,7 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
       'pendantDims',
     );
     add('bail', t(locale, '穿鏈吊環', 'Pendant Bail'), t(locale, baObj.zh, baObj.en), 'bail');
-    if (!state.delegated.pendantDims && state.chainIncluded) {
+    if (state.chainIncluded) {
       const chObj = CHAINS.find((c) => c.id === state.chain) ?? CHAINS[0];
       const clObj = CLASPS.find((c) => c.id === state.clasp) ?? CLASPS[1];
       const chainLabel = state.customChainSpec.trim() || t(locale, chObj.zh, chObj.en);
@@ -1970,7 +2184,9 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
     add(
       'engraving',
       t(locale, '實物刻字', 'Metal Engraving'),
-      `「${state.engravingText.trim() || t(locale, '待填', 'pending')}」· ${posLbl} · ${fontLblMap[state.engravingFont]}${t(locale, '（無品牌字印）', ' (no brand stamp)')}`,
+      locale === 'zh-TW'
+        ? `「${state.engravingText.trim() || '待填'}」· ${posLbl} · ${fontLblMap[state.engravingFont]}（無品牌字印）`
+        : `"${state.engravingText.trim() || 'pending'}" · ${posLbl} · ${fontLblMap[state.engravingFont]} (no brand stamp)`,
       'engraving',
     );
   }
@@ -2049,7 +2265,7 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
     braceletStyle: state.category === 'bracelet' ? state.braceletStyle : null,
     clasp:
       (state.category === 'bracelet' ||
-        (state.category === 'pendant' && !state.delegated.pendantDims && state.chainIncluded)) &&
+        (state.category === 'pendant' && state.chainIncluded)) &&
       !state.delegated.clasp
         ? state.clasp
         : null,
@@ -2062,7 +2278,7 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
 
   const { pending } = buildCadPrecheckSummary(state);
   if (pending.length > 0) {
-    const names = pending.map((p) => p.label).join('、');
+    const names = pending.map((p) => p.label).join(state.locale === 'zh-TW' ? '、' : ', ');
     craft.blocking.push(
       t(
         state.locale,
@@ -2208,25 +2424,25 @@ export function buildCadPrecheckSnapshot(state: CadPrecheckState): CadPrecheckSn
     pendantSize: state.category === 'pendant' && !pendDel ? state.pendantSize : null,
     pendantOrient: state.category === 'pendant' && !pendDel ? state.pendantOrient : null,
     bail: state.category === 'pendant' && !isDel('bail') ? state.bail : null,
-    chainIncluded: state.category === 'pendant' && !pendDel ? state.chainIncluded : null,
+    chainIncluded: state.category === 'pendant' ? state.chainIncluded : null,
     chain:
-      state.category === 'pendant' && !pendDel && state.chainIncluded && !isDel('chain')
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
         ? state.chain
         : null,
     chainThickness:
-      state.category === 'pendant' && !pendDel && state.chainIncluded && !isDel('chain')
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
         ? state.chainThickness
         : null,
     chainLen:
-      state.category === 'pendant' && !pendDel && state.chainIncluded && !isDel('chain')
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
         ? state.chainLen
         : null,
     customChainSpec:
-      state.category === 'pendant' && !pendDel && state.chainIncluded && !isDel('chain')
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
         ? state.customChainSpec.trim() || null
         : null,
     customChainLen:
-      state.category === 'pendant' && !pendDel && state.chainIncluded && !isDel('chain')
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
         ? state.customChainLen.trim() || null
         : null,
     braceletStyle: state.category === 'bracelet' ? state.braceletStyle : null,
@@ -2248,7 +2464,7 @@ export function buildCadPrecheckSnapshot(state: CadPrecheckState): CadPrecheckSn
         : null,
     clasp:
       (state.category === 'bracelet' ||
-        (state.category === 'pendant' && !pendDel && state.chainIncluded)) &&
+        (state.category === 'pendant' && state.chainIncluded)) &&
       !isDel('clasp')
         ? state.clasp
         : null,
@@ -2396,8 +2612,8 @@ export function buildJewelerHandoffPackage(opts: {
     engravingText: snapshot.engravingText,
     delegated: Object.fromEntries(snapshot.delegatedKeys.map((k) => [k, true])),
   });
-  for (const n of noteIssues.studioAutoNotes) lines.push(`- [自動工藝] ${n}`);
-  for (const a of noteIssues.advisories) lines.push(`- [提醒] ${a}`);
+  for (const n of noteIssues.studioAutoNotes) lines.push(`- ${isTw ? '[自動工藝]' : '[Auto-Craft]'} ${n}`);
+  for (const a of noteIssues.advisories) lines.push(`- ${isTw ? '[提醒]' : '[Advisory]'} ${a}`);
   lines.push(
     isTw
       ? '- [Stage 2 待補] 鎖定實石後回填實測「長 × 寬 × 總深 mm」與最終金重報價（實心／掏空方案），確認後方可噴蠟倒模。'
@@ -2664,19 +2880,20 @@ export function validateCadPrecheckPayload(raw: {
     }
   } else if (category === 'pendant') {
     if (isDel('pendantDims')) {
-      if (obj.pendantSize !== null || obj.pendantOrient !== null || obj.chainIncluded !== null) {
+      if (obj.pendantSize !== null || obj.pendantOrient !== null) {
         return { ok: false, error: 'Delegated pendantDims must be null.' };
       }
-    } else {
-      if (obj.pendantSize === null || obj.pendantOrient === null || obj.chainIncluded === null) {
-        return { ok: false, error: 'Missing pendant dimensions or chainIncluded.' };
+    } else if (obj.pendantSize === null || obj.pendantOrient === null) {
+      return { ok: false, error: 'Missing pendant dimensions.' };
+    }
+    if (typeof obj.chainIncluded !== 'boolean') {
+      return { ok: false, error: 'Missing pendant chainIncluded.' };
+    }
+    if (obj.chainIncluded) {
+      if (!isDel('chain') && (obj.chain === null || obj.chainThickness === null || obj.chainLen === null)) {
+        return { ok: false, error: 'Missing chain details.' };
       }
-      if (obj.chainIncluded) {
-        if (!isDel('chain') && (obj.chain === null || obj.chainThickness === null || obj.chainLen === null)) {
-          return { ok: false, error: 'Missing chain details.' };
-        }
-        if (!isDel('clasp') && obj.clasp === null) return { ok: false, error: 'Missing necklace clasp.' };
-      }
+      if (!isDel('clasp') && obj.clasp === null) return { ok: false, error: 'Missing necklace clasp.' };
     }
     if (!isDel('bail') && obj.bail === null) return { ok: false, error: 'Missing pendant bail.' };
   } else if (category === 'bracelet') {

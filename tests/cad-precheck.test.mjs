@@ -376,3 +376,301 @@ test('7. Craft isolations (V-prong, pearl ring, bangle, hidden_halo) & inquiry r
   assert.ok(routeSrc.includes('validateCadPrecheckPayload('));
   assert.ok(routeSrc.includes("code: 'INQUIRY_UNAVAILABLE'"));
 });
+
+test('8. Full 14-case real business order stress matrix & EN punctuation cleanliness', () => {
+  const validateRoundTrip = (state) => {
+    const snap = buildCadPrecheckSnapshot(state);
+    const receipt = computeCadReceiptFingerprint(snap);
+    const res = validateCadPrecheckPayload({ cadSpec: snap, cadReceipt: receipt });
+    assert.equal(res.ok, true, `Server validation failed: ${res.ok ? '' : res.error}`);
+    return { snap, receipt };
+  };
+
+  // #01 Mom Ring (auto-delegation, zero leaked defaults, server-valid)
+  const c1 = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '想給媽媽做一枚舒服好看的戒指，其他交給設計師' },
+  });
+  assert.equal(c1.delegated.metal, true);
+  assert.equal(c1.delegated.ringSize, true);
+  assert.equal(c1.delegated.stoneConfig, true);
+  assert.equal(c1.band, 'comfort');
+  assert.equal(c1.confirmedFields.band, 'sketch');
+  const r1 = validateRoundTrip(c1);
+  assert.equal(r1.snap.metalPurity, null);
+  assert.equal(r1.snap.ringSizeHk, null);
+  assert.equal(r1.snap.hasStones, null);
+
+  // #02 Benzene Full-Eternity Ring 0.2ct HK20 PT950 (auto-sized bandWidth passes server validation)
+  const c2 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '苯環滿圈排戒，每顆 0.2ct 苯環切割培育鑽石，港圍 20，PT950 鉑金，圓肚舒適內壁',
+      },
+    }),
+  );
+  assert.equal(c2.stoneLogic, 'continuous_line');
+  assert.equal(c2.lineCoverage, 'full');
+  assert.equal(c2.cut, 'custom_cut');
+  assert.ok(c2.customCutName.includes('苯環'));
+  assert.equal(resolveActiveStoneMetrics(c2).ct, 0.2);
+  assert.equal(RING_SIZES[c2.ringSizeIdx].hk, 20);
+  assert.equal(c2.metal, 'pt950');
+  assert.equal(c2.band, 'comfort');
+  assert.equal(c2.bandWidth, '3.0-5.0mm');
+  validateRoundTrip(c2);
+
+  // #03 0.3ct Cross Bracelet (hidden_box, 18cm, 6-stone cross)
+  const c3 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'bracelet',
+        storySummary: '0.3ct 十字架手鍊，14K白金，鏈長18cm，隱藏式盒扣，十字架六石佈局，配石尺寸委託設計師決定',
+      },
+    }),
+  );
+  assert.equal(c3.clasp, 'hidden_box');
+  assert.ok(Math.abs(c3.wristCm + c3.wristFitAdd - 18) < 0.05);
+  assert.equal(c3.metal, '14k_white');
+  assert.equal(resolveActiveStoneMetrics(c3).ct, 0.3);
+  assert.ok(c3.preservedSketchRequirements.some((r) => r.includes('十字架')));
+  assert.ok(c3.preservedSketchRequirements.some((r) => r.includes('配石')));
+  validateRoundTrip(c3);
+
+  // #04 Six-Stone Cross Pendant (0275 chain, 39.5/37/35cm, hidden bail preserved after delegateAll)
+  const c4 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'pendant',
+        storySummary: '六石十字架吊墜，18K黃金，配0275鏈，三段調節長度 39.5 / 37 / 35 cm，隱藏背面孔穿鏈',
+      },
+    }),
+  );
+  assert.equal(c4.customChainSpec, '0275 鏈');
+  assert.equal(c4.customChainLen, '39.5 / 37 / 35 cm');
+  assert.equal(c4.metal, '18k_yellow');
+  assert.equal(c4.bail, 'hidden');
+  assert.equal(c4.confirmedFields.bail, 'sketch');
+  const r4 = validateRoundTrip(c4);
+  assert.equal(r4.snap.customChainSpec, '0275 鏈');
+  assert.equal(r4.snap.customChainLen, '39.5 / 37 / 35 cm');
+  assert.equal(r4.snap.bail, 'hidden');
+
+  // #05 2ct 6-Prong Stud Earrings (external large disc ear back, flush culet)
+  const c5 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'earring',
+        storySummary: '2ct 六爪圓鑽耳釘，18K白金，採用外採大型圓盤耳迫，鑲口要求與底尖齊平不凸出',
+      },
+    }),
+  );
+  assert.equal(c5.setting, '6prong');
+  assert.equal(resolveActiveStoneMetrics(c5).ct, 2);
+  assert.equal(c5.earBack, 'external_sourced');
+  assert.ok(c5.preservedSketchRequirements.some((r) => r.includes('底尖齊平')));
+  validateRoundTrip(c5);
+
+  // #06 Plain Band 素圈 Wedding Ring + Inner Engraving L&M
+  const c6 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '素圈婚戒，18K玫瑰金，港圍14，內圈刻字 L&M',
+        visualElements: 'plain band inner',
+      },
+    }),
+  );
+  assert.equal(c6.hasStones, false);
+  assert.equal(c6.engravingMode, 'custom');
+  assert.equal(c6.engravingText, 'L&M');
+  assert.equal(RING_SIZES[c6.ringSizeIdx].hk, 14);
+  assert.equal(c6.metal, '18k_rose');
+  validateRoundTrip(c6);
+
+  // #07 Double-Row 1ct + Micro-Pavé + 2.0-2.5mm Conflict & Solution A
+  const c7 = {
+    ...confirmAllDisplayedDefaults(createDefaultCadPrecheckState({ locale: 'zh-TW', mode: 'standalone' })),
+    hasStones: true,
+    stoneLogic: 'continuous_line',
+    lineRows: 'double',
+    stoneScaleIdx: STONE_SCALES.findIndex((s) => s.ct === '1.00'),
+    setting: 'pave',
+    bandWidth: '2.0-2.5mm',
+  };
+  const i7 = computeCadPrecheckIssues(c7);
+  assert.ok(i7.blocking.length >= 2);
+  assert.ok(i7.resolutions.length >= 3);
+  const c7Fixed = { ...c7, ...i7.resolutions[0].patch };
+  assert.equal(computeCadPrecheckIssues(c7Fixed).blocking.length, 0);
+  validateRoundTrip(c7Fixed);
+
+  // #08 Half-Circle Emerald-Cut Diamond Ring (14K Rose, US 6.5)
+  const c8 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '半圈祖母綠切割培育鑽石排戒，14K玫瑰金，美碼 US 6.5，微鑲',
+      },
+    }),
+  );
+  assert.equal(c8.lineCoverage, 'half');
+  assert.equal(c8.stoneSource, 'lab_diamond');
+  assert.equal(c8.cut, 'emerald');
+  assert.equal(c8.metal, '14k_rose');
+  assert.equal(RING_SIZES[c8.ringSizeIdx].us, 6.5);
+
+  // #09 10ct Pear Solitaire on 1.5mm Thin Band + High Crown (retains stone specs after delegateAll and STILL blocks)
+  const c9 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '10ct 水滴形梨形大主石戒指，極細 1.5mm 戒臂，皇冠高托，PT950 鉑金',
+      },
+    }),
+  );
+  assert.equal(c9.cut, 'pear');
+  assert.equal(resolveActiveStoneMetrics(c9).ct, 10);
+  assert.equal(c9.bandWidth, '1.5-1.8mm');
+  assert.equal(c9.height, 'high');
+  assert.equal(c9.confirmedFields.height, 'sketch');
+  const i9 = computeCadPrecheckIssues(c9);
+  assert.ok(i9.blocking.some((b) => b.includes('1.5–1.8 mm')));
+  assert.ok(i9.resolutions.length >= 1);
+  const c9Fixed = { ...c9, ...i9.resolutions[0].patch };
+  assert.equal(computeCadPrecheckIssues(c9Fixed).blocking.length, 0);
+  validateRoundTrip(c9Fixed);
+
+  // #10 South Sea Golden Baroque Pearl 11mm Slide-Through Pendant
+  const c10 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'pendant',
+        storySummary: '南洋濃金巴洛克珍珠吊墜，11mm 珠徑，通孔貫穿滑動配鏈，18K黃金，45cm 項鍊',
+      },
+    }),
+  );
+  assert.equal(c10.stoneSource, 'pearl');
+  assert.equal(c10.pearlType, 'south_sea_gold');
+  assert.equal(c10.pearlShape, 'baroque');
+  assert.equal(c10.pearlMmIdx, 3);
+  assert.equal(c10.pearlMount, 'full_drill');
+  assert.equal(c10.chainLen, '45cm');
+  validateRoundTrip(c10);
+
+  // #11 Warm Gold Oxidized Auto-Blackening + No NOVORA Engraving Leak
+  const c11 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '18K黃金做舊氧化復古浮雕男戒，左上角紙頭為 NOVORA 品牌標誌，無刻字',
+      },
+    }),
+  );
+  assert.equal(c11.engravingMode, 'none');
+  assert.equal(c11.engravingText, '');
+  const r11 = validateRoundTrip(c11);
+  assert.ok(computeCadPrecheckIssues(c11).studioAutoNotes.some((n) => n.includes('黑銠')));
+  const p11 = buildJewelerHandoffPackage({ snapshot: r11.snap, receipt: r11.receipt, locale: 'zh-TW' });
+  assert.ok(p11.handoffText.includes('[自動工藝]'));
+
+  // #12 Closed Bangle + Stone-Set Clasp Rejection
+  const c12 = {
+    ...confirmAllDisplayedDefaults(
+      createDefaultCadPrecheckState({
+        locale: 'zh-TW',
+        mode: 'studio',
+        brief: { category: 'bracelet', storySummary: '18K黃金手鐲，閉口圈' },
+      }),
+    ),
+    braceletStyle: 'bangle',
+    clasp: 'none',
+    claspStones: 'set',
+  };
+  assert.ok(computeCadPrecheckIssues(c12).blocking.length >= 1);
+  const s12 = buildCadPrecheckSnapshot(c12);
+  const t12 = { ...s12, claspStones: 'set' };
+  assert.equal(validateCadPrecheckPayload({ cadSpec: t12, cadReceipt: computeCadReceiptFingerprint(t12) }).ok, false);
+
+  // #13 Oval Bangle Inner Diameter 58mm + 一體無扣 + 拉絲
+  const c13 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'bracelet',
+        storySummary: '18K黃金橢圓形貴妃手鐲，內徑 58mm，一體無扣素面拉絲',
+      },
+    }),
+  );
+  assert.equal(c13.braceletStyle, 'bangle');
+  assert.equal(c13.bangleShape, 'oval');
+  assert.equal(c13.bangleInnerMm, 58);
+  assert.equal(c13.clasp, 'none');
+  assert.equal(c13.finish, 'satin');
+  validateRoundTrip(c13);
+
+  // #14 Custom Brooch 35x25mm + Safety Pin + Chinese Engraving 「永恆」
+  const c14 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'custom',
+        storySummary: '訂製銀杏葉胸針，尺寸約 35 × 25 mm，背面用安全旋轉別針，18K黃金，背面刻字「永恆」',
+      },
+    }),
+  );
+  assert.equal(c14.customDim, '35 × 25 mm');
+  assert.equal(c14.customBack, 'brooch_pin');
+  assert.equal(c14.confirmedFields.customBack, 'sketch');
+  assert.equal(c14.engravingMode, 'custom');
+  assert.equal(c14.engravingText, '永恆');
+  validateRoundTrip(c14);
+
+  // EN Locale punctuation & CJK cleanliness check
+  const enFresh = createDefaultCadPrecheckState({ locale: 'en', mode: 'standalone' });
+  const enFreshIssues = computeCadPrecheckIssues(enFresh);
+  assert.equal(/[\u4e00-\u9fff、（）「」]/.test(enFreshIssues.blocking.join('\n')), false);
+
+  const enConfirmed = confirmAllDisplayedDefaults({
+    ...createDefaultCadPrecheckState({ locale: 'en', mode: 'standalone' }),
+    cut: 'custom_cut',
+    customCutName: 'Hexagon Cut',
+    metal: '14k_yellow',
+    finish: 'oxidized',
+    engravingMode: 'custom',
+    engravingText: 'L&M',
+  });
+  const enSumText = JSON.stringify(buildCadPrecheckSummary(enConfirmed));
+  assert.equal(/[\u4e00-\u9fff、（）「」]/.test(enSumText), false, `Found CJK/fullwidth punctuation in EN summary: ${enSumText}`);
+
+  const enSnap = buildCadPrecheckSnapshot(enConfirmed);
+  const enPkg = buildJewelerHandoffPackage({
+    snapshot: enSnap,
+    receipt: computeCadReceiptFingerprint(enSnap),
+    locale: 'en',
+  });
+  assert.equal(/[\u4e00-\u9fff、（）「」]/.test(enPkg.handoffText), false, `Found CJK/fullwidth punctuation in EN handoff: ${enPkg.handoffText}`);
+  assert.ok(enPkg.handoffText.includes('[Auto-Craft]'));
+});
