@@ -174,7 +174,7 @@ export function StudioPreDrawCard({
             ) : null}
           </div>
         ) : (
-          <span className={styles.muted}>
+          <span style={{ color: '#2c2822', fontWeight: 600, fontSize: '0.86rem', lineHeight: 1.5 }}>
             {isTw ? '尚未鎖定風格（可點選 18 種風格或自由輸入）' : 'No style locked yet (pick from 18 worlds or describe freely)'}
           </span>
         )}
@@ -226,10 +226,13 @@ export function StudioPreDrawCard({
         <span className={styles.detailRow}>
           {lockedDetailSummary || (isTw ? '尚未指定額外細節（完全由您自由決定）' : 'None locked yet — completely optional')}
         </span>
-        <span className={styles.muted} style={{ lineHeight: 1.48 }}>
+        <span style={{ color: '#2c2822', fontSize: '0.84rem', lineHeight: 1.55 }}>
+          <strong style={{ color: '#1a1612', fontWeight: 700 }}>
+            {isTw ? '設計師工藝建議（可微調）：' : 'Designer Craft Defaults (Adjustable): '}
+          </strong>
           {isTw
-            ? '設計師工藝建議（可微調）：未提及的鑲口、排列與比例將由工作室依配戴舒適度先行提案，不會視為您的硬性要求。'
-            : 'Designer Craft Defaults (Adjustable): Unspecified setting, layout, and proportions are proposed by the studio for wearability — never assumed as fixed client instructions.'}
+            ? '未提及的鑲口、排列與比例將由工作室依配戴舒適度先行提案，不會視為您的硬性要求。'
+            : 'Unspecified setting, layout, and proportions are proposed by the studio for wearability — never assumed as fixed client instructions.'}
         </span>
       </div>
 
@@ -252,7 +255,7 @@ export function StudioPreDrawCard({
               gap: '0.5rem',
             }}
           >
-            <p className={styles.preDrawMeta} style={{ margin: 0, color: '#5c4625', lineHeight: 1.52 }}>
+            <p className={styles.preDrawMeta} style={{ margin: 0, color: '#1a1612', fontWeight: 700, fontSize: '0.86rem', lineHeight: 1.55 }}>
               {trialStatus?.reason === 'daily_limit'
                 ? isTw
                   ? `今日免費試用額度已使用（試用期尚餘 ${trialStatus.freeRemainingTotal}/${trialStatus.freeTotalCap} 份，明日台北時間 00:00 自動恢復）。如需今天立即繼續出圖，可加購手繪次數（${entryPackPrice} 起，買完立即入帳）。`
@@ -278,12 +281,16 @@ export function StudioPreDrawCard({
             </Link>
           </div>
         ) : readiness.missingCategory ? (
-          <p className={styles.preDrawMeta} style={{ margin: 0, color: 'var(--nv-warn)', lineHeight: 1.45 }}>
-            {isTw ? '請先點選或輸入飾品品類（如戒指、手鍊），確認品類後即可繪製。' : 'Select or type a piece type (ring, bracelet, etc.) before drawing.'}
+          <p className={`${styles.importantHint} ${styles.importantHintWarn}`}>
+            {isTw
+              ? '重要提醒：請先點選或輸入飾品品類（如戒指、手鍊），確認品類後即可繪製。'
+              : 'Important: Select or type a piece type (ring, bracelet, etc.) before drawing.'}
           </p>
         ) : readiness.missingDirection ? (
-          <p className={styles.muted}>
-            {isTw ? '再補充一種風格、故事或參考圖，手繪稿會更貼合您的心意。' : 'Share a style, motif, or reference image to tailor your sketch.'}
+          <p className={styles.importantHint}>
+            {isTw
+              ? '重要提醒：請再補充一種「設計風格」（點上方「調整風格庫」）、在左側輸入想法，或附上參考圖，下方繪製按鈕即會啟用。'
+              : 'Important: Add a style world (click "Edit styles" above), describe your idea on the left, or attach a reference photo to enable drawing.'}
           </p>
         ) : null}
 
@@ -306,7 +313,7 @@ export function StudioPreDrawCard({
                       : `Confirm & Draw Using Paid Credit (${paidCreditsAvailable} left)`)
                   : (isTw ? '確認以上要素，繪製免費手繪稿' : 'Confirm Elements & Draw Free Sketch')}
         </button>
-        <span className={styles.muted} style={{ textAlign: 'center' }}>
+        <span style={{ textAlign: 'center', color: '#2c2822', fontWeight: 600, fontSize: '0.82rem' }}>
           {isTw ? '已啟用品類鎖定、風格鎖定與雙面結構預檢' : 'Piece lock, style DNA lock & geometry check active'}
         </span>
       </div>
