@@ -1503,7 +1503,8 @@ export function createDefaultCadPrecheckState(opts?: {
       const chainCodeMatch = hasChainCtx ? clause.match(/\b(0\d{2,3})\b/) : null;
       if (chainCodeMatch) {
         chainIncluded = true;
-        customChainSpec = `${chainCodeMatch[1]} 鏈`;
+        customChainSpec =
+          locale === 'zh-TW' ? `${chainCodeMatch[1]} 鏈` : `${chainCodeMatch[1]} chain`;
         if (isStudioMode) confirmedFields.chain = 'sketch';
         pushReq(t(locale, `指定鏈型編號：${customChainSpec}`, `Specified chain model: ${chainCodeMatch[1]}`));
       } else if (hasPositiveMatch(clause, /肖邦鏈|肖邦链|rolo/i)) {
@@ -2891,7 +2892,43 @@ export function buildJewelerHandoffPackage(opts: {
   lines.push(
     isTw
       ? '- [Stage 2 待補] 鎖定實石後回填實測「長 × 寬 × 總深 mm」與最終金重報價（實心／掏空方案），確認後方可噴蠟倒模。'
-      : '- [Stage 2] Fill actual stone L × W × Depth (mm) and final metal weight/hollowing choice before wax printing.',
+      : '- [Stage 2] Fill actual stone L x W x Depth (mm) and final metal weight/hollowing choice before wax printing.',
+  );
+
+  const stage2CheckByCategory: Record<CadCategory, string> = {
+    ring: isTw
+      ? '  - 戒臂寬度與最小壁厚確認：___ mm（建議壁厚 ≥ 1.2 mm）'
+      : '  - Band width & min wall thickness: ___ mm (target >= 1.2 mm)',
+    pendant: isTw
+      ? '  - 吊環穿鏈內徑與鏈型編號核對：___ mm / 鏈款 ___'
+      : '  - Bail clearance & chain code check: ___ mm / chain ___',
+    bracelet: isTw
+      ? '  - 成品內徑或總長與扣件安全保險核對：___'
+      : '  - Finished length/inner mm & safety latch check: ___',
+    earring: isTw
+      ? '  - 底尖高度與耳針／外採耳迫實物核對：___'
+      : '  - Culet clearance & post/ear-back (incl. sourced) check: ___',
+    custom: isTw
+      ? '  - 總長寬厚與背面固定件結構核對：___'
+      : '  - Overall L x W x T & rear fastener check: ___',
+  };
+  lines.push(
+    isTw
+      ? '  [起版師 Stage 2 回填欄（噴蠟前確認）]'
+      : '  [Stage 2 Modeler Sign-Off (Before Wax Print)]',
+  );
+  if (snapshot.hasStones !== false) {
+    lines.push(
+      isTw
+        ? '  - 實石實測尺寸（長 × 寬 × 總深 mm）：___ × ___ × ___ mm'
+        : '  - Measured stone L x W x Depth (mm): ___ x ___ x ___ mm',
+    );
+  }
+  lines.push(stage2CheckByCategory[snapshot.category]);
+  lines.push(
+    isTw
+      ? '  - 預估金重與結構報價：___ g（實心 / 背面掏空）'
+      : '  - Est. metal weight & build: ___ g (solid / hollowed)',
   );
 
   return { briefSummaryLine, handoffText: lines.join('\n') };
