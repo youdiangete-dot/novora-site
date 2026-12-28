@@ -1060,6 +1060,7 @@ export function createDefaultCadPrecheckState(opts?: {
     const has18k = /\b18k\b/i.test(clause);
 
     // Metal (last mention wins)
+    const hasYellowGold = hasPositiveMatch(clause, /黃金|黄金|yellow\s*gold/i);
     if (hasPositiveMatch(clause, /玫瑰金|rose\s*gold/i)) {
       metal = has14k && !has18k ? '14k_rose' : '18k_rose';
       if (isStudioMode) confirmedFields.metal = 'sketch';
@@ -1072,7 +1073,10 @@ export function createDefaultCadPrecheckState(opts?: {
     } else if (hasPositiveMatch(clause, /白金|white\s*gold/i)) {
       metal = has18k ? '18k_white' : '14k_white';
       if (isStudioMode) confirmedFields.metal = 'sketch';
-    } else if (hasPositiveMatch(clause, /黃金|黄金|yellow\s*gold/i) || has14k || has18k) {
+    } else if (hasYellowGold) {
+      metal = has18k ? '18k_yellow' : '14k_yellow';
+      if (isStudioMode) confirmedFields.metal = 'sketch';
+    } else if (has14k || has18k) {
       if (has14k && !has18k && (metal === '18k_white' || metal === '18k_rose' || metal === '18k_yellow')) {
         metal = metal === '18k_white' ? '14k_white' : metal === '18k_rose' ? '14k_rose' : '14k_yellow';
       } else if (has18k && !has14k && (metal === '14k_white' || metal === '14k_rose' || metal === '14k_yellow')) {
@@ -1314,17 +1318,17 @@ export function createDefaultCadPrecheckState(opts?: {
       } else if (hasPositiveMatch(clause, /v[\s-]*爪|v[\s-]*prong/i)) {
         setting = 'vprong';
         explicitSetting = true;
-      } else if (hasPositiveMatch(clause, /六爪|6[\s-]*prong/i)) {
+      } else if (hasPositiveMatch(clause, /[六6]\s*爪|6[\s-]*prong/i)) {
         setting = '6prong';
         explicitSetting = true;
-      } else if (hasPositiveMatch(clause, /四爪|4[\s-]*prong/i)) {
+      } else if (hasPositiveMatch(clause, /[四4]\s*爪|4[\s-]*prong/i)) {
         setting = '4prong';
         explicitSetting = true;
       } else if (hasPositiveMatch(clause, /隱藏光環|隐藏光环|hidden\s*halo/i)) {
         setting = 'hidden_halo';
         explicitSetting = true;
       }
-      if (explicitSetting && isStudioMode && /微鑲|微镶|微釘|微钉|密鑲|密镶|pav[eé]|軌道|轨道|夾鑲|夹镶|channel|全包|包鑲|包镶|bezel|v[\s-]*爪|v[\s-]*prong|六爪|6[\s-]*prong|四爪|4[\s-]*prong|隱藏光環|隐藏光环|hidden\s*halo/i.test(clause)) {
+      if (explicitSetting && isStudioMode && /微鑲|微镶|微釘|微钉|密鑲|密镶|pav[eé]|軌道|轨道|夾鑲|夹镶|channel|全包|包鑲|包镶|bezel|v[\s-]*爪|v[\s-]*prong|[六6]\s*爪|6[\s-]*prong|[四4]\s*爪|4[\s-]*prong|隱藏光環|隐藏光环|hidden\s*halo/i.test(clause)) {
         confirmedFields.setting = 'sketch';
       }
     }
@@ -1695,7 +1699,7 @@ export function createDefaultCadPrecheckState(opts?: {
             /(內圈|内圈|內壁|内壁|背面|外側|外侧|扣頭背面|扣背)?[ \t]*(?:客製|客制|個人|个人)?[ \t]*(?:刻字|刻上|刻|engrav(?:e|ing)?)[ \t]*[:：「『"' \t]*([A-Za-z0-9&♥♡·.\-/]+(?:[ \t]+[A-Za-z0-9&♥♡·.\-/]+){0,3})/i,
           );
       const stopWords = new Set(['字印', '要求', '文字', '位置', '字體', '字体', '內容', '内容', 'LOGO', 'logo', 'no', 'none']);
-      if (engMatch && engMatch[2] && !stopWords.has(engMatch[2].trim()) && !isPivotTail) {
+      if (engMatch && engMatch[2] && !stopWords.has(engMatch[2].trim())) {
         engravingMode = 'custom';
         engravingText = engMatch[2].trim().slice(0, 24);
         const posRaw = engMatch[1] ?? '';
