@@ -84,11 +84,21 @@ export function readNewebPayPackSettings(
   }
 }
 
-export function createNewebPayPackAdapter(settings: NewebPayPackSettings) {
+export function createNewebPayPackAdapter(
+  settings: NewebPayPackSettings,
+  opts?: {
+    notifyPath?: string;
+    returnPath?: string;
+    backQueryParam?: string;
+  },
+) {
   const { merchantId, hashKey, hashIv } = settings;
   const shopOrigin = exactHttpsOrigin(settings.shopOrigin);
   const callbackOrigin = exactHttpsOrigin(settings.callbackOrigin);
-  const notifyUrl = `${callbackOrigin}/api/newebpay/studio-packs/notify`;
+  const notifyPath = opts?.notifyPath ?? '/api/newebpay/studio-packs/notify';
+  const returnPath = opts?.returnPath ?? '/api/studio-packs/return';
+  const backQueryParam = opts?.backQueryParam ?? 'packOrder';
+  const notifyUrl = `${callbackOrigin}${notifyPath}`;
 
   const sha256Digest = (tradeInfoHex: string): Buffer =>
     createHash('sha256')
@@ -117,9 +127,9 @@ export function createNewebPayPackAdapter(settings: NewebPayPackSettings) {
         throw new Error('Invalid NewebPay studio pack order parameters.');
       }
 
-      const returnUrl = `${shopOrigin}/api/studio-packs/return?order=${input.orderId}`;
+      const returnUrl = `${shopOrigin}${returnPath}?order=${input.orderId}`;
       const backPath = input.locale === 'zh-TW' ? '/zh-TW/membership' : '/membership';
-      const backUrl = `${shopOrigin}${backPath}?packOrder=${input.orderId}`;
+      const backUrl = `${shopOrigin}${backPath}?${backQueryParam}=${input.orderId}`;
       if ([notifyUrl, returnUrl, backUrl].some((u) => u.length > 200)) {
         throw new Error('NewebPay callback URL exceeds 200-character limit.');
       }

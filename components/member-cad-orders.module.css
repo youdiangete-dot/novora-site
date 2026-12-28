@@ -1,0 +1,187 @@
+.section {
+  border: 1px solid rgba(120, 110, 96, 0.22);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffefb 0%, #f9f5ee 100%);
+  padding: 1.5rem 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.heading {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #223c32;
+}
+
+.subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: #645d53;
+}
+
+.card {
+  border: 1px solid rgba(120, 110, 96, 0.22);
+  background: #fffefb;
+  padding: 1.15rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.orderRef {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  color: #786e60;
+}
+
+.orderTitle {
+  margin: 0.15rem 0 0;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #2c2822;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: #eef4f1;
+  color: #223c32;
+  border: 1px solid rgba(34, 60, 50, 0.28);
+}
+
+.badgeAwaiting {
+  background: #f8f2e7;
+  color: #7c5c2d;
+  border-color: rgba(154, 123, 79, 0.45);
+}
+
+.badgeWarn {
+  background: #f9ece7;
+  color: #8c3d2d;
+  border-color: rgba(140, 61, 45, 0.4);
+}
+
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+@media (min-width: 720px) {
+  .stepper {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.stepItem {
+  border-top: 2px solid rgba(120, 110, 96, 0.24);
+  padding-top: 0.35rem;
+  font-size: 0.7rem;
+  color: #80786c;
+  line-height: 1.35;
+}
+
+.stepDone {
+  border-top-color: #223c32;
+  color: #223c32;
+}
+
+.stepCurrent {
+  border-top-color: #9a7b4f;
+  color: #223c32;
+  font-weight: 600;
+}
+
+.noteBox {
+  border-left: 2.5px solid #9a7b4f;
+  background: #f9f5ee;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.82rem;
+  color: #4f483e;
+  line-height: 1.5;
+}
+
+.stage2Box {
+  border: 1px solid rgba(34, 60, 50, 0.2);
+  background: #f4f8f6;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.82rem;
+  color: #223c32;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.btnPrimary {
+  background: #223c32;
+  color: #fffefb;
+  border: 1px solid #223c32;
+  padding: 0.56rem 1.1rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btnPrimary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnOutline {
+  background: transparent;
+  color: #2c2822;
+  border: 1px solid rgba(120, 110, 96, 0.4);
+  padding: 0.45rem 0.85rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.statusMsg {
+  margin: 0;
+  padding: 0.55rem 0.85rem;
+  border-left: 2.5px solid #223c32;
+  background: #eef4f1;
+  color: #223c32;
+  font-size: 0.84rem;
+}
+
+.statusErr {
+  margin: 0;
+  padding: 0.55rem 0.85rem;
+  border-left: 2.5px solid #8c3d2d;
+  background: #f9ece7;
+  color: #8c3d2d;
+  font-size: 0.84rem;
+}
+
+.handoffPre {
+  margin: 0;
+  font-size: 0.74rem;
+  background: #f7f3eb;
+  border: 1px solid rgba(120, 110, 96, 0.22);
+  padding: 0.75rem;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  line-height: 1.5;
+}

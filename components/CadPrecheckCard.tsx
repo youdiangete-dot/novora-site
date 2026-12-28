@@ -82,6 +82,7 @@ type SubmitSuccess = {
   receipt: string;
   emailStatus: 'sent' | 'local_recorded';
   sketchAttached?: boolean;
+  orderRef?: string | null;
   studioEmail: string;
   mailtoUrl: string;
 };
@@ -353,6 +354,7 @@ export default function CadPrecheckCard({
         mailtoUrl?: string;
         studioEmail?: string;
         sketchAttached?: boolean;
+        cadOrder?: { orderId?: string; orderRef?: string; status?: string } | null;
         inquiry?: { inquiryId?: string; emailStatus?: 'sent' | 'local_recorded' };
       } | null;
       if (!res.ok || !json?.inquiry?.inquiryId) {
@@ -371,6 +373,7 @@ export default function CadPrecheckCard({
         receipt: lockedReceipt,
         emailStatus: json.inquiry.emailStatus === 'sent' ? 'sent' : 'local_recorded',
         sketchAttached: Boolean(json.sketchAttached),
+        orderRef: typeof json.cadOrder?.orderRef === 'string' ? json.cadOrder.orderRef : null,
         studioEmail: json.studioEmail || NOVORA_STUDIO_EMAIL,
         mailtoUrl:
           json.mailtoUrl ||
@@ -1527,6 +1530,15 @@ export default function CadPrecheckCard({
                         : null}
                     </div>
                     <div className={styles.rowFlex}>
+                      <a
+                        href={isTw ? '/zh-TW/membership#cad-orders' : '/membership#cad-orders'}
+                        className={styles.btnInk}
+                      >
+                        {t(
+                          submitDone.orderRef ? `前往會員中心追蹤工單 ${submitDone.orderRef} →` : '前往會員中心追蹤工單與後續付款 →',
+                          submitDone.orderRef ? `Track Order ${submitDone.orderRef} →` : 'Track Order & Payment →',
+                        )}
+                      </a>
                       <a href={submitDone.mailtoUrl} className={styles.btnOutline}>{t('開啟郵件程式備份寄出', 'Open Email Backup')} →</a>
                     </div>
                   </div>
