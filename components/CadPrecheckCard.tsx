@@ -1409,8 +1409,7 @@ export default function CadPrecheckCard({
             </div>
 
             {current.engravingMode === 'custom' && !current.delegated.engraving ? (
-              <div className={styles.sectionDivider}>
-                <input type="text" maxLength={24} className={styles.input} value={current.engravingText} onChange={(e) => updateState((prev) => ({ ...prev, engravingText: e.target.value }), ['engraving'])} placeholder={t('輸入想刻於金屬的文字，例如 L&M 2026', 'Enter custom text, e.g. L&M 2026')} />
+              <div className={styles.engraveSubCard}>
                 <div className={styles.chipRow}>
                   <span className={styles.mutedItalic}>{t('刻字位置：', 'Placement:')}</span>
                   {engPosOptions.map(([v, l]) => (
@@ -1420,6 +1419,25 @@ export default function CadPrecheckCard({
                   {([['serif', t('細楷襯線', 'Serif')], ['sans', t('俐落無襯線', 'Sans')], ['script', t('手寫草體', 'Script')]] as [CadEngravingFont, string][]).map(([v, l]) => (
                     <button key={v} type="button" onClick={() => updateState((prev) => ({ ...prev, engravingFont: v }), ['engraving'])} className={`${styles.chip} ${current.engravingFont === v ? styles.chipActive : ''}`}>{l}</button>
                   ))}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <label htmlFor="cad-engrave-text" className={styles.engraveLabel}>
+                    {t('欲刻於金屬的個人文字（必填，最多 24 字）', 'Personal text to engrave on metal (required, max 24 chars)')}
+                  </label>
+                  <input
+                    id="cad-engrave-text"
+                    type="text"
+                    maxLength={24}
+                    className={`${styles.input} ${!current.engravingText.trim() ? styles.inputRequiredEmpty : ''}`}
+                    value={current.engravingText}
+                    onChange={(e) => updateState((prev) => ({ ...prev, engravingText: e.target.value }), ['engraving'])}
+                    placeholder={t('例如：king、L&M、2026', 'e.g. king, L&M, 2026')}
+                  />
+                  {!current.engravingText.trim() ? (
+                    <span className={styles.engraveMissingHint}>
+                      {t('↑ 請在此欄輸入刻字內容（如 king、L&M）；下方的「補充工藝／佩戴備註」不會作為刻字內容。', '↑ Enter engraving text here (e.g. king, L&M); the craft note box below is not engraved.')}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ) : null}
