@@ -95,6 +95,7 @@ export async function POST(request: NextRequest) {
       storySummary: typeof rawCtx.storySummary === 'string' ? rawCtx.storySummary.trim().slice(0, 600) : null,
       visualElements: typeof rawCtx.visualElements === 'string' ? rawCtx.visualElements.trim().slice(0, 600) : null,
       detailNotesSummary: typeof rawCtx.detailNotesSummary === 'string' ? rawCtx.detailNotesSummary.trim().slice(0, 800) : null,
+      conversationText: typeof rawCtx.conversationText === 'string' ? rawCtx.conversationText.trim().slice(0, 1600) : null,
     };
   }
 
@@ -201,7 +202,7 @@ export async function POST(request: NextRequest) {
     note: message,
   });
 
-  if (!persisted && emailStatus !== 'sent') {
+  if ((validatedCad && !persisted) || (!persisted && emailStatus !== 'sent')) {
     return NextResponse.json(
       {
         error: locale === 'zh-TW'

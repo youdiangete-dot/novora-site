@@ -1742,7 +1742,17 @@ export default function StudioWorkspace({
             key={`cad-${generated.assetId}-${locale}`}
             locale={locale}
             mode="studio"
-            initialBrief={generated.brief}
+            initialBrief={
+              generated.brief.conversationText || (!userTexts.length && !selectedQuickDetails.length)
+                ? generated.brief
+                : {
+                    ...generated.brief,
+                    conversationText: [userTexts.join('\n'), ...selectedQuickDetails]
+                      .filter(Boolean)
+                      .join('\n')
+                      .slice(0, 1600),
+                  }
+            }
             initialDetailNotes={generated.detailNotes ?? null}
             sketchId={generated.sketchId}
             assetId={generated.assetId}

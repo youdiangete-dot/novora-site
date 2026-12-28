@@ -674,3 +674,176 @@ test('8. Full 14-case real business order stress matrix & EN punctuation cleanli
   assert.equal(/[\u4e00-\u9fff、（）「」]/.test(enPkg.handoffText), false, `Found CJK/fullwidth punctuation in EN handoff: ${enPkg.handoffText}`);
   assert.ok(enPkg.handoffText.includes('[Auto-Craft]'));
 });
+
+test('9. 24-scenario GPT audit — revisions, negations, child-preserving delegation, verbatim handoff & persistence', () => {
+  const validateRoundTrip = (state) => {
+    const snap = buildCadPrecheckSnapshot(state);
+    const receipt = computeCadReceiptFingerprint(snap);
+    const res = validateCadPrecheckPayload({ cadSpec: snap, cadReceipt: receipt });
+    assert.equal(res.ok, true, `Server validation failed: ${res.ok ? '' : res.error}`);
+    return { snap, receipt };
+  };
+
+  // 1. Cross bracelet: hidden box + diamond-set clasp + cross accent requirement preserved
+  const s1 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'bracelet',
+        storySummary: '十字架手鍊，隱藏式盒扣，鑲鑽扣面，十字架配石由設計師配',
+      },
+    }),
+  );
+  assert.equal(s1.clasp, 'hidden_box');
+  assert.equal(s1.claspStones, 'set');
+  assert.equal(s1.confirmedFields.claspStones, 'sketch');
+  assert.ok(s1.preservedSketchRequirements.some((r) => r.includes('十字架') && r.includes('配石')));
+  validateRoundTrip(s1);
+
+  // 2. Cross pendant: order-agnostic 0275 chain + delegateAllPendingCraft delegates stoneConfig (stoneSource: null) while PRESERVING 0.5ct & lobster clasp!
+  const s2 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'pendant',
+        storySummary: '十字吊墜，0275 細鏈，0.5ct，龍蝦扣',
+      },
+    }),
+  );
+  assert.equal(s2.customChainSpec, '0275 鏈');
+  assert.equal(s2.clasp, 'lobster');
+  assert.equal(resolveActiveStoneMetrics(s2).ct, 0.5);
+  assert.equal(s2.delegated.stoneConfig, true, 'stoneConfig must stay delegated when origin/layout was unspecified');
+  const r2 = validateRoundTrip(s2);
+  assert.equal(r2.snap.stoneSource, null, 'Must NOT fake-lock lab_diamond when stoneConfig is delegated');
+  assert.equal(r2.snap.hasStones, true);
+  assert.equal(r2.snap.stoneCt, 0.5);
+  assert.equal(r2.snap.clasp, 'lobster');
+  assert.equal(r2.snap.customChainSpec, '0275 鏈');
+
+  // Also test "鏈號 0275" order variant
+  const s2b = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'pendant', storySummary: '十字架吊墜，鏈號 0275，龍蝦扣' },
+  });
+  assert.equal(s2b.customChainSpec, '0275 鏈');
+
+  // 3. 6-prong stud earrings: exact wording "耳迫外採、底尖與鑲口底齊平"
+  const s3 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'earring',
+        storySummary: '六爪耳釘，耳迫外採、底尖與鑲口底齊平',
+      },
+    }),
+  );
+  assert.equal(s3.setting, '6prong');
+  assert.equal(s3.earBack, 'external_sourced');
+  assert.ok(s3.preservedSketchRequirements.some((r) => r.includes('底尖與鑲口底齊平')));
+  const r3 = validateRoundTrip(s3);
+  const pkg3 = buildJewelerHandoffPackage({
+    snapshot: r3.snap,
+    receipt: r3.receipt,
+    locale: 'zh-TW',
+    originalSketchContext: {
+      storySummary: '六爪耳釘，耳迫外採、底尖與鑲口底齊平',
+    },
+  });
+  assert.ok(pkg3.handoffText.includes('底尖與鑲口底齊平'));
+
+  // 4. Multi-turn revision & negation: 2ct halo 18K white engraving A&B -> 1ct, cancel halo, 14K rose, cancel engraving
+  const s4 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '想要 2ct 圍鑲 18K白金戒指，內圈刻字 A&B',
+        conversationText: '想要 2ct 圍鑲 18K白金戒指，內圈刻字 A&B\n把 2ct 改成 1ct，取消圍鑲，改 14K玫瑰金，取消刻字',
+      },
+    }),
+  );
+  assert.equal(resolveActiveStoneMetrics(s4).ct, 1.0, 'Latest 1ct must override old 2ct');
+  assert.equal(s4.stoneLogic, 'solitaire', 'Cancelled halo must downgrade to solitaire');
+  assert.equal(s4.accentStyle, 'none');
+  assert.equal(s4.metal, '14k_rose');
+  assert.equal(s4.engravingMode, 'none');
+  assert.equal(s4.engravingText, '');
+  validateRoundTrip(s4);
+
+  // 5. Single-sentence inline revisions: "原本六爪改四爪，港圍12改港圍20，橢圓改圓形"
+  const s5 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '原本六爪改四爪，港圍12改港圍20，橢圓改圓形',
+      },
+    }),
+  );
+  assert.equal(s5.setting, '4prong');
+  assert.equal(RING_SIZES[s5.ringSizeIdx].hk, 20);
+  assert.equal(s5.cut, 'round');
+  validateRoundTrip(s5);
+
+  // 6. Novel custom jeweler requirement preserved verbatim in both preservedSketchRequirements & handoff Section ①/④
+  const novelText = '戒托內側需預留 0.8mm 透氣鏤空，不可碰觸指節';
+  const s6 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '極簡素雅女戒',
+        conversationText: novelText,
+      },
+    }),
+  );
+  assert.ok(s6.preservedSketchRequirements.some((r) => r.includes('透氣鏤空')));
+  const r6 = validateRoundTrip(s6);
+  const pkg6 = buildJewelerHandoffPackage({
+    snapshot: r6.snap,
+    receipt: r6.receipt,
+    locale: 'zh-TW',
+    originalSketchContext: { conversationText: novelText },
+  });
+  assert.ok(pkg6.handoffText.includes('原始對話全文'));
+  assert.ok(pkg6.handoffText.includes(novelText));
+
+  // 7. Delegated stoneConfig with preserved 10ct on 1.5mm band STILL triggers thin-band blocking conflict & 1-click resolution
+  const s7 = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '10ct，極細 1.5mm 戒臂',
+      },
+    }),
+  );
+  assert.equal(s7.delegated.stoneConfig, true);
+  assert.equal(resolveActiveStoneMetrics(s7).ct, 10);
+  const i7 = computeCadPrecheckIssues(s7);
+  assert.ok(i7.blocking.some((b) => b.includes('1.5–1.8 mm')), `Expected slim band conflict, got: ${i7.blocking.join(' | ')}`);
+  assert.ok(i7.resolutions.length >= 1);
+  const snap7 = buildCadPrecheckSnapshot(s7);
+  assert.equal(validateCadPrecheckPayload({ cadSpec: snap7, cadReceipt: computeCadReceiptFingerprint(snap7) }).ok, false);
+  const s7Fixed = { ...s7, ...i7.resolutions[0].patch };
+  assert.equal(computeCadPrecheckIssues(s7Fixed).blocking.length, 0);
+  validateRoundTrip(s7Fixed);
+
+  // 8. Route persistence invariant & refinementNote propagation
+  const routeSrc = readFileSync(path.join(repoRoot, 'app/api/studio-inquiry/route.ts'), 'utf8');
+  assert.ok(routeSrc.includes('(validatedCad && !persisted)'));
+  assert.ok(routeSrc.includes('conversationText:'));
+
+  const pipeSrc = readFileSync(path.join(repoRoot, 'lib/studio/sketch-pipeline.ts'), 'utf8');
+  assert.ok(pipeSrc.includes('mergedConversationText'));
+  assert.ok(pipeSrc.includes('refinementNote'));
+});
