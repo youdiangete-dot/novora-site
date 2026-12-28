@@ -846,4 +846,69 @@ test('9. 24-scenario GPT audit — revisions, negations, child-preserving delega
   const pipeSrc = readFileSync(path.join(repoRoot, 'lib/studio/sketch-pipeline.ts'), 'utf8');
   assert.ok(pipeSrc.includes('mergedConversationText'));
   assert.ok(pipeSrc.includes('refinementNote'));
+
+  // 9. Adversarial edge cases: engraving pivot revisions, explicit yellow gold override, numeric prongs, EN & Simplified revisions
+  const advEng1 = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '內圈刻字 L&M', conversationText: '現在改成刻 J&K' },
+  });
+  assert.equal(advEng1.engravingText, 'J&K');
+
+  const advEng2 = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '內圈刻字 L&M', conversationText: '換成刻字「永恆」' },
+  });
+  assert.equal(advEng2.engravingText, '永恆');
+
+  const advMetal = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '14K白金戒指', conversationText: '不要白金，要 18K 黃金' },
+  });
+  assert.equal(advMetal.metal, '18k_yellow');
+
+  const advProng = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '6爪 1ct 戒指', conversationText: '不要 6爪，改 4爪' },
+  });
+  assert.equal(advProng.setting, '4prong');
+
+  const advEn = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'en',
+      mode: 'studio',
+      brief: {
+        category: 'ring',
+        storySummary: '18K rose gold 2ct halo ring',
+        conversationText: 'switch from 2ct halo to 1ct solitaire, 4-prong, US 7, engrave "Forever"',
+      },
+    }),
+  );
+  assert.equal(advEn.metal, '18k_rose');
+  assert.equal(resolveActiveStoneMetrics(advEn).ct, 1);
+  assert.equal(advEn.stoneLogic, 'solitaire');
+  assert.equal(advEn.setting, '4prong');
+  assert.equal(RING_SIZES[advEn.ringSizeIdx].us, 7);
+  assert.equal(advEn.engravingText, 'Forever');
+  validateRoundTrip(advEn);
+
+  const advSimpRing = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'ring', storySummary: '2ct 围镶戒指', conversationText: '把2ct改成1ct，取消围镶，港围20' },
+  });
+  assert.equal(resolveActiveStoneMetrics(advSimpRing).ct, 1);
+  assert.equal(advSimpRing.stoneLogic, 'solitaire');
+  assert.equal(RING_SIZES[advSimpRing.ringSizeIdx].hk, 20);
+
+  const advSimpEar = createDefaultCadPrecheckState({
+    locale: 'zh-TW',
+    mode: 'studio',
+    brief: { category: 'earring', storySummary: '2ct 六爪耳钉，耳迫外采，底尖与镶口底齐平' },
+  });
+  assert.equal(advSimpEar.earBack, 'external_sourced');
+  assert.ok(advSimpEar.preservedSketchRequirements.some((r) => r.includes('齐平') || r.includes('齊平')));
 });
