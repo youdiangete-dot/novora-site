@@ -284,6 +284,11 @@ test('5. Route security invariants, SQL migration RPC & zero Simplified Chinese 
   assert.ok(sql.includes('novora_cad_payment_attempts'));
   assert.ok(sql.includes('novora_cad_settle_payment'));
 
+  const cadOrdersSrc = readFileSync(path.join(repoRoot, 'lib/studio/cad-orders.ts'), 'utf8');
+  assert.ok(cadOrdersSrc.includes('SUPABASE_STORAGE_BUCKET_AI_SKETCHES'));
+  assert.ok(cadOrdersSrc.includes("'novora-ai-sketches'"));
+  assert.equal(cadOrdersSrc.includes("select('storage_path, mime_type')"), false);
+
   const simplifiedTokens = ['定制', '绘制', '联系', '确认', '免费', '账号', '订单', '邮箱', '备份', '下载', '付款页', '审核', '退款中'];
   for (const rel of ['components/MemberCadOrders.tsx', 'app/admin/cad-orders/AdminCadOrdersClient.tsx', 'lib/studio/cad-orders.ts']) {
     const src = readFileSync(path.join(repoRoot, rel), 'utf8');
