@@ -912,3 +912,66 @@ test('9. 24-scenario GPT audit — revisions, negations, child-preserving delega
   assert.equal(advSimpEar.earBack, 'external_sourced');
   assert.ok(advSimpEar.preservedSketchRequirements.some((r) => r.includes('齐平') || r.includes('齊平')));
 });
+
+test('10. Stage 2 modeler sign-off block & ownership-verified PNG attachment in studio-inquiry', () => {
+  // zh-TW with stones includes measured stone L x W x Depth, earring check, and weight line
+  const earState = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: { category: 'earring', storySummary: '2ct 六爪耳釘，耳迫外採，底尖與鑲口底齊平' },
+    }),
+  );
+  const earSnap = buildCadPrecheckSnapshot(earState);
+  const earPkg = buildJewelerHandoffPackage({
+    snapshot: earSnap,
+    receipt: computeCadReceiptFingerprint(earSnap),
+    locale: 'zh-TW',
+  });
+  assert.ok(earPkg.handoffText.includes('[起版師 Stage 2 回填欄（噴蠟前確認）]'));
+  assert.ok(earPkg.handoffText.includes('實石實測尺寸'));
+  assert.ok(earPkg.handoffText.includes('外採耳迫實物核對'));
+  assert.ok(earPkg.handoffText.includes('預估金重與結構報價'));
+
+  // Plain metal omits measured stone line cleanly
+  const plainRing = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'zh-TW',
+      mode: 'studio',
+      brief: { category: 'ring', storySummary: '素圈婚戒，18K玫瑰金，港圍14' },
+    }),
+  );
+  const plainSnap = buildCadPrecheckSnapshot(plainRing);
+  const plainPkg = buildJewelerHandoffPackage({
+    snapshot: plainSnap,
+    receipt: computeCadReceiptFingerprint(plainSnap),
+    locale: 'zh-TW',
+  });
+  assert.equal(plainPkg.handoffText.includes('實石實測尺寸'), false);
+  assert.ok(plainPkg.handoffText.includes('戒臂寬度與最小壁厚確認'));
+  assert.ok(plainPkg.handoffText.includes('預估金重與結構報價'));
+
+  // EN locale stays strictly free of CJK characters & fullwidth punctuation
+  const enPend = delegateAllPendingCraft(
+    createDefaultCadPrecheckState({
+      locale: 'en',
+      mode: 'studio',
+      brief: { category: 'pendant', storySummary: '18K yellow gold 0.5ct pendant, 0275 chain' },
+    }),
+  );
+  const enSnap = buildCadPrecheckSnapshot(enPend);
+  const enPkg = buildJewelerHandoffPackage({
+    snapshot: enSnap,
+    receipt: computeCadReceiptFingerprint(enSnap),
+    locale: 'en',
+  });
+  assert.ok(enPkg.handoffText.includes('[Stage 2 Modeler Sign-Off (Before Wax Print)]'));
+  assert.ok(enPkg.handoffText.includes('Bail clearance & chain code check'));
+  assert.equal(/[\u4e00-\u9fff、（）「」]/.test(enPkg.handoffText), false, `Found CJK/fullwidth in EN Stage 2 handoff: ${enPkg.handoffText}`);
+
+  // Route enforces ownership-verified attachment & returns sketchAttached
+  const routeSrc = readFileSync(path.join(repoRoot, 'app/api/studio-inquiry/route.ts'), 'utf8');
+  assert.ok(routeSrc.includes('readStudioAssetBytes({ assetId, memberId: member.id })'));
+  assert.ok(routeSrc.includes('attachments: [emailAttachment]'));
+  assert.ok(routeSrc.includes('sketchAttached:'));
+});

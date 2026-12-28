@@ -7,7 +7,7 @@ import {
 } from '../../../lib/studio/cad-precheck';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
-import { readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
+import { readStudioAssetBytes, readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
 
 export const runtime = 'nodejs';
 
@@ -129,8 +129,26 @@ export async function POST(request: NextRequest) {
 
   let emailStatus: 'sent' | 'local_recorded' = 'local_recorded';
   let resendMessageId: string | null = null;
+  let emailAttachment: { filename: string; content: string } | null = null;
 
   if (resendKey && emailFrom && studioInbox) {
+    // Strictly ownership-verified: never attach an asset unless it belongs to the authenticated member.
+    if (assetId && member) {
+      try {
+        const owned = await readStudioAssetBytes({ assetId, memberId: member.id });
+        if (owned && owned.bytes.length > 0 && owned.bytes.length <= 8 * 1024 * 1024) {
+          const ext = owned.mimeType === 'image/jpeg' ? 'jpg' : owned.mimeType === 'image/webp' ? 'webp' : 'png';
+          const safeRef = (validatedCad?.receipt ?? sketchId ?? assetId.slice(0, 8)).replace(/[^A-Za-z0-9_-]+/g, '') || 'sketch';
+          emailAttachment = {
+            filename: `NOVORA-${safeRef}-sketch.${ext}`,
+            content: Buffer.from(owned.bytes).toString('base64'),
+          };
+        }
+      } catch {
+        // Storage read failure must not block inquiry delivery or DB persistence.
+        emailAttachment = null;
+      }
+    }
     try {
       const subject = validatedCad
         ? (locale === 'zh-TW'
@@ -143,6 +161,7 @@ export async function POST(request: NextRequest) {
         validatedCad ? `CAD Receipt: ${validatedCad.receipt}` : null,
         sketchId ? `Sketch ID: ${sketchId}` : null,
         assetId ? `Asset ID: ${assetId}` : null,
+        emailAttachment ? `Attached Sketch File: ${emailAttachment.filename}` : null,
         `Piece Title: ${title}`,
         `Client Email: ${clientEmail}`,
         clientName ? `Client Name: ${clientName}` : null,
@@ -164,6 +183,7 @@ export async function POST(request: NextRequest) {
           reply_to: clientEmail || emailReplyTo,
           subject,
           text,
+          ...(emailAttachment ? { attachments: [emailAttachment] } : {}),
         }),
         signal: AbortSignal.timeout(12_000),
       });
@@ -218,7 +238,13 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json(
-    { inquiry, persisted, studioEmail: NOVORA_STUDIO_EMAIL, mailtoUrl },
+    {
+      inquiry,
+      persisted,
+      sketchAttached: Boolean(emailAttachment && emailStatus === 'sent'),
+      studioEmail: NOVORA_STUDIO_EMAIL,
+      mailtoUrl,
+    },
     { status: 201, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }

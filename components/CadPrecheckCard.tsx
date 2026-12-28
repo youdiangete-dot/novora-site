@@ -81,6 +81,7 @@ type SubmitSuccess = {
   inquiryId: string;
   receipt: string;
   emailStatus: 'sent' | 'local_recorded';
+  sketchAttached?: boolean;
   studioEmail: string;
   mailtoUrl: string;
 };
@@ -351,6 +352,7 @@ export default function CadPrecheckCard({
         error?: string;
         mailtoUrl?: string;
         studioEmail?: string;
+        sketchAttached?: boolean;
         inquiry?: { inquiryId?: string; emailStatus?: 'sent' | 'local_recorded' };
       } | null;
       if (!res.ok || !json?.inquiry?.inquiryId) {
@@ -368,6 +370,7 @@ export default function CadPrecheckCard({
         inquiryId: json.inquiry.inquiryId,
         receipt: lockedReceipt,
         emailStatus: json.inquiry.emailStatus === 'sent' ? 'sent' : 'local_recorded',
+        sketchAttached: Boolean(json.sketchAttached),
         studioEmail: json.studioEmail || NOVORA_STUDIO_EMAIL,
         mailtoUrl:
           json.mailtoUrl ||
@@ -1501,6 +1504,9 @@ export default function CadPrecheckCard({
                       {submitDone.emailStatus === 'sent'
                         ? t(`已將完整起版交接清單 ${submitDone.receipt}（諮詢編號 ${submitDone.inquiryId}）送達工作室信箱 ${submitDone.studioEmail}。`, `Complete CAD handoff ${submitDone.receipt} (Ref ${submitDone.inquiryId}) sent to ${submitDone.studioEmail}.`)
                         : t(`已記錄交接清單 ${submitDone.receipt}（諮詢編號 ${submitDone.inquiryId}）。也可點擊下方開啟郵件程式一併寄送至 ${submitDone.studioEmail}。`, `CAD handoff ${submitDone.receipt} (Ref ${submitDone.inquiryId}) recorded. You may also email ${submitDone.studioEmail} below.`)}
+                      {submitDone.sketchAttached
+                        ? t(' 已自動附帶高清手繪原稿 PNG 附件。', ' High-resolution sketch PNG attached automatically.')
+                        : null}
                     </div>
                     <div className={styles.rowFlex}>
                       <a href={submitDone.mailtoUrl} className={styles.btnOutline}>{t('開啟郵件程式備份寄出', 'Open Email Backup')} →</a>
