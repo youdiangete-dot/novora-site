@@ -60,6 +60,12 @@ export async function POST(request: NextRequest) {
         { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
       );
     }
+    if (body.locale !== undefined && body.locale !== cadCheck.spec.locale) {
+      return NextResponse.json(
+        { error: 'Locale mismatch between inquiry request and CAD specification.', code: 'INVALID_CAD_SPEC' },
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     validatedCad = { spec: cadCheck.spec, receipt: cadCheck.receipt };
   }
 

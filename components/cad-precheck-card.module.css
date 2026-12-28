@@ -1140,3 +1140,83 @@
   gap: 0.6rem;
   align-items: center;
 }
+
+.pendingBadge {
+  font-size: 0.7rem;
+  color: var(--nv-warn);
+  border: 1px solid rgba(140, 61, 45, 0.35);
+  background: rgba(248, 240, 236, 0.75);
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+}
+
+.confirmedBadge {
+  font-size: 0.7rem;
+  color: var(--nv-green);
+  border: 1px solid rgba(34, 60, 50, 0.25);
+  background: rgba(243, 247, 244, 0.85);
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+}
+
+.customCutBox {
+  border: 1px dashed var(--nv-rule-strong);
+  background: rgba(255, 254, 251, 0.78);
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.customSizeGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.inlineHexSvg {
+  width: 78px;
+  height: 78px;
+  display: block;
+}
+
+.ledgerPendingBox {
+  border: 1px dashed rgba(140, 61, 45, 0.42);
+  background: rgba(248, 240, 236, 0.55);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.ledgerColTitlePending {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--nv-warn);
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgba(140, 61, 45, 0.25);
+}
+
+.pendingChipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  color: var(--nv-warn);
+}
+
+.pendingPill {
+  border: 1px solid rgba(140, 61, 45, 0.3);
+  background: #fffefb;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+}
+
+.handOverlaySvg {
+  position: absolute;
+  height: auto;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 1.5px 2px rgba(44, 40, 34, 0.32));
+  pointer-events: none;
+  transition: width 0.16s ease;
+}

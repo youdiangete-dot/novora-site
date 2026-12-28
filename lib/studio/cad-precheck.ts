@@ -1,5 +1,5 @@
 import { getStudioPricing } from './pricing';
-import type { SketchBriefForGuard } from './sketch-guardrails';
+import type { LocalizedDetailCard, SketchBriefForGuard } from './sketch-guardrails';
 import type { StudioLocale } from './style-archetypes';
 
 export type CadCategory = 'ring' | 'pendant' | 'bracelet' | 'earring' | 'custom';
@@ -8,6 +8,7 @@ export type CadMetalId =
   | '18k_yellow'
   | '14k_white'
   | '18k_white'
+  | '14k_rose'
   | '18k_rose'
   | 'pt950'
   | 's925';
@@ -25,7 +26,8 @@ export type CadCutId =
   | 'pear'
   | 'emerald'
   | 'radiant'
-  | 'cushion';
+  | 'cushion'
+  | 'custom_cut';
 export type CadSettingId =
   | '4prong'
   | '6prong'
@@ -39,7 +41,7 @@ export type CadPearlTypeId = 'akoya' | 'south_sea_gold' | 'tahitian' | 'freshwat
 export type CadPearlShapeId = 'round' | 'drop' | 'baroque' | 'button';
 export type CadPearlMountId = 'peg_cup' | 'cradle' | 'bezel_collar' | 'full_drill';
 export type CadBandId = 'flat' | 'dome' | 'comfort' | 'knife' | 'split';
-export type CadBandWidth = '1.5-1.8mm' | '2.0-2.5mm' | '3.0-5.0mm' | '6mm+';
+export type CadBandWidth = '1.5-1.8mm' | '2.0-2.5mm' | '3.0-5.0mm' | '6.0-8.0mm' | '8.0mm+';
 export type CadHeightId = 'low' | 'mid' | 'high';
 export type CadRingStacking = 'solo' | 'flush';
 export type CadPendantSize = '8mm' | '15mm' | '22mm+';
@@ -93,6 +95,34 @@ export type CadDelegateKey =
   | 'customBack'
   | 'engraving';
 
+export type CadSlotKey =
+  | 'category'
+  | 'metal'
+  | 'finish'
+  | 'stoneConfig'
+  | 'cut'
+  | 'stoneSize'
+  | 'setting'
+  | 'pearlShape'
+  | 'pearlSize'
+  | 'pearlMount'
+  | 'ringSize'
+  | 'band'
+  | 'height'
+  | 'pendantDims'
+  | 'bail'
+  | 'chain'
+  | 'clasp'
+  | 'wrist'
+  | 'claspStones'
+  | 'earConfig'
+  | 'earBack'
+  | 'customDims'
+  | 'customBack'
+  | 'engraving';
+
+export type CadConfirmSource = 'user' | 'sketch';
+
 export type CadOptionItem<T extends string = string> = {
   id: T;
   img: string;
@@ -123,7 +153,11 @@ export type CadPrecheckState = {
   lineRows: CadLineRows;
   lineCoverage: CadLineCoverage;
   cut: CadCutId;
+  customCutName: string;
+  stoneSizeMode: 'preset' | 'custom';
   stoneScaleIdx: number;
+  customStoneCt: string;
+  customStoneMm: string;
   setting: CadSettingId;
   pearlType: CadPearlTypeId;
   pearlShape: CadPearlShapeId;
@@ -159,11 +193,14 @@ export type CadPrecheckState = {
   engravingFont: CadEngravingFont;
   productionConcernNote: string;
   delegated: Partial<Record<CadDelegateKey, boolean>>;
+  confirmedFields: Partial<Record<CadSlotKey, CadConfirmSource>>;
 };
 
 export type CadSpecRow = {
+  slotKey: CadSlotKey;
   label: string;
   value: string;
+  source?: CadConfirmSource;
 };
 
 export type CadPrecheckIssues = {
@@ -172,25 +209,57 @@ export type CadPrecheckIssues = {
 };
 
 export type CadPrecheckSnapshot = {
-  specVersion: 'cad_precheck_snapshot_v1';
+  specVersion: 'cad_precheck_snapshot_v2';
   locale: StudioLocale;
   currency: 'TWD' | 'USD';
   cadFee: string;
   cadCreditNote: string;
   category: CadCategory;
-  metalPurity: string;
+  delegatedKeys: CadDelegateKey[];
+  metalId: CadMetalId | null;
+  metalPurity: '14K' | '18K' | 'PT950' | 'S925' | null;
+  finish: CadFinishId | null;
   disallowedLowKaratBlocked: readonly ['9K', '10K'];
+  hasStones: boolean;
   stoneSource: CadStoneSource | 'none';
   stoneLogic: CadStoneLogic | null;
   accentStyle: CadAccentStyle | null;
   lineRows: CadLineRows | null;
   lineCoverage: CadLineCoverage | null;
+  cut: CadCutId | null;
+  customCutName: string | null;
+  stoneCt: number | null;
+  stoneMm: number | null;
   setting: CadSettingId | null;
+  pearlType: CadPearlTypeId | null;
+  pearlShape: CadPearlShapeId | null;
+  pearlMm: number | null;
   pearlMount: CadPearlMountId | null;
+  ringSizeHk: number | null;
+  band: CadBandId | null;
+  bandWidth: CadBandWidth | null;
+  height: CadHeightId | null;
+  ringStacking: CadRingStacking | null;
+  pendantSize: CadPendantSize | null;
+  pendantOrient: CadPendantOrient | null;
+  bail: CadBailId | null;
+  chainIncluded: boolean | null;
+  chain: CadChainId | null;
   chainThickness: CadChainThickness | null;
+  chainLen: CadChainLen | null;
+  braceletStyle: CadBraceletStyle | null;
+  wristCm: number | null;
+  wristFitAdd: number | null;
+  bangleInnerMm: number | null;
+  bangleShape: CadBangleShape | null;
   clasp: CadClaspId | null;
   claspStones: CadClaspStones | null;
-  engravingMode: CadEngravingMode;
+  earPair: CadEarPair | null;
+  earSizeMm: CadEarSize | null;
+  earBack: CadEarBackId | null;
+  customDim: string | null;
+  customBack: CadCustomBackId | null;
+  engravingMode: CadEngravingMode | null;
   engravingPos: string | null;
   engravingFont: CadEngravingFont | null;
   engravingText: string | null;
@@ -218,6 +287,7 @@ export const CUT_ASPECTS: Record<CadCutId, number> = {
   emerald: 1.35,
   radiant: 1.317,
   cushion: 1.074,
+  custom_cut: 1.155,
 };
 
 export const CUT_WIDTH_FACTORS: Record<CadCutId, number> = {
@@ -229,6 +299,7 @@ export const CUT_WIDTH_FACTORS: Record<CadCutId, number> = {
   radiant: 0.78,
   pear: 0.78,
   marquise: 0.62,
+  custom_cut: 0.92,
 };
 
 export const PEARL_WIDTH_FACTORS: Record<CadPearlShapeId, number> = {
@@ -246,13 +317,30 @@ export const CAD_HERO_PLATES: Record<CadCategory, string> = {
   custom: '/novora/sketchbook/plate-12-modern-bold-geometric-pendant.jpg',
 };
 
-// Map logical tile keys to physical WebP filenames in public/novora/cad-atelier/
+export const SPECIALTY_CUT_PRESETS: readonly { zh: string; en: string }[] = [
+  { zh: '苯環切割（六角形）', en: 'Benzene / Hexagon Cut' },
+  { zh: '風箏切割', en: 'Kite Cut' },
+  { zh: '盾形切割', en: 'Shield Cut' },
+  { zh: '阿斯切', en: 'Asscher Cut' },
+  { zh: '長梯方', en: 'Baguette' },
+  { zh: '心形切割', en: 'Heart Cut' },
+];
+
+export const BAND_WIDTH_OPTIONS: readonly CadBandWidth[] = [
+  '1.5-1.8mm',
+  '2.0-2.5mm',
+  '3.0-5.0mm',
+  '6.0-8.0mm',
+  '8.0mm+',
+];
+
 export function getCadTileUrl(imgKey: string): string {
   const filename = imgKey === 'chain_tennis' ? 'clasp_hidden' : imgKey;
   return `${CAD_ATELIER_BASE}/${filename}.webp`;
 }
 
 export function getCutOverlayUrl(cut: CadCutId): string {
+  if (cut === 'custom_cut') return `${CAD_ATELIER_BASE}/cut_emerald_ov.webp`;
   return `${CAD_ATELIER_BASE}/cut_${cut}_ov.webp`;
 }
 
@@ -260,7 +348,12 @@ export function getPearlOverlayUrl(shape: CadPearlShapeId): string {
   return `${CAD_ATELIER_BASE}/pearl_${shape}_ov.webp`;
 }
 
-export const POINTED_CUTS: ReadonlySet<CadCutId> = new Set(['pear', 'marquise', 'princess']);
+export const POINTED_OR_CUSTOM_CUTS: ReadonlySet<CadCutId> = new Set([
+  'pear',
+  'marquise',
+  'princess',
+  'custom_cut',
+]);
 export const BRACELET_CLASP_IDS: ReadonlySet<CadClaspId> = new Set([
   'hidden_box',
   'lobster',
@@ -272,6 +365,7 @@ export const BANGLE_CLOSURE_IDS: ReadonlySet<CadClaspId> = new Set(['hinge', 'op
 export const GOLD_WARM_METALS: ReadonlySet<CadMetalId> = new Set([
   '14k_yellow',
   '18k_yellow',
+  '14k_rose',
   '18k_rose',
 ]);
 
@@ -298,12 +392,17 @@ export const RING_SIZES = [
 ] as const;
 
 export const STONE_SCALES = [
+  { ct: '0.10', mm: 3.0, zh: '精細排鑽', en: 'Fine melee' },
+  { ct: '0.20', mm: 3.8, zh: '細緻排鑽／小單石', en: 'Petite solitaire / line' },
   { ct: '0.30', mm: 4.3, zh: '日常微光', en: 'Whisper sparkle' },
   { ct: '0.50', mm: 5.1, zh: '經典耐看', en: 'Quiet classic' },
   { ct: '0.70', mm: 5.7, zh: '優雅平衡', en: 'Graceful balance' },
   { ct: '1.00', mm: 6.5, zh: '主石黃金比', en: 'Atelier signature' },
   { ct: '1.50', mm: 7.3, zh: '醒目焦點', en: 'Luminous statement' },
   { ct: '2.00', mm: 8.1, zh: '奢華視覺', en: 'Grand solitaire' },
+  { ct: '3.00', mm: 9.3, zh: '典藏焦點', en: 'Collector solitaire' },
+  { ct: '5.00', mm: 11.1, zh: '高珠氣場', en: 'High-jewelry statement' },
+  { ct: '10.00', mm: 14.0, zh: '殿堂級主石', en: 'Grand collector piece' },
 ] as const;
 
 export const PEARL_TYPES: readonly { id: CadPearlTypeId; zh: string; en: string }[] = [
@@ -340,6 +439,7 @@ export const METALS: readonly CadMetalOption[] = [
   { id: '18k_yellow', zh: '18K 黃金', en: '18K Yellow Gold', noteZh: '含金量高 · 色澤醇厚', noteEn: 'Richer 75% pure gold glow', swatch: 'linear-gradient(135deg,#f2d384,#bf8f32)' },
   { id: '14k_white', zh: '14K 白金', en: '14K White Gold', noteZh: '冷冽俐落 · 耐刮易護', noteEn: 'Crisp modern bright white', swatch: 'linear-gradient(135deg,#f3f4f5,#c9cccf)' },
   { id: '18k_white', zh: '18K 白金', en: '18K White Gold', noteZh: '高珠常用 · 冷白基底', noteEn: 'Fine atelier white gold', swatch: 'linear-gradient(135deg,#f8f9fa,#cfd3d6)' },
+  { id: '14k_rose', zh: '14K 玫瑰金', en: '14K Rose Gold', noteZh: '日常耐磨 · 柔和粉金', noteEn: 'Durable soft blush gold', swatch: 'linear-gradient(135deg,#f3d4c4,#cf957e)' },
   { id: '18k_rose', zh: '18K 玫瑰金', en: '18K Rose Gold', noteZh: '柔和襯膚 · 復古浪漫', noteEn: 'Soft blush romantic hue', swatch: 'linear-gradient(135deg,#f0cbb8,#c78c74)' },
   { id: 'pt950', zh: 'PT950 鉑金', en: 'PT950 Platinum', noteZh: '天然純白 · 永不褪色', noteEn: 'Naturally white heirloom', swatch: 'linear-gradient(135deg,#e5e7ea,#b0b5ba)' },
   { id: 's925', zh: 'S925 純銀', en: 'S925 Sterling Silver', noteZh: '適合重工雕花暗銀', noteEn: 'Carved & oxidized silver', swatch: 'linear-gradient(135deg,#d9dbde,#95989c)' },
@@ -363,16 +463,17 @@ export const CUTS: readonly CadOptionItem<CadCutId>[] = [
   { id: 'emerald', img: 'cut_emerald', zh: '祖母綠切', en: 'Emerald Step', tipZh: '階梯冰感 · 高級冷靜', tipEn: 'Hall-of-mirrors poise' },
   { id: 'radiant', img: 'cut_radiant', zh: '雷迪恩切', en: 'Radiant', tipZh: '方中帶閃 · 不怕撞角', tipEn: 'Cropped corners, bright fire' },
   { id: 'cushion', img: 'cut_cushion', zh: '枕形', en: 'Cushion', tipZh: '圓潤復古 · 溫柔澎感', tipEn: 'Soft pillowy vintage glow' },
+  { id: 'custom_cut', img: 'cut_custom', zh: '特殊／苯環切割', en: 'Specialty / Benzene Cut', tipZh: '苯環六角・風箏・盾形・自訂', tipEn: 'Hexagon, kite, shield or bespoke' },
 ];
 
 export const SETTINGS: readonly CadOptionItem<CadSettingId>[] = [
   { id: '4prong', img: 'set_4prong', zh: '經典四爪', en: '4-Prong Basket', tipZh: '進光最多 · 輕盈通透', tipEn: 'Airy open gallery light' },
   { id: '6prong', img: 'set_6prong', zh: '經典六爪', en: '6-Prong Crown', tipZh: '圓潤皇冠 · 最為穩固', tipEn: 'Classic secure round crown' },
-  { id: 'vprong', img: 'set_vprong', zh: 'V 爪護尖', en: 'V-Prong / Claw', tipZh: '限水滴・馬眼・公主方', tipEn: 'Pointed cuts only' },
+  { id: 'vprong', img: 'set_vprong', zh: 'V 爪護尖', en: 'V-Prong / Claw', tipZh: '限尖角／特殊切割', tipEn: 'Pointed & specialty cuts' },
   { id: 'bezel_full', img: 'set_bezel_full', zh: '全包鑲', en: 'Full Bezel', tipZh: '最為穩固 · 絕不勾毛衣', tipEn: 'Zero snag, sleek security' },
   { id: 'bezel_half', img: 'set_bezel_half', zh: '半包鑲', en: 'Half Bezel', tipZh: '現代留白 · 側面通透', tipEn: 'Open sides, clean frame' },
   { id: 'channel', img: 'set_channel', zh: '軌道夾鑲', en: 'Channel Set', tipZh: '邊緣平整 · 排鑽俐落', tipEn: 'Flush smooth stone ribbon' },
-  { id: 'pave', img: 'set_pave', zh: '微釘密鑲', en: 'Micro-Pavé', tipZh: '細密鋪滿 · 流光溢彩', tipEn: 'Velvet continuous sparkle' },
+  { id: 'pave', img: 'set_pave', zh: '微釘密鑲', en: 'Micro-Pavé', tipZh: '限 ≤ 0.20 ct（≤ 3.8 mm）', tipEn: 'Max 0.20 ct (≤ 3.8 mm)' },
   { id: 'hidden_halo', img: 'set_hidden_halo', zh: '隱藏光環', en: 'Hidden Halo', tipZh: '戒指專屬 · 側面碎鑽', tipEn: 'Ring gallery sparkle' },
 ];
 
@@ -434,9 +535,66 @@ export const CUSTOM_BACKS: readonly CadOptionItem<CadCustomBackId>[] = [
 
 const VALID_CATEGORIES: ReadonlySet<string> = new Set(['ring', 'pendant', 'bracelet', 'earring', 'custom']);
 const VALID_PURITIES: ReadonlySet<string> = new Set(['14K', '18K', 'PT950', 'S925']);
+const VALID_DELEGATE_KEYS: ReadonlySet<string> = new Set([
+  'metal',
+  'finish',
+  'cut',
+  'stoneSize',
+  'setting',
+  'pearlShape',
+  'pearlSize',
+  'pearlMount',
+  'ringSize',
+  'band',
+  'height',
+  'bail',
+  'chain',
+  'clasp',
+  'wrist',
+  'earBack',
+  'customBack',
+  'engraving',
+]);
 const RECEIPT_PATTERN = /^CAD-[A-Z0-9]{8}$/;
 
+const BAND_MAX_MM: Record<CadBandWidth, number> = {
+  '1.5-1.8mm': 1.8,
+  '2.0-2.5mm': 2.5,
+  '3.0-5.0mm': 5.0,
+  '6.0-8.0mm': 8.0,
+  '8.0mm+': 16.0,
+};
+
 const t = (locale: StudioLocale, zh: string, en: string) => (locale === 'zh-TW' ? zh : en);
+
+export function resolveActiveStoneMetrics(
+  state: Pick<
+    CadPrecheckState,
+    'stoneSizeMode' | 'stoneScaleIdx' | 'customStoneCt' | 'customStoneMm'
+  >,
+): { ct: number | null; mm: number | null; valid: boolean } {
+  if (state.stoneSizeMode === 'preset') {
+    const preset = STONE_SCALES[state.stoneScaleIdx] ?? STONE_SCALES[5];
+    return { ct: Number(preset.ct), mm: preset.mm, valid: true };
+  }
+  const rawCt = state.customStoneCt.trim();
+  const rawMm = state.customStoneMm.trim();
+  const parsedCt = rawCt === '' ? NaN : Number(rawCt);
+  const parsedMm = rawMm === '' ? NaN : Number(rawMm);
+
+  const hasCt = Number.isFinite(parsedCt) && parsedCt > 0;
+  const hasMm = Number.isFinite(parsedMm) && parsedMm > 0;
+  if (!hasCt && !hasMm) return { ct: null, mm: null, valid: false };
+
+  const ct = hasCt ? Math.round(parsedCt * 100) / 100 : null;
+  const mm = hasMm
+    ? Math.round(parsedMm * 10) / 10
+    : Math.round(6.5 * Math.cbrt(parsedCt) * 10) / 10;
+
+  if (ct !== null && (ct < 0.05 || ct > 20.0)) return { ct, mm, valid: false };
+  if (mm < 1.0 || mm > 25.0) return { ct, mm, valid: false };
+  return { ct, mm, valid: true };
+}
 
 export function getAllowedSettings(
   state: Pick<CadPrecheckState, 'stoneLogic' | 'category' | 'cut'>,
@@ -451,7 +609,7 @@ export function getAllowedSettings(
   return SETTINGS.filter((s) => {
     if (s.id === 'channel' || s.id === 'pave') return false;
     if (s.id === 'hidden_halo' && state.category !== 'ring') return false;
-    if (s.id === 'vprong' && !POINTED_CUTS.has(state.cut)) return false;
+    if (s.id === 'vprong' && !POINTED_OR_CUSTOM_CUTS.has(state.cut)) return false;
     return true;
   });
 }
@@ -502,12 +660,44 @@ export function getEngravingPosOptions(
   return [['back', t(locale, '背面平滑處', 'Flat rear surface')]];
 }
 
+export function getRequiredSlotKeys(
+  state: Pick<
+    CadPrecheckState,
+    'category' | 'hasStones' | 'stoneSource' | 'chainIncluded' | 'braceletStyle'
+  >,
+): CadSlotKey[] {
+  const slots: CadSlotKey[] = ['category', 'metal', 'finish', 'stoneConfig'];
+  if (state.hasStones) {
+    if (state.stoneSource === 'pearl') {
+      slots.push('pearlShape', 'pearlSize', 'pearlMount');
+    } else {
+      slots.push('cut', 'stoneSize', 'setting');
+    }
+  }
+  if (state.category === 'ring') {
+    slots.push('ringSize', 'band', 'height');
+  } else if (state.category === 'pendant') {
+    slots.push('pendantDims', 'bail');
+    if (state.chainIncluded) slots.push('chain', 'clasp');
+  } else if (state.category === 'bracelet') {
+    slots.push('wrist', 'clasp');
+    if (state.braceletStyle !== 'bangle') slots.push('claspStones');
+  } else if (state.category === 'earring') {
+    slots.push('earConfig', 'earBack');
+  } else {
+    slots.push('customDims', 'customBack');
+  }
+  slots.push('engraving');
+  return slots;
+}
+
 export function sanitizeCadPrecheckState(input: CadPrecheckState): CadPrecheckState {
   const next: CadPrecheckState = {
     ...input,
     delegated: { ...input.delegated },
+    confirmedFields: { ...input.confirmedFields },
   };
-  if (next.setting === 'vprong' && !POINTED_CUTS.has(next.cut)) {
+  if (next.setting === 'vprong' && !POINTED_OR_CUSTOM_CUTS.has(next.cut)) {
     next.setting = '4prong';
   }
   const allowedSettings = getAllowedSettings(next);
@@ -538,91 +728,316 @@ export function sanitizeCadPrecheckState(input: CadPrecheckState): CadPrecheckSt
   return next;
 }
 
+export function confirmAllDisplayedDefaults(input: CadPrecheckState): CadPrecheckState {
+  const next: CadPrecheckState = {
+    ...input,
+    delegated: { ...input.delegated },
+    confirmedFields: { ...input.confirmedFields },
+  };
+  for (const key of getRequiredSlotKeys(next)) {
+    const isDelegated =
+      key in next.delegated && Boolean(next.delegated[key as CadDelegateKey]);
+    if (!isDelegated && !next.confirmedFields[key]) {
+      next.confirmedFields[key] = 'user';
+    }
+  }
+  return next;
+}
+
 export function createDefaultCadPrecheckState(opts?: {
   locale?: StudioLocale;
   brief?: SketchBriefForGuard | null;
+  detailNotes?: LocalizedDetailCard | null;
+  mode?: 'studio' | 'standalone';
 }): CadPrecheckState {
   const locale: StudioLocale = opts?.locale === 'en' ? 'en' : 'zh-TW';
   const brief = opts?.brief ?? null;
+  const detailNotes = opts?.detailNotes ?? null;
+  const isStudioMode = opts?.mode === 'studio' || Boolean(brief);
+
+  const detailText = [
+    ...(detailNotes?.items ?? []).map((i) => `${i.label}: ${i.value}`),
+    ...(detailNotes?.callouts ?? []),
+  ].join(' ');
   const hay = [
     brief?.title,
     brief?.storySummary,
     brief?.visualElements,
     brief?.visualPromptEn,
     brief?.conversationText,
+    detailText,
   ]
     .filter(Boolean)
     .join(' ');
   const low = hay.toLowerCase();
 
+  const confirmedFields: Partial<Record<CadSlotKey, CadConfirmSource>> = {};
+
   let category: CadCategory = 'ring';
   if (brief?.category && VALID_CATEGORIES.has(brief.category)) {
     category = brief.category;
+    if (isStudioMode) confirmedFields.category = 'sketch';
   }
 
   // Strictly only 14K / 18K / PT950 / S925 (never 9K / 10K)
   let metal: CadMetalId = '14k_yellow';
-  if (brief?.tone === 'rose_gold' || /玫瑰金|rose\s*gold/i.test(hay)) {
-    metal = '18k_rose';
-  } else if (/\bpt\s*950\b|鉑金|platinum/i.test(hay)) {
+  const has14k = /\b14k\b/i.test(hay);
+  const has18k = /\b18k\b/i.test(hay);
+  if (/玫瑰金|rose\s*gold/i.test(hay) || brief?.tone === 'rose_gold') {
+    if (has14k && !has18k) {
+      metal = '14k_rose';
+    } else {
+      metal = '18k_rose';
+    }
+    if (isStudioMode) confirmedFields.metal = 'sketch';
+  } else if (/\bpt\s*950\b|鉑金|铂金|platinum/i.test(hay)) {
     metal = 'pt950';
-  } else if (/\bs?925\b|純銀|sterling\s*silver/i.test(hay)) {
+    if (isStudioMode) confirmedFields.metal = 'sketch';
+  } else if (/\bs?925\b|純銀|纯银|sterling\s*silver/i.test(hay)) {
     metal = 's925';
-  } else if (brief?.tone === 'cool_white' || /白金|white\s*gold/i.test(hay)) {
-    metal = /\b18k\b/i.test(hay) ? '18k_white' : '14k_white';
-  } else if (/\b18k\b/i.test(hay)) {
-    metal = '18k_yellow';
+    if (isStudioMode) confirmedFields.metal = 'sketch';
+  } else if (/白金|white\s*gold/i.test(hay) || brief?.tone === 'cool_white') {
+    metal = has18k ? '18k_white' : '14k_white';
+    if (isStudioMode) confirmedFields.metal = 'sketch';
+  } else if (/黃金|黄金|yellow\s*gold/i.test(hay) || has14k || has18k) {
+    metal = has18k ? '18k_yellow' : '14k_yellow';
+    if (isStudioMode) confirmedFields.metal = 'sketch';
   }
 
+  let finish: CadFinishId = 'mirror';
+  if (/暗銀|暗银|做舊|做旧|氧化|黑銠|黑铑|oxidiz|antique|gothic|廢土|废土/i.test(hay)) {
+    finish = 'oxidized';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  } else if (/拉絲|拉丝|satin|brushed/i.test(hay)) {
+    finish = 'satin';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  } else if (/磨砂|霧面|雾面|matte|frosted/i.test(hay)) {
+    finish = 'matte';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  } else if (/錘紋|锤纹|hammered/i.test(hay)) {
+    finish = 'hammered';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  } else if (/雙色|双色|two[\s-]*tone/i.test(hay)) {
+    finish = 'twotone';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  } else if (/鏡面|镜面|mirror\s*polish/i.test(hay)) {
+    finish = 'mirror';
+    if (isStudioMode) confirmedFields.finish = 'sketch';
+  }
+
+  let hasStones = true;
+  if (/素金|無鑲石|无镶石|無鑽|无钻|plain\s*metal|no\s*stones/i.test(hay)) {
+    hasStones = false;
+    if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+  }
+
+  // Strip emerald-cut phrases BEFORE checking emerald gemstone origin!
+  const hayNoCut = hay.replace(
+    /祖母綠切(?:割|工)?|祖母绿切(?:割|工)?|emerald[\s-]*(?:cut|step)/gi,
+    ' ',
+  );
+  const mentionsDiamond = /鑽石|钻石|培育鑽|培育钻|天然鑽|天然钻|\bdiamonds?\b/i.test(hay);
+  const explicitEmeraldGem = /祖母綠(?:主石|寶石|宝石|彩寶|彩宝)|emerald\s*(?:gem|stone|center)/i.test(
+    hayNoCut,
+  );
+
   let stoneSource: CadStoneSource = 'lab_diamond';
-  if (/珍珠|akoya|南洋|大溪地|pearl/i.test(hay)) {
-    stoneSource = 'pearl';
-  } else if (/藍寶石|sapphire/i.test(hay)) {
-    stoneSource = 'sapphire';
-  } else if (/祖母綠|emerald(?!\s*cut)/i.test(hay)) {
-    stoneSource = 'emerald';
-  } else if (/天然鑽|natural\s*diamond/i.test(hay)) {
-    stoneSource = 'natural_diamond';
+  if (hasStones) {
+    if (/珍珠|akoya|南洋|大溪地|pearl/i.test(hayNoCut)) {
+      stoneSource = 'pearl';
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    } else if (/藍寶石|蓝宝石|sapphire/i.test(hayNoCut)) {
+      stoneSource = 'sapphire';
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    } else if (explicitEmeraldGem || (!mentionsDiamond && /祖母綠|祖母绿|\bemerald\b/i.test(hayNoCut))) {
+      stoneSource = 'emerald';
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    } else if (/天然鑽|天然钻|natural\s*diamond/i.test(hayNoCut)) {
+      stoneSource = 'natural_diamond';
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    } else if (/培育鑽|培育钻|lab[\s-]*grown|lab[\s-]*diamond|\bdiamonds?\b/i.test(hayNoCut)) {
+      stoneSource = 'lab_diamond';
+      if (isStudioMode) confirmedFields.stoneConfig = 'sketch';
+    }
   }
 
   let braceletStyle: CadBraceletStyle = 'tennis';
   if (/手鐲|手镯|bangle|cuff/i.test(hay)) {
     braceletStyle = 'bangle';
-  } else if (/鍊條|鏈條|link|motif|十字|藤蔓/i.test(hay)) {
+  } else if (/鍊條|鏈條|链条|link|motif|十字|藤蔓/i.test(hay)) {
     braceletStyle = 'link';
   }
 
   let stoneLogic: CadStoneLogic = 'solitaire';
-  if (/網球|排鑽|滿鑽|滿鑲|eternity|tennis|continuous\s*line/i.test(low)) {
+  if (
+    /網球|网球|排鑽|排钻|滿鑽|满钻|滿鑲|满镶|半圈|雙排|双排|兩排|两排|eternity|tennis|continuous\s*line|double[\s-]*row|half[\s-]*(?:band|eternity)/i.test(
+      low,
+    )
+  ) {
     stoneLogic = 'continuous_line';
-  } else if (/光環|圍鑲|配鑽|三石|halo|accent|trilogy|side\s*stone/i.test(low)) {
+    if (isStudioMode && hasStones) confirmedFields.stoneConfig = 'sketch';
+  } else if (/光環|光环|圍鑲|围镶|配鑽|配钻|三石|halo|accent|trilogy|side\s*stone/i.test(low)) {
     stoneLogic = 'center_plus_accent';
+    if (isStudioMode && hasStones) confirmedFields.stoneConfig = 'sketch';
+  } else if (/單主石|单主石|單石|单石|solitaire/i.test(low)) {
+    stoneLogic = 'solitaire';
+    if (isStudioMode && hasStones) confirmedFields.stoneConfig = 'sketch';
+  }
+
+  let lineRows: CadLineRows = 'single';
+  if (/雙排|双排|兩排|两排|double[\s-]*row|two[\s-]*row/i.test(hay)) {
+    lineRows = 'double';
+  } else if (/單排|单排|single[\s-]*row/i.test(hay)) {
+    lineRows = 'single';
+  }
+
+  let lineCoverage: CadLineCoverage = 'full';
+  if (/半圈|半鑲|半镶|half[\s-]*(?:band|eternity|circle)/i.test(hay)) {
+    lineCoverage = 'half';
+  } else if (/全圈|滿圈|满圈|full[\s-]*(?:band|eternity|circle)/i.test(hay)) {
+    lineCoverage = 'full';
+  }
+
+  let cut: CadCutId = 'round';
+  let customCutName = '';
+  if (hasStones && stoneSource !== 'pearl') {
+    if (/苯環|苯环|六角|六邊形|六边形|benzene|hexagon/i.test(hay)) {
+      cut = 'custom_cut';
+      customCutName = locale === 'zh-TW' ? '苯環切割（六角形）' : 'Benzene / Hexagon Cut';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/風箏切|风筝切|\bkite\s*cut\b/i.test(hay)) {
+      cut = 'custom_cut';
+      customCutName = locale === 'zh-TW' ? '風箏切割' : 'Kite Cut';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/盾形切|盾形|\bshield\s*cut\b/i.test(hay)) {
+      cut = 'custom_cut';
+      customCutName = locale === 'zh-TW' ? '盾形切割' : 'Shield Cut';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/祖母綠切|祖母绿切|emerald[\s-]*(?:cut|step)/i.test(hay)) {
+      cut = 'emerald';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/馬眼|马眼|marquise/i.test(hay)) {
+      cut = 'marquise';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/水滴|梨形|\bpear\b|teardrop/i.test(hay)) {
+      cut = 'pear';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/橢圓|椭圆|\boval\b/i.test(hay)) {
+      cut = 'oval';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/公主方|princess/i.test(hay)) {
+      cut = 'princess';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/雷迪恩|radiant/i.test(hay)) {
+      cut = 'radiant';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/枕形|cushion/i.test(hay)) {
+      cut = 'cushion';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    } else if (/圓形明亮|圆形明亮|round\s*brilliant/i.test(hay)) {
+      cut = 'round';
+      if (isStudioMode) confirmedFields.cut = 'sketch';
+    }
+  }
+
+  let stoneSizeMode: 'preset' | 'custom' = 'preset';
+  let stoneScaleIdx = 5; // 1.00 ct default displayed value (NOT auto-confirmed!)
+  let customStoneCt = '';
+  let customStoneMm = '';
+  if (hasStones && stoneSource !== 'pearl') {
+    const ctMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:ct|克拉|卡拉)/i);
+    const fenMatch = !ctMatch ? hay.match(/(\d+(?:\.\d+)?)\s*分/) : null;
+    let parsedCt: number | null = null;
+    if (ctMatch) parsedCt = Number(ctMatch[1]);
+    else if (fenMatch) parsedCt = Number(fenMatch[1]) / 100;
+
+    if (parsedCt !== null && Number.isFinite(parsedCt) && parsedCt >= 0.05 && parsedCt <= 20) {
+      const presetIdx = STONE_SCALES.findIndex(
+        (p) => Math.abs(Number(p.ct) - parsedCt!) < 0.005,
+      );
+      if (presetIdx >= 0) {
+        stoneScaleIdx = presetIdx;
+        stoneSizeMode = 'preset';
+      } else {
+        stoneSizeMode = 'custom';
+        customStoneCt = String(Math.round(parsedCt * 100) / 100);
+        customStoneMm = String(Math.round(6.5 * Math.cbrt(parsedCt) * 10) / 10);
+      }
+      if (isStudioMode) confirmedFields.stoneSize = 'sketch';
+    }
+  }
+
+  let setting: CadSettingId = category === 'ring' && stoneLogic !== 'continuous_line' ? 'hidden_halo' : '4prong';
+  let explicitSetting = false;
+  if (hasStones && stoneSource !== 'pearl') {
+    if (/微鑲|微镶|微釘|微钉|密鑲|密镶|pav[eé]/i.test(hay)) {
+      setting = 'pave';
+      explicitSetting = true;
+    } else if (/軌道|轨道|夾鑲|夹镶|channel/i.test(hay)) {
+      setting = 'channel';
+      explicitSetting = true;
+    } else if (/全包|包鑲|包镶|full\s*bezel/i.test(hay)) {
+      setting = 'bezel_full';
+      explicitSetting = true;
+    } else if (/半包|half\s*bezel/i.test(hay)) {
+      setting = 'bezel_half';
+      explicitSetting = true;
+    } else if (/v[\s-]*爪|v[\s-]*prong/i.test(hay)) {
+      setting = 'vprong';
+      explicitSetting = true;
+    } else if (/六爪|6[\s-]*prong/i.test(hay)) {
+      setting = '6prong';
+      explicitSetting = true;
+    } else if (/四爪|4[\s-]*prong/i.test(hay)) {
+      setting = '4prong';
+      explicitSetting = true;
+    } else if (/隱藏光環|隐藏光环|hidden\s*halo/i.test(hay)) {
+      setting = 'hidden_halo';
+      explicitSetting = true;
+    }
+    if (explicitSetting && isStudioMode) confirmedFields.setting = 'sketch';
+  }
+
+  let bandWidth: CadBandWidth = '2.0-2.5mm';
+  const bwMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:[-–~到至]\s*(\d+(?:\.\d+)?))?\s*mm\s*(?:寬|宽|戒臂|band)/i);
+  if (bwMatch) {
+    const val = Number(bwMatch[2] ?? bwMatch[1]);
+    if (val <= 1.8) bandWidth = '1.5-1.8mm';
+    else if (val <= 2.5) bandWidth = '2.0-2.5mm';
+    else if (val <= 5.0) bandWidth = '3.0-5.0mm';
+    else if (val <= 8.0) bandWidth = '6.0-8.0mm';
+    else bandWidth = '8.0mm+';
+    if (isStudioMode) confirmedFields.band = 'sketch';
   }
 
   const draft: CadPrecheckState = {
     locale,
     category,
     metal,
-    finish: /暗銀|做舊|氧化|黑銠|oxidiz|vintage|gothic|廢土/i.test(hay) ? 'oxidized' : 'mirror',
-    hasStones: true,
+    finish,
+    hasStones,
     stoneSource,
     stoneLogic,
-    accentStyle: /光環|圍鑲|halo/i.test(low)
+    accentStyle: /光環|光环|圍鑲|围镶|halo/i.test(low)
       ? 'halo'
       : /三石|trilogy/i.test(low)
         ? 'trilogy'
         : 'shoulder_pave',
-    lineRows: 'single',
-    lineCoverage: 'full',
-    cut: 'round',
-    stoneScaleIdx: 3,
-    setting: category === 'ring' ? 'hidden_halo' : '4prong',
+    lineRows,
+    lineCoverage,
+    cut,
+    customCutName,
+    stoneSizeMode,
+    stoneScaleIdx,
+    customStoneCt,
+    customStoneMm,
+    setting,
     pearlType: 'akoya',
     pearlShape: 'round',
     pearlMmIdx: 1,
     pearlMount: 'peg_cup',
     band: 'comfort',
-    bandWidth: '2.0-2.5mm',
+    bandWidth,
     ringSizeIdx: 2,
     height: 'mid',
     ringStacking: 'solo',
@@ -658,18 +1073,215 @@ export function createDefaultCadPrecheckState(opts?: {
     engravingFont: 'serif',
     productionConcernNote: '',
     delegated: {},
+    confirmedFields,
   };
 
+  // Preserve explicitly parsed sketch conflicts (e.g. double-row 1ct + pave + 2-2.5mm)
+  // so craft guardrails surface them loudly instead of silently rewriting customer intent.
+  if (explicitSetting) return draft;
   return sanitizeCadPrecheckState(draft);
 }
 
-export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIssues {
-  const { locale } = state;
+function evaluateCraftIssuesFromFields(params: {
+  locale: StudioLocale;
+  category: CadCategory;
+  metal: CadMetalId | null;
+  finish: CadFinishId | null;
+  hasStones: boolean;
+  stoneSource: CadStoneSource | 'none';
+  stoneLogic: CadStoneLogic | null;
+  lineRows: CadLineRows | null;
+  cut: CadCutId | null;
+  customCutName: string | null;
+  stoneCt: number | null;
+  stoneMm: number | null;
+  stoneSizeValid: boolean;
+  setting: CadSettingId | null;
+  pearlMount: CadPearlMountId | null;
+  band: CadBandId | null;
+  bandWidth: CadBandWidth | null;
+  height: CadHeightId | null;
+  ringStacking: CadRingStacking | null;
+  braceletStyle: CadBraceletStyle | null;
+  clasp: CadClaspId | null;
+  claspStones: CadClaspStones | null;
+  engravingMode: CadEngravingMode | null;
+  engravingText: string | null;
+  delegated: Partial<Record<CadDelegateKey, boolean>>;
+}): CadPrecheckIssues {
+  const { locale, delegated } = params;
   const blocking: string[] = [];
   const advisories: string[] = [];
 
-  if (state.category === 'bracelet') {
-    if (state.braceletStyle === 'tennis' && state.clasp === 'none') {
+  if (params.hasStones && params.stoneSource !== 'pearl' && params.stoneSource !== 'none') {
+    if (params.cut === 'custom_cut' && !delegated.cut && !(params.customCutName ?? '').trim()) {
+      blocking.push(
+        t(
+          locale,
+          '已選「特殊／苯環切割」，請點選預設名稱或填寫具體切割形狀。',
+          'Please pick or enter the specialty cut name (e.g. Benzene / Hexagon Cut).',
+        ),
+      );
+    }
+
+    if (!delegated.stoneSize && !params.stoneSizeValid) {
+      blocking.push(
+        t(
+          locale,
+          '主石尺寸超出可接受範圍（需介於 0.05–20.00 ct 或 1.0–25.0 mm）。',
+          'Stone size must be within 0.05–20.00 ct or 1.0–25.0 mm.',
+        ),
+      );
+    }
+
+    if (
+      params.setting === 'vprong' &&
+      !delegated.setting &&
+      !delegated.cut &&
+      params.cut !== null &&
+      !POINTED_OR_CUSTOM_CUTS.has(params.cut)
+    ) {
+      blocking.push(
+        t(
+          locale,
+          'V 爪護尖僅適用於水滴、馬眼、公主方或特殊切割，請改選四爪／六爪／包鑲。',
+          'V-prong applies only to pear, marquise, princess, or specialty cuts.',
+        ),
+      );
+    }
+
+    if (
+      params.setting === 'hidden_halo' &&
+      !delegated.setting &&
+      params.category !== 'ring'
+    ) {
+      blocking.push(
+        t(
+          locale,
+          '隱藏光環僅適用於戒指結構，請改選其他鑲嵌方式。',
+          'Hidden halo is only available for rings.',
+        ),
+      );
+    }
+
+    if (!delegated.setting && params.setting !== null && params.stoneLogic !== null) {
+      if (params.stoneLogic === 'continuous_line') {
+        if (!['4prong', 'bezel_full', 'channel', 'pave'].includes(params.setting)) {
+          blocking.push(
+            t(
+              locale,
+              '排鑽／連續滿鑲僅支援四爪、全包鑲、軌道夾鑲或微釘密鑲。',
+              'Continuous line layouts only support 4-prong, full bezel, channel, or micro-pavé.',
+            ),
+          );
+        }
+      } else if (params.setting === 'channel' || params.setting === 'pave') {
+        blocking.push(
+          t(
+            locale,
+            '軌道夾鑲／微釘密鑲僅適用於「排鑽／連續滿鑲」佈局。',
+            'Channel and micro-pavé settings apply only to continuous line layouts.',
+          ),
+        );
+      }
+    }
+
+    // Hard physical rule 1: Micro-pavé max stone size
+    if (
+      params.setting === 'pave' &&
+      !delegated.setting &&
+      !delegated.stoneSize &&
+      params.stoneMm !== null &&
+      params.stoneMm > 3.8
+    ) {
+      blocking.push(
+        t(
+          locale,
+          `物理工藝衝突：微釘密鑲無法安全固定直徑 ${params.stoneMm.toFixed(1)} mm（約 ${params.stoneCt?.toFixed(2) ?? '?'} ct）之寶石；微釘密鑲上限為 0.20 ct（≤ 3.8 mm），請縮小單石或改用四爪／軌道夾鑲。`,
+          `Physical conflict: Micro-pavé cannot safely hold a ${params.stoneMm.toFixed(1)} mm stone (${params.stoneCt?.toFixed(2) ?? '?'} ct). Max for micro-pavé is 0.20 ct (≤ 3.8 mm).`,
+        ),
+      );
+    }
+
+    // Hard physical rule 2: Continuous-line ring band-width overflow
+    if (
+      params.category === 'ring' &&
+      params.stoneLogic === 'continuous_line' &&
+      !delegated.band &&
+      !delegated.stoneSize &&
+      params.bandWidth !== null &&
+      params.stoneMm !== null
+    ) {
+      const bandMax = BAND_MAX_MM[params.bandWidth];
+      const requiredMin =
+        params.lineRows === 'double'
+          ? params.stoneMm * 2 + 1.2
+          : params.stoneMm + (params.setting === 'channel' || params.setting === 'bezel_full' ? 1.0 : 0.4);
+      if (requiredMin > bandMax + 0.4) {
+        blocking.push(
+          t(
+            locale,
+            `物理尺寸衝突：${params.lineRows === 'double' ? '雙排' : '單排'} ${params.stoneCt !== null ? `${params.stoneCt.toFixed(2)} ct` : ''}（${params.stoneMm.toFixed(1)} mm）至少需要 ${requiredMin.toFixed(1)} mm 戒寬，無法容納於 ${params.bandWidth} 戒臂。請加寬戒臂或縮小單石尺寸。`,
+            `Physical conflict: ${params.lineRows === 'double' ? 'Double-row' : 'Single-row'} ${params.stoneMm.toFixed(1)} mm stones require at least ${requiredMin.toFixed(1)} mm band width, exceeding ${params.bandWidth}.`,
+          ),
+        );
+      }
+    }
+
+    // Hard physical rule 3: Oversized solitaire on slim band
+    if (
+      params.category === 'ring' &&
+      !delegated.band &&
+      !delegated.stoneSize &&
+      params.bandWidth !== null &&
+      params.stoneMm !== null
+    ) {
+      if (params.bandWidth === '1.5-1.8mm' && params.stoneMm >= 9.3) {
+        blocking.push(
+          t(
+            locale,
+            `結構強度不足：1.5–1.8 mm 超細戒臂無法安全承托 ${params.stoneMm.toFixed(1)} mm（≥ 3.0 ct）大型主石，請至少加寬至 2.0–2.5 mm 以上。`,
+            `Unsafe structure: A 1.5–1.8 mm slim band cannot safely carry a ${params.stoneMm.toFixed(1)} mm (≥ 3.0 ct) center stone.`,
+          ),
+        );
+      } else if (params.bandWidth === '1.5-1.8mm' && params.stoneMm >= 7.3) {
+        advisories.push(
+          t(
+            locale,
+            '結構建議：1.5–1.8 mm 超細戒臂承托 1.5ct 以上主石強度偏低，建議升級至 2.0–2.5 mm 以上戒臂。',
+            'Strength note: A 1.5–1.8 mm slim band is delicate for 1.5ct+ stones — 2.0–2.5 mm or wider is recommended.',
+          ),
+        );
+      } else if (params.bandWidth === '2.0-2.5mm' && params.stoneMm >= 11.0) {
+        advisories.push(
+          t(
+            locale,
+            '結構建議：5.0 ct 以上殿堂級主石建議搭配 3.0–5.0 mm 以上厚實戒臂與皇冠高托，避免佩戴歪斜。',
+            'Strength note: For 5.0 ct+ center stones, a 3.0–5.0 mm+ band and cathedral gallery are recommended for balance.',
+          ),
+        );
+      }
+    }
+  }
+
+  if (
+    params.hasStones &&
+    params.stoneSource === 'pearl' &&
+    params.pearlMount === 'full_drill' &&
+    !delegated.pearlMount &&
+    (params.category === 'ring' || params.category === 'earring')
+  ) {
+    blocking.push(
+      t(
+        locale,
+        '戒指／耳飾不支援「通孔貫穿滑動」珠托，請改選珠針托盤、爪托或半包托。',
+        'Full-drilled pass-through pearl mountings are not supported for rings or earrings.',
+      ),
+    );
+  }
+
+  if (params.category === 'bracelet') {
+    if (params.braceletStyle === 'tennis' && params.clasp === 'none') {
       blocking.push(
         t(
           locale,
@@ -678,18 +1290,59 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
         ),
       );
     }
-    if (state.clasp === 'none' && state.claspStones === 'set') {
+    if (params.clasp === 'none' && params.claspStones === 'set') {
       blocking.push(
         t(
           locale,
-          '已選「無扣件」，請將「扣面鑲鑽」改為「不適用」。',
+          '已選「無扣件」，不可選擇「正面連續鑲鑽扣面」。',
           'Cannot select stone-set clasp when "Closed Bangle" is chosen.',
+        ),
+      );
+    }
+    if (params.braceletStyle === 'bangle' && params.claspStones === 'set') {
+      blocking.push(
+        t(
+          locale,
+          '雕塑手鐲不適用「扣面鑲鑽」選項。',
+          'Bangle closures do not support stone-set bracelet clasps.',
+        ),
+      );
+    }
+    if (
+      params.braceletStyle === 'bangle' &&
+      !delegated.clasp &&
+      params.clasp !== null &&
+      !BANGLE_CLOSURE_IDS.has(params.clasp)
+    ) {
+      blocking.push(
+        t(
+          locale,
+          '雕塑手鐲僅適用手鐲彈簧鉸鏈、半開口 C 形鐲或閉口圈。',
+          'Bangles only support hinged, open C-cuff, or closed bangle closures.',
+        ),
+      );
+    }
+    if (
+      (params.braceletStyle === 'tennis' || params.braceletStyle === 'link') &&
+      !delegated.clasp &&
+      params.clasp !== null &&
+      !BRACELET_CLASP_IDS.has(params.clasp)
+    ) {
+      blocking.push(
+        t(
+          locale,
+          '網球／鍊條手鍊僅適用五款可開合手鍊扣件。',
+          'Tennis and link bracelets only support standard bracelet clasps.',
         ),
       );
     }
   }
 
-  if (state.engravingMode === 'custom' && !state.delegated.engraving && !state.engravingText.trim()) {
+  if (
+    params.engravingMode === 'custom' &&
+    !delegated.engraving &&
+    !(params.engravingText ?? '').trim()
+  ) {
     blocking.push(
       t(
         locale,
@@ -700,10 +1353,11 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
   }
 
   if (
-    !state.delegated.finish &&
-    !state.delegated.metal &&
-    state.finish === 'oxidized' &&
-    GOLD_WARM_METALS.has(state.metal)
+    !delegated.finish &&
+    !delegated.metal &&
+    params.finish === 'oxidized' &&
+    params.metal !== null &&
+    GOLD_WARM_METALS.has(params.metal)
   ) {
     advisories.push(
       t(
@@ -714,8 +1368,8 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
     );
   }
 
-  if (state.category === 'ring') {
-    if (!state.delegated.height && state.ringStacking === 'flush' && state.height === 'low') {
+  if (params.category === 'ring') {
+    if (!delegated.height && params.ringStacking === 'flush' && params.height === 'low') {
       advisories.push(
         t(
           locale,
@@ -724,29 +1378,12 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
         ),
       );
     }
-    if (!state.delegated.band && state.ringStacking === 'flush' && state.band === 'split') {
+    if (!delegated.band && params.ringStacking === 'flush' && params.band === 'split') {
       advisories.push(
         t(
           locale,
           '提醒：分叉碎鑽臂較難與直臂婚戒完全貼合，可能需要搭配微弧形副戒。',
           'Note: A split shank rarely stacks completely flush with a straight band; a contoured band may be needed.',
-        ),
-      );
-    }
-    const scale = STONE_SCALES[state.stoneScaleIdx] ?? STONE_SCALES[3];
-    if (
-      state.hasStones &&
-      state.stoneSource !== 'pearl' &&
-      !state.delegated.band &&
-      !state.delegated.stoneSize &&
-      state.bandWidth === '1.5-1.8mm' &&
-      scale.mm >= 7.3
-    ) {
-      advisories.push(
-        t(
-          locale,
-          '結構建議：1.5–1.8 mm 超細戒臂承托 1.5ct 以上主石強度偏低，建議升級至 2.0–2.5 mm 以上戒臂。',
-          'Strength note: A 1.5–1.8 mm slim band is delicate for 1.5ct+ stones — 2.0–2.5 mm or wider is recommended.',
         ),
       );
     }
@@ -758,18 +1395,38 @@ export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIs
 export function buildCadPrecheckSummary(state: CadPrecheckState): {
   confirmed: CadSpecRow[];
   delegated: CadSpecRow[];
+  pending: CadSpecRow[];
 } {
   const { locale } = state;
   const confirmed: CadSpecRow[] = [];
   const delegated: CadSpecRow[] = [];
-  const add = (label: string, val: string, delKey?: CadDelegateKey) => {
+  const pending: CadSpecRow[] = [];
+
+  const add = (
+    slotKey: CadSlotKey,
+    label: string,
+    val: string,
+    delKey?: CadDelegateKey,
+  ) => {
     if (delKey && state.delegated[delKey]) {
       delegated.push({
+        slotKey,
         label,
         value: t(locale, '委託工作室建議（出 CAD 前確認）', 'Studio recommendation pending review'),
       });
+    } else if (state.confirmedFields[slotKey]) {
+      confirmed.push({
+        slotKey,
+        label,
+        value: val,
+        source: state.confirmedFields[slotKey],
+      });
     } else {
-      confirmed.push({ label, value: val });
+      pending.push({
+        slotKey,
+        label,
+        value: val,
+      });
     }
   };
 
@@ -780,27 +1437,27 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
     earring: t(locale, '耳飾', 'Earrings'),
     custom: t(locale, '客製異形件', 'Custom Piece'),
   };
-  add(t(locale, '飾品品類', 'Piece Type'), catNames[state.category]);
+  add('category', t(locale, '飾品品類', 'Piece Type'), catNames[state.category]);
 
   const mObj = METALS.find((m) => m.id === state.metal) ?? METALS[0];
-  add(t(locale, '貴金屬純度', 'Metal & Purity'), t(locale, mObj.zh, mObj.en), 'metal');
+  add('metal', t(locale, '貴金屬純度', 'Metal & Purity'), t(locale, mObj.zh, mObj.en), 'metal');
 
   const fObj = FINISHES.find((f) => f.id === state.finish) ?? FINISHES[0];
   const finishVal =
-    state.finish === 'oxidized' && GOLD_WARM_METALS.has(state.metal)
+    state.finish === 'oxidized' && !state.delegated.metal && GOLD_WARM_METALS.has(state.metal)
       ? t(locale, '局部黑銠復古做舊', 'Local black-rhodium antique')
       : t(locale, fObj.zh, fObj.en);
-  add(t(locale, '表面肌理', 'Surface Finish'), finishVal, 'finish');
+  add('finish', t(locale, '表面肌理', 'Surface Finish'), finishVal, 'finish');
 
   if (state.hasStones && state.stoneSource === 'pearl') {
     const ptObj = PEARL_TYPES.find((p) => p.id === state.pearlType) ?? PEARL_TYPES[0];
     const psObj = PEARL_SHAPES.find((p) => p.id === state.pearlShape) ?? PEARL_SHAPES[0];
     const pm = PEARL_SCALES[state.pearlMmIdx] ?? PEARL_SCALES[1];
     const pmountObj = PEARL_MOUNTS.find((m) => m.id === state.pearlMount) ?? PEARL_MOUNTS[0];
-    add(t(locale, '珍珠品系', 'Pearl Type'), t(locale, ptObj.zh, ptObj.en));
-    add(t(locale, '珍珠形狀', 'Pearl Shape'), t(locale, psObj.zh, psObj.en), 'pearlShape');
-    add(t(locale, '珍珠直徑', 'Pearl Diameter'), `${pm.mm.toFixed(1)} mm`, 'pearlSize');
-    add(t(locale, '珠托工藝', 'Pearl Mounting'), t(locale, pmountObj.zh, pmountObj.en), 'pearlMount');
+    add('stoneConfig', t(locale, '寶石與品系', 'Pearl Origin'), `${t(locale, '珍珠', 'Pearl')} · ${t(locale, ptObj.zh, ptObj.en)}`);
+    add('pearlShape', t(locale, '珍珠形狀', 'Pearl Shape'), t(locale, psObj.zh, psObj.en), 'pearlShape');
+    add('pearlSize', t(locale, '珍珠直徑', 'Pearl Diameter'), `${pm.mm.toFixed(1)} mm`, 'pearlSize');
+    add('pearlMount', t(locale, '珠托工藝', 'Pearl Mounting'), t(locale, pmountObj.zh, pmountObj.en), 'pearlMount');
   } else if (state.hasStones) {
     const srcLabelMap: Record<Exclude<CadStoneSource, 'pearl'>, string> = {
       lab_diamond: t(locale, '培育鑽石', 'Lab-grown diamond'),
@@ -813,57 +1470,67 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
       center_plus_accent: t(locale, '主石＋配石', 'Center + Accents'),
       continuous_line: t(locale, '排鑽／連續滿鑲', 'Continuous Line'),
     };
-    const cObj = CUTS.find((c) => c.id === state.cut) ?? CUTS[0];
-    const sc = STONE_SCALES[state.stoneScaleIdx] ?? STONE_SCALES[3];
-    const isColored = state.stoneSource === 'sapphire' || state.stoneSource === 'emerald';
-    add(t(locale, '寶石來源', 'Stone Origin'), srcLabelMap[state.stoneSource]);
-    add(t(locale, '寶石佈局', 'Arrangement'), logicLabelMap[state.stoneLogic]);
+    let configDesc = `${srcLabelMap[state.stoneSource]} · ${logicLabelMap[state.stoneLogic]}`;
     if (state.stoneLogic === 'center_plus_accent') {
       const accLbl: Record<CadAccentStyle, string> = {
-        shoulder_pave: t(locale, '戒肩／兩側微鑲配鑽', 'Pavé shoulder accents'),
+        shoulder_pave: t(locale, '戒肩微鑲配鑽', 'Pavé shoulder accents'),
         halo: t(locale, '圍鑲光環碎鑽', 'Halo surround'),
-        trilogy: t(locale, '兩側對稱配石（三石）', 'Matched side stones'),
+        trilogy: t(locale, '兩側對稱配石', 'Matched side stones'),
         none: t(locale, '無配石', 'No accents'),
       };
-      add(t(locale, '配石設計', 'Accent Stones'), accLbl[state.accentStyle]);
+      configDesc += ` · ${accLbl[state.accentStyle]}`;
     } else if (state.stoneLogic === 'continuous_line') {
-      const rowLbl =
-        state.lineRows === 'double'
-          ? t(locale, '雙排', 'Double row')
-          : t(locale, '單排', 'Single row');
+      const rowLbl = state.lineRows === 'double' ? t(locale, '雙排', 'Double row') : t(locale, '單排', 'Single row');
       const covLbl =
         state.category === 'ring'
           ? state.lineCoverage === 'half'
-            ? t(locale, '・半圈', ' · Half')
-            : t(locale, '・全圈滿鑲', ' · Full')
+            ? t(locale, '／半圈', ' / Half')
+            : t(locale, '／全圈滿鑲', ' / Full')
           : '';
-      add(t(locale, '排數與覆蓋', 'Rows & Coverage'), rowLbl + covLbl);
+      configDesc += ` · ${rowLbl}${covLbl}`;
     }
-    add(t(locale, '切割形狀', 'Stone Cut'), t(locale, cObj.zh, cObj.en), 'cut');
+    add('stoneConfig', t(locale, '寶石來源與佈局', 'Stone & Layout'), configDesc);
+
+    const cObj = CUTS.find((c) => c.id === state.cut) ?? CUTS[0];
+    const cutVal =
+      state.cut === 'custom_cut'
+        ? `${t(locale, '特殊切割', 'Specialty')}${state.customCutName.trim() ? `（${state.customCutName.trim()}）` : t(locale, '（待填名稱）', ' (name pending)')}`
+        : t(locale, cObj.zh, cObj.en);
+    add('cut', t(locale, '切割形狀', 'Stone Cut'), cutVal, 'cut');
+
+    const metrics = resolveActiveStoneMetrics(state);
+    const isColored = state.stoneSource === 'sapphire' || state.stoneSource === 'emerald';
+    const sizeVal = metrics.valid
+      ? isColored
+        ? `${metrics.mm?.toFixed(1)} mm${metrics.ct !== null ? `（${t(locale, '約', 'approx.')} ${metrics.ct.toFixed(2)} ct ${t(locale, '鑽徑參考', 'eq.')}）` : ''}`
+        : `${metrics.ct !== null ? `${metrics.ct.toFixed(2)} ct` : t(locale, '自訂尺寸', 'Custom')}${metrics.mm !== null ? `（≈ ${metrics.mm.toFixed(1)} mm）` : ''}`
+      : t(locale, '待輸入有效尺寸', 'Enter valid size');
     add(
-      isColored ? t(locale, '尺寸（mm 基準）', 'Size (mm basis)') : t(locale, '寶石比例', 'Stone Scale'),
-      isColored
-        ? `${sc.mm} mm（${t(locale, '約', 'approx.')} ${sc.ct} ct ${t(locale, '鑽徑參考', 'eq.')}）`
-        : `${sc.ct} ct（≈ ${sc.mm} mm）`,
+      'stoneSize',
+      isColored ? t(locale, '尺寸（mm 基準）', 'Size (mm basis)') : t(locale, '寶石尺寸', 'Stone Size'),
+      sizeVal,
       'stoneSize',
     );
+
     const sObj = SETTINGS.find((s) => s.id === state.setting) ?? SETTINGS[0];
-    add(t(locale, '鑲口與鑲爪', 'Setting Style'), t(locale, sObj.zh, sObj.en), 'setting');
+    add('setting', t(locale, '鑲口與鑲爪', 'Setting Style'), t(locale, sObj.zh, sObj.en), 'setting');
   } else {
-    add(t(locale, '寶石配置', 'Gemstones'), t(locale, '素金無鑲石', 'Plain metal, no stones'));
+    add('stoneConfig', t(locale, '寶石配置', 'Gemstones'), t(locale, '素金無鑲石', 'Plain metal, no stones'));
   }
 
   if (state.category === 'ring') {
     const rs = RING_SIZES[state.ringSizeIdx] ?? RING_SIZES[2];
     add(
+      'ringSize',
       t(locale, '戒圍（三制式）', 'Ring Size'),
       `HK ${rs.hk} / US ${rs.us} / EU ${rs.eu}（${rs.mm} mm）`,
       'ringSize',
     );
     const bObj = BANDS.find((b) => b.id === state.band) ?? BANDS[2];
-    add(t(locale, '戒臂與寬度', 'Band Profile'), `${t(locale, bObj.zh, bObj.en)} · ${state.bandWidth}`, 'band');
+    add('band', t(locale, '戒臂與寬度', 'Band Profile'), `${t(locale, bObj.zh, bObj.en)} · ${state.bandWidth}`, 'band');
     const hObj = HEIGHTS.find((h) => h.id === state.height) ?? HEIGHTS[1];
     add(
+      'height',
       t(locale, '托高與疊戴', 'Height & Stack'),
       `${t(locale, hObj.zh, hObj.en)} · ${state.ringStacking === 'flush' ? t(locale, '無縫疊戴直臂戒', 'Flush stack') : t(locale, '單獨佩戴', 'Solo')}`,
       'height',
@@ -871,41 +1538,44 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
   } else if (state.category === 'pendant') {
     const baObj = BAILS.find((b) => b.id === state.bail) ?? BAILS[1];
     add(
+      'pendantDims',
       t(locale, '吊墜尺寸方向', 'Dimensions'),
-      `${state.pendantSize} · ${state.pendantOrient === 'vertical' ? t(locale, '直向', 'Vertical') : t(locale, '橫向', 'Horizontal')}`,
+      `${state.pendantSize} · ${state.pendantOrient === 'vertical' ? t(locale, '直向', 'Vertical') : t(locale, '橫向', 'Horizontal')} · ${state.chainIncluded ? t(locale, '含配鏈', 'With chain') : t(locale, '僅單墜飾', 'Pendant only')}`,
     );
-    add(t(locale, '穿鏈吊環', 'Pendant Bail'), t(locale, baObj.zh, baObj.en), 'bail');
+    add('bail', t(locale, '穿鏈吊環', 'Pendant Bail'), t(locale, baObj.zh, baObj.en), 'bail');
     if (state.chainIncluded) {
       const chObj = CHAINS.find((c) => c.id === state.chain) ?? CHAINS[0];
       const clObj = CLASPS.find((c) => c.id === state.clasp) ?? CLASPS[1];
       add(
+        'chain',
         t(locale, '配鏈與粗細', 'Chain & Width'),
         `${t(locale, chObj.zh, chObj.en)} · ${state.chainThickness} · ${state.chainLen}`,
         'chain',
       );
-      add(t(locale, '項鍊開關', 'Necklace Clasp'), t(locale, clObj.zh, clObj.en), 'clasp');
-    } else {
-      add(t(locale, '是否含鏈', 'Chain'), t(locale, '僅單墜飾', 'Pendant only'));
+      add('clasp', t(locale, '項鍊開關', 'Necklace Clasp'), t(locale, clObj.zh, clObj.en), 'clasp');
     }
   } else if (state.category === 'bracelet') {
     if (state.braceletStyle === 'bangle') {
       add(
+        'wrist',
         t(locale, '手鐲內徑與形狀', 'Bangle Inner Size'),
         `${state.bangleInnerMm} mm · ${state.bangleShape === 'oval' ? t(locale, '橢圓貼腕鐲', 'Oval ergonomic') : t(locale, '經典圓鐲', 'Round bangle')}`,
         'wrist',
       );
       const clObj = CLASPS.find((c) => c.id === state.clasp) ?? CLASPS[5];
-      add(t(locale, '開合方式', 'Bangle Opening'), t(locale, clObj.zh, clObj.en), 'clasp');
+      add('clasp', t(locale, '開合方式', 'Bangle Opening'), t(locale, clObj.zh, clObj.en), 'clasp');
     } else {
       const totalLen = (state.wristCm + state.wristFitAdd).toFixed(1);
       add(
+        'wrist',
         t(locale, '手圍／完成總長', 'Wrist / Length'),
         `${state.wristCm.toFixed(1)} cm → ${totalLen} cm`,
         'wrist',
       );
       const clObj = CLASPS.find((c) => c.id === state.clasp) ?? CLASPS[0];
-      add(t(locale, '開關結構', 'Closure'), t(locale, clObj.zh, clObj.en), 'clasp');
+      add('clasp', t(locale, '開關結構', 'Closure'), t(locale, clObj.zh, clObj.en), 'clasp');
       add(
+        'claspStones',
         t(locale, '扣面鑲鑽', 'Clasp Stones'),
         state.claspStones === 'set'
           ? t(locale, '正面連續鑲鑽', 'Stone-set clasp')
@@ -915,29 +1585,27 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
   } else if (state.category === 'earring') {
     const ebObj = EAR_BACKS.find((e) => e.id === state.earBack) ?? EAR_BACKS[2];
     add(
-      t(locale, '左右耳配置', 'Arrangement'),
-      state.earPair === 'matching'
-        ? t(locale, '對稱一對', 'Matching pair')
-        : state.earPair === 'asymmetric'
-          ? t(locale, '不對稱一對', 'Asymmetric')
-          : t(locale, '僅單隻', 'Single'),
+      'earConfig',
+      t(locale, '左右耳與尺寸', 'Pair & Scale'),
+      `${state.earPair === 'matching' ? t(locale, '對稱一對', 'Matching pair') : state.earPair === 'asymmetric' ? t(locale, '不對稱一對', 'Asymmetric') : t(locale, '僅單隻', 'Single')} · ${state.earSizeMm}`,
     );
-    add(t(locale, '耳針與耳迫', 'Post & Back'), t(locale, ebObj.zh, ebObj.en), 'earBack');
-    add(t(locale, '耳飾尺寸', 'Scale'), state.earSizeMm);
+    add('earBack', t(locale, '耳針與耳迫', 'Post & Back'), t(locale, ebObj.zh, ebObj.en), 'earBack');
   } else {
     const cbObj = CUSTOM_BACKS.find((b) => b.id === state.customBack) ?? CUSTOM_BACKS[0];
-    add(t(locale, '總尺寸', 'Dimensions'), state.customDim.trim() || t(locale, '待確認', 'TBD'));
-    add(t(locale, '背面固定', 'Rear Fixing'), t(locale, cbObj.zh, cbObj.en), 'customBack');
+    add('customDims', t(locale, '總尺寸', 'Dimensions'), state.customDim.trim() || t(locale, '待確認', 'TBD'));
+    add('customBack', t(locale, '背面固定', 'Rear Fixing'), t(locale, cbObj.zh, cbObj.en), 'customBack');
   }
 
   if (state.engravingMode === 'none') {
     add(
+      'engraving',
       t(locale, '實物刻字', 'Metal Engraving'),
       t(locale, '金屬無刻字（左上角抬頭非實物刻字）', 'Unengraved metal (letterhead only)'),
       'engraving',
     );
   } else if (state.engravingMode === 'brand') {
     add(
+      'engraving',
       t(locale, '實物刻字', 'Metal Engraving'),
       t(locale, '背面 180° 佩戴面加刻 NOVORA 字印', 'Inner wearing-face NOVORA hallmark'),
       'engraving',
@@ -953,67 +1621,261 @@ export function buildCadPrecheckSummary(state: CadPrecheckState): {
       script: t(locale, '手寫草體', 'Script'),
     };
     add(
+      'engraving',
       t(locale, '實物刻字', 'Metal Engraving'),
       `「${state.engravingText.trim() || t(locale, '待填', 'pending')}」· ${posLbl} · ${fontLblMap[state.engravingFont]}${t(locale, '（無品牌字印）', ' (no brand stamp)')}`,
       'engraving',
     );
   }
 
-  const trimmedNote = state.productionConcernNote.trim();
-  if (trimmedNote) {
-    add(t(locale, '工藝與佩戴備註', 'Production Note'), trimmedNote.slice(0, 200));
-  }
-
-  return { confirmed, delegated };
+  return { confirmed, delegated, pending };
 }
 
-export function buildCadPrecheckSnapshot(input: CadPrecheckState): CadPrecheckSnapshot {
-  const state = sanitizeCadPrecheckState(input);
+export function computeCadPrecheckIssues(state: CadPrecheckState): CadPrecheckIssues {
+  const metrics = resolveActiveStoneMetrics(state);
+  const craft = evaluateCraftIssuesFromFields({
+    locale: state.locale,
+    category: state.category,
+    metal: state.delegated.metal ? null : state.metal,
+    finish: state.delegated.finish ? null : state.finish,
+    hasStones: state.hasStones,
+    stoneSource: state.hasStones ? state.stoneSource : 'none',
+    stoneLogic: state.hasStones && state.stoneSource !== 'pearl' ? state.stoneLogic : null,
+    lineRows:
+      state.hasStones && state.stoneSource !== 'pearl' && state.stoneLogic === 'continuous_line'
+        ? state.lineRows
+        : null,
+    cut: state.hasStones && state.stoneSource !== 'pearl' && !state.delegated.cut ? state.cut : null,
+    customCutName:
+      state.hasStones && state.stoneSource !== 'pearl' && !state.delegated.cut && state.cut === 'custom_cut'
+        ? state.customCutName
+        : null,
+    stoneCt: state.hasStones && state.stoneSource !== 'pearl' && !state.delegated.stoneSize ? metrics.ct : null,
+    stoneMm: state.hasStones && state.stoneSource !== 'pearl' && !state.delegated.stoneSize ? metrics.mm : null,
+    stoneSizeValid: metrics.valid,
+    setting:
+      state.hasStones && state.stoneSource !== 'pearl' && !state.delegated.setting
+        ? state.setting
+        : null,
+    pearlMount:
+      state.hasStones && state.stoneSource === 'pearl' && !state.delegated.pearlMount
+        ? state.pearlMount
+        : null,
+    band: state.category === 'ring' && !state.delegated.band ? state.band : null,
+    bandWidth: state.category === 'ring' && !state.delegated.band ? state.bandWidth : null,
+    height: state.category === 'ring' && !state.delegated.height ? state.height : null,
+    ringStacking: state.category === 'ring' && !state.delegated.height ? state.ringStacking : null,
+    braceletStyle: state.category === 'bracelet' ? state.braceletStyle : null,
+    clasp:
+      (state.category === 'bracelet' || (state.category === 'pendant' && state.chainIncluded)) &&
+      !state.delegated.clasp
+        ? state.clasp
+        : null,
+    claspStones: state.category === 'bracelet' ? state.claspStones : null,
+    engravingMode: state.delegated.engraving ? null : state.engravingMode,
+    engravingText: state.delegated.engraving ? null : state.engravingText,
+    delegated: state.delegated,
+  });
+
+  const { pending } = buildCadPrecheckSummary(state);
+  if (pending.length > 0) {
+    const names = pending.map((p) => p.label).join('、');
+    craft.blocking.push(
+      t(
+        state.locale,
+        `尚有 ${pending.length} 項規格未經您確認或委託建議：${names}。請逐項點選確認，或點擊下方「一鍵採納目前顯示之預設建議值」。`,
+        `${pending.length} specification(s) still await your confirmation or delegation: ${names}.`,
+      ),
+    );
+  }
+  return craft;
+}
+
+function canonicalizeCadSnapshot(s: CadPrecheckSnapshot): CadPrecheckSnapshot {
+  const sortedDel = [...new Set(s.delegatedKeys)].sort() as CadDelegateKey[];
+  return {
+    specVersion: 'cad_precheck_snapshot_v2',
+    locale: s.locale,
+    currency: s.currency,
+    cadFee: s.cadFee,
+    cadCreditNote: s.cadCreditNote,
+    category: s.category,
+    delegatedKeys: sortedDel,
+    metalId: s.metalId,
+    metalPurity: s.metalPurity,
+    finish: s.finish,
+    disallowedLowKaratBlocked: ['9K', '10K'],
+    hasStones: s.hasStones,
+    stoneSource: s.stoneSource,
+    stoneLogic: s.stoneLogic,
+    accentStyle: s.accentStyle,
+    lineRows: s.lineRows,
+    lineCoverage: s.lineCoverage,
+    cut: s.cut,
+    customCutName: s.customCutName,
+    stoneCt: s.stoneCt,
+    stoneMm: s.stoneMm,
+    setting: s.setting,
+    pearlType: s.pearlType,
+    pearlShape: s.pearlShape,
+    pearlMm: s.pearlMm,
+    pearlMount: s.pearlMount,
+    ringSizeHk: s.ringSizeHk,
+    band: s.band,
+    bandWidth: s.bandWidth,
+    height: s.height,
+    ringStacking: s.ringStacking,
+    pendantSize: s.pendantSize,
+    pendantOrient: s.pendantOrient,
+    bail: s.bail,
+    chainIncluded: s.chainIncluded,
+    chain: s.chain,
+    chainThickness: s.chainThickness,
+    chainLen: s.chainLen,
+    braceletStyle: s.braceletStyle,
+    wristCm: s.wristCm,
+    wristFitAdd: s.wristFitAdd,
+    bangleInnerMm: s.bangleInnerMm,
+    bangleShape: s.bangleShape,
+    clasp: s.clasp,
+    claspStones: s.claspStones,
+    earPair: s.earPair,
+    earSizeMm: s.earSizeMm,
+    earBack: s.earBack,
+    customDim: s.customDim,
+    customBack: s.customBack,
+    engravingMode: s.engravingMode,
+    engravingPos: s.engravingPos,
+    engravingFont: s.engravingFont,
+    engravingText: s.engravingText,
+    confirmed: s.confirmed.map((r) => ({
+      slotKey: r.slotKey,
+      label: r.label,
+      value: r.value,
+      ...(r.source ? { source: r.source } : {}),
+    })),
+    delegated: s.delegated.map((r) => ({
+      slotKey: r.slotKey,
+      label: r.label,
+      value: r.value,
+    })),
+    productionConcernNote: s.productionConcernNote,
+  };
+}
+
+export function buildCadPrecheckSnapshot(state: CadPrecheckState): CadPrecheckSnapshot {
   const pricing = getStudioPricing(state.locale);
   const { confirmed, delegated } = buildCadPrecheckSummary(state);
-  const metalObj = METALS.find((m) => m.id === state.metal) ?? METALS[0];
+  const isDel = (k: CadDelegateKey) => Boolean(state.delegated[k]);
+  const delegatedKeys = (Object.keys(state.delegated) as CadDelegateKey[])
+    .filter((k) => Boolean(state.delegated[k]) && VALID_DELEGATE_KEYS.has(k))
+    .sort();
+
   const hasFaceted = state.hasStones && state.stoneSource !== 'pearl';
-  return {
-    specVersion: 'cad_precheck_snapshot_v1',
+  const hasPearl = state.hasStones && state.stoneSource === 'pearl';
+  const metrics = resolveActiveStoneMetrics(state);
+  const metalObj = METALS.find((m) => m.id === state.metal) ?? METALS[0];
+  const purity = metalObj.id.split('_')[0].toUpperCase() as '14K' | '18K' | 'PT950' | 'S925';
+  const rs = RING_SIZES[state.ringSizeIdx] ?? RING_SIZES[2];
+  const pm = PEARL_SCALES[state.pearlMmIdx] ?? PEARL_SCALES[1];
+
+  return canonicalizeCadSnapshot({
+    specVersion: 'cad_precheck_snapshot_v2',
     locale: state.locale,
     currency: pricing.currencyCode,
     cadFee: pricing.cadPrice,
     cadCreditNote: pricing.cadCreditNote,
     category: state.category,
-    metalPurity: metalObj.id.split('_')[0].toUpperCase(),
+    delegatedKeys,
+    metalId: isDel('metal') ? null : state.metal,
+    metalPurity: isDel('metal') ? null : purity,
+    finish: isDel('finish') ? null : state.finish,
     disallowedLowKaratBlocked: ['9K', '10K'],
+    hasStones: state.hasStones,
     stoneSource: state.hasStones ? state.stoneSource : 'none',
     stoneLogic: hasFaceted ? state.stoneLogic : null,
-    accentStyle:
-      hasFaceted && state.stoneLogic === 'center_plus_accent' ? state.accentStyle : null,
+    accentStyle: hasFaceted && state.stoneLogic === 'center_plus_accent' ? state.accentStyle : null,
     lineRows: hasFaceted && state.stoneLogic === 'continuous_line' ? state.lineRows : null,
     lineCoverage:
       hasFaceted && state.stoneLogic === 'continuous_line' && state.category === 'ring'
         ? state.lineCoverage
         : null,
-    setting: hasFaceted ? state.setting : null,
-    pearlMount: state.hasStones && state.stoneSource === 'pearl' ? state.pearlMount : null,
-    chainThickness: state.category === 'pendant' && state.chainIncluded ? state.chainThickness : null,
+    cut: hasFaceted && !isDel('cut') ? state.cut : null,
+    customCutName:
+      hasFaceted && !isDel('cut') && state.cut === 'custom_cut'
+        ? state.customCutName.trim() || null
+        : null,
+    stoneCt: hasFaceted && !isDel('stoneSize') ? metrics.ct : null,
+    stoneMm: hasFaceted && !isDel('stoneSize') ? metrics.mm : null,
+    setting: hasFaceted && !isDel('setting') ? state.setting : null,
+    pearlType: hasPearl ? state.pearlType : null,
+    pearlShape: hasPearl && !isDel('pearlShape') ? state.pearlShape : null,
+    pearlMm: hasPearl && !isDel('pearlSize') ? pm.mm : null,
+    pearlMount: hasPearl && !isDel('pearlMount') ? state.pearlMount : null,
+    ringSizeHk: state.category === 'ring' && !isDel('ringSize') ? rs.hk : null,
+    band: state.category === 'ring' && !isDel('band') ? state.band : null,
+    bandWidth: state.category === 'ring' && !isDel('band') ? state.bandWidth : null,
+    height: state.category === 'ring' && !isDel('height') ? state.height : null,
+    ringStacking: state.category === 'ring' && !isDel('height') ? state.ringStacking : null,
+    pendantSize: state.category === 'pendant' ? state.pendantSize : null,
+    pendantOrient: state.category === 'pendant' ? state.pendantOrient : null,
+    bail: state.category === 'pendant' && !isDel('bail') ? state.bail : null,
+    chainIncluded: state.category === 'pendant' ? state.chainIncluded : null,
+    chain: state.category === 'pendant' && state.chainIncluded && !isDel('chain') ? state.chain : null,
+    chainThickness:
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
+        ? state.chainThickness
+        : null,
+    chainLen:
+      state.category === 'pendant' && state.chainIncluded && !isDel('chain')
+        ? state.chainLen
+        : null,
+    braceletStyle: state.category === 'bracelet' ? state.braceletStyle : null,
+    wristCm:
+      state.category === 'bracelet' && state.braceletStyle !== 'bangle' && !isDel('wrist')
+        ? state.wristCm
+        : null,
+    wristFitAdd:
+      state.category === 'bracelet' && state.braceletStyle !== 'bangle' && !isDel('wrist')
+        ? state.wristFitAdd
+        : null,
+    bangleInnerMm:
+      state.category === 'bracelet' && state.braceletStyle === 'bangle' && !isDel('wrist')
+        ? state.bangleInnerMm
+        : null,
+    bangleShape:
+      state.category === 'bracelet' && state.braceletStyle === 'bangle' && !isDel('wrist')
+        ? state.bangleShape
+        : null,
     clasp:
-      state.category === 'bracelet' || (state.category === 'pendant' && state.chainIncluded)
+      (state.category === 'bracelet' || (state.category === 'pendant' && state.chainIncluded)) &&
+      !isDel('clasp')
         ? state.clasp
         : null,
     claspStones:
       state.category === 'bracelet' && state.braceletStyle !== 'bangle'
         ? state.claspStones
         : null,
-    engravingMode: state.engravingMode,
-    engravingPos: state.engravingMode === 'custom' ? state.engravingPos : null,
-    engravingFont: state.engravingMode === 'custom' ? state.engravingFont : null,
-    engravingText: state.engravingMode === 'custom' ? state.engravingText.trim() : null,
+    earPair: state.category === 'earring' ? state.earPair : null,
+    earSizeMm: state.category === 'earring' ? state.earSizeMm : null,
+    earBack: state.category === 'earring' && !isDel('earBack') ? state.earBack : null,
+    customDim: state.category === 'custom' ? state.customDim.trim() || null : null,
+    customBack: state.category === 'custom' && !isDel('customBack') ? state.customBack : null,
+    engravingMode: isDel('engraving') ? null : state.engravingMode,
+    engravingPos: !isDel('engraving') && state.engravingMode === 'custom' ? state.engravingPos : null,
+    engravingFont: !isDel('engraving') && state.engravingMode === 'custom' ? state.engravingFont : null,
+    engravingText:
+      !isDel('engraving') && state.engravingMode === 'custom'
+        ? state.engravingText.trim() || null
+        : null,
     confirmed,
     delegated,
     productionConcernNote: state.productionConcernNote.trim() || null,
-  };
+  });
 }
 
 export function computeCadReceiptFingerprint(snapshot: CadPrecheckSnapshot): string {
-  const str = JSON.stringify(snapshot);
+  const str = JSON.stringify(canonicalizeCadSnapshot(snapshot));
   let h = 2166136261;
   for (let i = 0; i < str.length; i += 1) {
     h ^= str.charCodeAt(i);
@@ -1033,7 +1895,7 @@ export function formatCadSpecForInquiry(
   const summaryBits = [
     receipt,
     snapshot.category,
-    snapshot.metalPurity,
+    snapshot.metalPurity ?? 'metal-delegated',
     snapshot.stoneSource !== 'none' ? snapshot.stoneSource : 'plain',
     snapshot.cadFee,
   ];
@@ -1068,6 +1930,14 @@ export function formatCadSpecForInquiry(
   };
 }
 
+function isEnumOrNull<T extends string>(val: unknown, valid: readonly T[]): val is T | null {
+  return val === null || (typeof val === 'string' && valid.includes(val as T));
+}
+
+function isNumOrNull(val: unknown): val is number | null {
+  return val === null || (typeof val === 'number' && Number.isFinite(val));
+}
+
 export function validateCadPrecheckPayload(raw: {
   cadSpec?: unknown;
   cadReceipt?: unknown;
@@ -1082,108 +1952,467 @@ export function validateCadPrecheckPayload(raw: {
     return { ok: false, error: 'Invalid CAD receipt format.' };
   }
   const obj = raw.cadSpec as Record<string, unknown>;
-  if (obj.specVersion !== 'cad_precheck_snapshot_v1') {
+  if (obj.specVersion !== 'cad_precheck_snapshot_v2') {
     return { ok: false, error: 'Unsupported CAD specification version.' };
+  }
+  if (obj.locale !== 'zh-TW' && obj.locale !== 'en') {
+    return { ok: false, error: 'Invalid locale in CAD specification.' };
+  }
+  const locale: StudioLocale = obj.locale;
+  const pricing = getStudioPricing(locale);
+  if (obj.currency !== pricing.currencyCode || obj.cadFee !== pricing.cadPrice) {
+    return { ok: false, error: 'Currency or CAD fee mismatch for locale.' };
+  }
+  if (obj.cadCreditNote !== pricing.cadCreditNote) {
+    return { ok: false, error: 'CAD credit note mismatch for locale.' };
   }
   if (typeof obj.category !== 'string' || !VALID_CATEGORIES.has(obj.category)) {
     return { ok: false, error: 'Invalid jewelry category in CAD specification.' };
   }
-  const purity = typeof obj.metalPurity === 'string' ? obj.metalPurity.trim().toUpperCase() : '';
-  if (!VALID_PURITIES.has(purity)) {
-    return {
-      ok: false,
-      error: 'Disallowed metal purity. Only 14K, 18K, PT950, or S925 are accepted.',
-    };
+  const category = obj.category as CadCategory;
+
+  if (!Array.isArray(obj.delegatedKeys)) {
+    return { ok: false, error: 'delegatedKeys must be an array.' };
   }
-  const sanitizeRows = (val: unknown): CadSpecRow[] => {
-    if (!Array.isArray(val)) return [];
+  const delSet = new Set<CadDelegateKey>();
+  for (const k of obj.delegatedKeys) {
+    if (typeof k !== 'string' || !VALID_DELEGATE_KEYS.has(k)) {
+      return { ok: false, error: `Invalid delegated key: ${String(k)}` };
+    }
+    delSet.add(k as CadDelegateKey);
+  }
+  const isDel = (k: CadDelegateKey) => delSet.has(k);
+
+  if (typeof obj.hasStones !== 'boolean') {
+    return { ok: false, error: 'hasStones must be a boolean.' };
+  }
+  const hasStones = obj.hasStones;
+
+  const validSources: readonly (CadStoneSource | 'none')[] = [
+    'lab_diamond',
+    'natural_diamond',
+    'sapphire',
+    'emerald',
+    'pearl',
+    'none',
+  ];
+  if (typeof obj.stoneSource !== 'string' || !validSources.includes(obj.stoneSource as CadStoneSource | 'none')) {
+    return { ok: false, error: 'Invalid stoneSource.' };
+  }
+  const stoneSource = obj.stoneSource as CadStoneSource | 'none';
+  if (!hasStones && stoneSource !== 'none') {
+    return { ok: false, error: 'stoneSource must be "none" when hasStones is false.' };
+  }
+  if (hasStones && stoneSource === 'none') {
+    return { ok: false, error: 'stoneSource cannot be "none" when hasStones is true.' };
+  }
+
+  // Metal & strict 9K/10K ban + delegated null consistency
+  const validMetalIds = METALS.map((m) => m.id);
+  if (isDel('metal')) {
+    if (obj.metalId !== null || obj.metalPurity !== null) {
+      return { ok: false, error: 'Delegated metal must have null metalId and metalPurity.' };
+    }
+  } else {
+    if (typeof obj.metalId !== 'string' || !validMetalIds.includes(obj.metalId as CadMetalId)) {
+      return { ok: false, error: 'Missing or invalid metalId.' };
+    }
+    const expectedPurity = (obj.metalId as string).split('_')[0].toUpperCase();
+    if (
+      typeof obj.metalPurity !== 'string' ||
+      !VALID_PURITIES.has(obj.metalPurity) ||
+      obj.metalPurity !== expectedPurity
+    ) {
+      return {
+        ok: false,
+        error: 'Disallowed or mismatched metalPurity. Only 14K, 18K, PT950, or S925 are accepted.',
+      };
+    }
+  }
+
+  const validFinishIds = FINISHES.map((f) => f.id);
+  if (isDel('finish')) {
+    if (obj.finish !== null) return { ok: false, error: 'Delegated finish must be null.' };
+  } else if (typeof obj.finish !== 'string' || !validFinishIds.includes(obj.finish as CadFinishId)) {
+    return { ok: false, error: 'Missing or invalid surface finish.' };
+  }
+
+  const hasFaceted = hasStones && stoneSource !== 'pearl';
+  const hasPearl = hasStones && stoneSource === 'pearl';
+
+  if (!isEnumOrNull(obj.stoneLogic, ['solitaire', 'center_plus_accent', 'continuous_line'] as const)) {
+    return { ok: false, error: 'Invalid stoneLogic.' };
+  }
+  if (!isEnumOrNull(obj.accentStyle, ['shoulder_pave', 'halo', 'trilogy', 'none'] as const)) {
+    return { ok: false, error: 'Invalid accentStyle.' };
+  }
+  if (!isEnumOrNull(obj.lineRows, ['single', 'double'] as const)) {
+    return { ok: false, error: 'Invalid lineRows.' };
+  }
+  if (!isEnumOrNull(obj.lineCoverage, ['full', 'half'] as const)) {
+    return { ok: false, error: 'Invalid lineCoverage.' };
+  }
+  if (!isEnumOrNull(obj.cut, CUTS.map((c) => c.id))) {
+    return { ok: false, error: 'Invalid cut.' };
+  }
+  if (!isEnumOrNull(obj.setting, SETTINGS.map((s) => s.id))) {
+    return { ok: false, error: 'Invalid setting.' };
+  }
+  if (!isEnumOrNull(obj.pearlType, PEARL_TYPES.map((p) => p.id))) {
+    return { ok: false, error: 'Invalid pearlType.' };
+  }
+  if (!isEnumOrNull(obj.pearlShape, PEARL_SHAPES.map((p) => p.id))) {
+    return { ok: false, error: 'Invalid pearlShape.' };
+  }
+  if (!isEnumOrNull(obj.pearlMount, PEARL_MOUNTS.map((p) => p.id))) {
+    return { ok: false, error: 'Invalid pearlMount.' };
+  }
+  if (!isEnumOrNull(obj.band, BANDS.map((b) => b.id))) {
+    return { ok: false, error: 'Invalid band.' };
+  }
+  if (!isEnumOrNull(obj.bandWidth, BAND_WIDTH_OPTIONS)) {
+    return { ok: false, error: 'Invalid bandWidth.' };
+  }
+  if (!isEnumOrNull(obj.height, HEIGHTS.map((h) => h.id))) {
+    return { ok: false, error: 'Invalid height.' };
+  }
+  if (!isEnumOrNull(obj.ringStacking, ['solo', 'flush'] as const)) {
+    return { ok: false, error: 'Invalid ringStacking.' };
+  }
+  if (!isEnumOrNull(obj.pendantSize, ['8mm', '15mm', '22mm+'] as const)) {
+    return { ok: false, error: 'Invalid pendantSize.' };
+  }
+  if (!isEnumOrNull(obj.pendantOrient, ['vertical', 'horizontal'] as const)) {
+    return { ok: false, error: 'Invalid pendantOrient.' };
+  }
+  if (!isEnumOrNull(obj.bail, BAILS.map((b) => b.id))) {
+    return { ok: false, error: 'Invalid bail.' };
+  }
+  if (obj.chainIncluded !== null && typeof obj.chainIncluded !== 'boolean') {
+    return { ok: false, error: 'Invalid chainIncluded.' };
+  }
+  if (!isEnumOrNull(obj.chain, CHAINS.map((c) => c.id))) {
+    return { ok: false, error: 'Invalid chain.' };
+  }
+  if (!isEnumOrNull(obj.chainThickness, ['1.0mm', '1.3mm', '1.8mm+'] as const)) {
+    return { ok: false, error: 'Invalid chainThickness.' };
+  }
+  if (!isEnumOrNull(obj.chainLen, ['40+5cm', '45cm', '50+5cm', '60cm'] as const)) {
+    return { ok: false, error: 'Invalid chainLen.' };
+  }
+  if (!isEnumOrNull(obj.braceletStyle, ['tennis', 'link', 'bangle'] as const)) {
+    return { ok: false, error: 'Invalid braceletStyle.' };
+  }
+  if (!isEnumOrNull(obj.bangleShape, ['oval', 'round'] as const)) {
+    return { ok: false, error: 'Invalid bangleShape.' };
+  }
+  if (!isEnumOrNull(obj.clasp, CLASPS.map((c) => c.id))) {
+    return { ok: false, error: 'Invalid clasp.' };
+  }
+  if (!isEnumOrNull(obj.claspStones, ['set', 'plain', 'none'] as const)) {
+    return { ok: false, error: 'Invalid claspStones.' };
+  }
+  if (!isEnumOrNull(obj.earPair, ['matching', 'asymmetric', 'single'] as const)) {
+    return { ok: false, error: 'Invalid earPair.' };
+  }
+  if (!isEnumOrNull(obj.earSizeMm, ['5-7mm', '8-12mm', '15-25mm', '30mm+'] as const)) {
+    return { ok: false, error: 'Invalid earSizeMm.' };
+  }
+  if (!isEnumOrNull(obj.earBack, EAR_BACKS.map((e) => e.id))) {
+    return { ok: false, error: 'Invalid earBack.' };
+  }
+  if (!isEnumOrNull(obj.customBack, CUSTOM_BACKS.map((b) => b.id))) {
+    return { ok: false, error: 'Invalid customBack.' };
+  }
+  if (!isEnumOrNull(obj.engravingMode, ['none', 'custom', 'brand'] as const)) {
+    return { ok: false, error: 'Invalid engravingMode.' };
+  }
+  if (!isEnumOrNull(obj.engravingFont, ['serif', 'sans', 'script'] as const)) {
+    return { ok: false, error: 'Invalid engravingFont.' };
+  }
+  if (
+    !isNumOrNull(obj.stoneCt) ||
+    !isNumOrNull(obj.stoneMm) ||
+    !isNumOrNull(obj.pearlMm) ||
+    !isNumOrNull(obj.ringSizeHk) ||
+    !isNumOrNull(obj.wristCm) ||
+    !isNumOrNull(obj.wristFitAdd) ||
+    !isNumOrNull(obj.bangleInnerMm)
+  ) {
+    return { ok: false, error: 'Invalid numeric dimension field.' };
+  }
+
+  // Required stone / non-stone exclusivity checks
+  if (!hasStones) {
+    if (
+      obj.stoneLogic !== null ||
+      obj.cut !== null ||
+      obj.stoneCt !== null ||
+      obj.stoneMm !== null ||
+      obj.setting !== null ||
+      obj.pearlType !== null ||
+      obj.pearlShape !== null ||
+      obj.pearlMm !== null ||
+      obj.pearlMount !== null
+    ) {
+      return { ok: false, error: 'Plain metal specs cannot include stone or pearl fields.' };
+    }
+  } else if (hasPearl) {
+    if (
+      obj.stoneLogic !== null ||
+      obj.cut !== null ||
+      obj.stoneCt !== null ||
+      obj.stoneMm !== null ||
+      obj.setting !== null
+    ) {
+      return { ok: false, error: 'Pearl specs cannot include faceted stone fields.' };
+    }
+    if (obj.pearlType === null) return { ok: false, error: 'Missing pearlType.' };
+    if (!isDel('pearlShape') && obj.pearlShape === null) return { ok: false, error: 'Missing pearlShape.' };
+    if (!isDel('pearlSize') && (obj.pearlMm === null || obj.pearlMm < 2 || obj.pearlMm > 25)) {
+      return { ok: false, error: 'Missing or invalid pearlMm.' };
+    }
+    if (!isDel('pearlMount') && obj.pearlMount === null) return { ok: false, error: 'Missing pearlMount.' };
+  } else {
+    if (obj.pearlType !== null || obj.pearlShape !== null || obj.pearlMm !== null || obj.pearlMount !== null) {
+      return { ok: false, error: 'Faceted stone specs cannot include pearl fields.' };
+    }
+    if (obj.stoneLogic === null) return { ok: false, error: 'Missing stoneLogic.' };
+    if (obj.stoneLogic === 'continuous_line' && obj.lineRows === null) {
+      return { ok: false, error: 'Missing lineRows for continuous_line.' };
+    }
+    if (obj.stoneLogic === 'continuous_line' && category === 'ring' && obj.lineCoverage === null) {
+      return { ok: false, error: 'Missing lineCoverage for ring continuous_line.' };
+    }
+    if (!isDel('cut') && obj.cut === null) return { ok: false, error: 'Missing cut.' };
+    if (!isDel('setting') && obj.setting === null) return { ok: false, error: 'Missing setting.' };
+    if (!isDel('stoneSize')) {
+      if (obj.stoneMm === null || obj.stoneMm < 1.0 || obj.stoneMm > 25.0) {
+        return { ok: false, error: 'Missing or out-of-range stoneMm (1.0–25.0 mm).' };
+      }
+      if (obj.stoneCt !== null && (obj.stoneCt < 0.05 || obj.stoneCt > 20.0)) {
+        return { ok: false, error: 'Out-of-range stoneCt (0.05–20.00 ct).' };
+      }
+    } else if (obj.stoneCt !== null || obj.stoneMm !== null) {
+      return { ok: false, error: 'Delegated stoneSize must have null stoneCt and stoneMm.' };
+    }
+  }
+
+  // Category-specific required checks
+  if (category === 'ring') {
+    if (!isDel('ringSize') && (obj.ringSizeHk === null || !RING_SIZES.some((r) => r.hk === obj.ringSizeHk))) {
+      return { ok: false, error: 'Missing or invalid ringSizeHk.' };
+    }
+    if (!isDel('band') && (obj.band === null || obj.bandWidth === null)) {
+      return { ok: false, error: 'Missing ring band or bandWidth.' };
+    }
+    if (!isDel('height') && (obj.height === null || obj.ringStacking === null)) {
+      return { ok: false, error: 'Missing ring height or ringStacking.' };
+    }
+  } else if (category === 'pendant') {
+    if (obj.pendantSize === null || obj.pendantOrient === null || obj.chainIncluded === null) {
+      return { ok: false, error: 'Missing pendant dimensions or chainIncluded.' };
+    }
+    if (!isDel('bail') && obj.bail === null) return { ok: false, error: 'Missing pendant bail.' };
+    if (obj.chainIncluded) {
+      if (!isDel('chain') && (obj.chain === null || obj.chainThickness === null || obj.chainLen === null)) {
+        return { ok: false, error: 'Missing chain details.' };
+      }
+      if (!isDel('clasp') && obj.clasp === null) return { ok: false, error: 'Missing necklace clasp.' };
+    }
+  } else if (category === 'bracelet') {
+    if (obj.braceletStyle === null) return { ok: false, error: 'Missing braceletStyle.' };
+    if (obj.braceletStyle === 'bangle') {
+      if (!isDel('wrist') && (obj.bangleInnerMm === null || obj.bangleInnerMm < 52 || obj.bangleInnerMm > 64 || obj.bangleShape === null)) {
+        return { ok: false, error: 'Missing or invalid bangle inner diameter / shape.' };
+      }
+      if (!isDel('clasp') && obj.clasp === null) return { ok: false, error: 'Missing bangle closure.' };
+      if (obj.claspStones === 'set') {
+        return { ok: false, error: 'Bangle cannot have stone-set bracelet clasp.' };
+      }
+    } else {
+      if (!isDel('wrist') && (obj.wristCm === null || obj.wristCm < 13 || obj.wristCm > 20 || obj.wristFitAdd === null)) {
+        return { ok: false, error: 'Missing or invalid bracelet wrist measurement.' };
+      }
+      if (!isDel('clasp') && obj.clasp === null) return { ok: false, error: 'Missing bracelet clasp.' };
+      if (obj.claspStones !== 'set' && obj.claspStones !== 'plain') {
+        return { ok: false, error: 'Missing bracelet claspStones.' };
+      }
+    }
+  } else if (category === 'earring') {
+    if (obj.earPair === null || obj.earSizeMm === null) {
+      return { ok: false, error: 'Missing earring pair or size.' };
+    }
+    if (!isDel('earBack') && obj.earBack === null) return { ok: false, error: 'Missing earBack.' };
+  } else {
+    if (typeof obj.customDim !== 'string' || !obj.customDim.trim()) {
+      return { ok: false, error: 'Missing custom piece dimensions.' };
+    }
+    if (!isDel('customBack') && obj.customBack === null) return { ok: false, error: 'Missing customBack.' };
+  }
+
+  // Engraving checks
+  const engText = typeof obj.engravingText === 'string' ? obj.engravingText.trim() : null;
+  if (isDel('engraving')) {
+    if (obj.engravingMode !== null || engText !== null) {
+      return { ok: false, error: 'Delegated engraving must be null.' };
+    }
+  } else {
+    if (obj.engravingMode === null) return { ok: false, error: 'Missing engravingMode.' };
+    if (obj.engravingMode === 'custom') {
+      if (!engText) return { ok: false, error: 'Custom engraving text cannot be empty.' };
+    } else if (engText !== null) {
+      return { ok: false, error: 'Non-custom engraving cannot include engravingText.' };
+    }
+  }
+
+  // Re-run all physical/craft blocking rules server-side!
+  const craftIssues = evaluateCraftIssuesFromFields({
+    locale,
+    category,
+    metal: obj.metalId as CadMetalId | null,
+    finish: obj.finish as CadFinishId | null,
+    hasStones,
+    stoneSource,
+    stoneLogic: obj.stoneLogic as CadStoneLogic | null,
+    lineRows: obj.lineRows as CadLineRows | null,
+    cut: obj.cut as CadCutId | null,
+    customCutName: typeof obj.customCutName === 'string' ? obj.customCutName : null,
+    stoneCt: obj.stoneCt,
+    stoneMm: obj.stoneMm,
+    stoneSizeValid: true,
+    setting: obj.setting as CadSettingId | null,
+    pearlMount: obj.pearlMount as CadPearlMountId | null,
+    band: obj.band as CadBandId | null,
+    bandWidth: obj.bandWidth as CadBandWidth | null,
+    height: obj.height as CadHeightId | null,
+    ringStacking: obj.ringStacking as CadRingStacking | null,
+    braceletStyle: obj.braceletStyle as CadBraceletStyle | null,
+    clasp: obj.clasp as CadClaspId | null,
+    claspStones: obj.claspStones as CadClaspStones | null,
+    engravingMode: obj.engravingMode as CadEngravingMode | null,
+    engravingText: engText,
+    delegated: Object.fromEntries([...delSet].map((k) => [k, true])),
+  });
+  if (craftIssues.blocking.length > 0) {
+    return { ok: false, error: craftIssues.blocking[0] };
+  }
+
+  const parseRows = (val: unknown): CadSpecRow[] | null => {
+    if (!Array.isArray(val)) return null;
     const rows: CadSpecRow[] = [];
     for (const item of val.slice(0, 40)) {
-      if (item && typeof item === 'object' && !Array.isArray(item)) {
-        const rec = item as Record<string, unknown>;
-        if (typeof rec.label === 'string' && typeof rec.value === 'string') {
-          rows.push({
-            label: rec.label.trim().slice(0, 80),
-            value: rec.value.trim().slice(0, 240),
-          });
-        }
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const rec = item as Record<string, unknown>;
+      if (
+        typeof rec.slotKey !== 'string' ||
+        typeof rec.label !== 'string' ||
+        typeof rec.value !== 'string'
+      ) {
+        return null;
       }
+      rows.push({
+        slotKey: rec.slotKey as CadSlotKey,
+        label: rec.label,
+        value: rec.value,
+        ...(rec.source === 'user' || rec.source === 'sketch' ? { source: rec.source } : {}),
+      });
     }
     return rows;
   };
-  const locale: StudioLocale = obj.locale === 'en' ? 'en' : 'zh-TW';
-  const pricing = getStudioPricing(locale);
-  const spec: CadPrecheckSnapshot = {
-    specVersion: 'cad_precheck_snapshot_v1',
+  const confirmed = parseRows(obj.confirmed);
+  const delegated = parseRows(obj.delegated);
+  if (!confirmed || !delegated) {
+    return { ok: false, error: 'Malformed confirmed or delegated rows.' };
+  }
+
+  const requiredSlots = getRequiredSlotKeys({
+    category,
+    hasStones,
+    stoneSource: hasStones ? (stoneSource as CadStoneSource) : 'lab_diamond',
+    chainIncluded: Boolean(obj.chainIncluded),
+    braceletStyle: (obj.braceletStyle as CadBraceletStyle | null) ?? 'tennis',
+  });
+  const coveredSlots = new Set<string>([
+    ...confirmed.map((r) => r.slotKey),
+    ...delegated.map((r) => r.slotKey),
+  ]);
+  for (const slot of requiredSlots) {
+    if (!coveredSlots.has(slot)) {
+      return { ok: false, error: `Missing required confirmed/delegated slot: ${slot}` };
+    }
+  }
+
+  const canonical = canonicalizeCadSnapshot({
+    specVersion: 'cad_precheck_snapshot_v2',
     locale,
     currency: pricing.currencyCode,
     cadFee: pricing.cadPrice,
     cadCreditNote: pricing.cadCreditNote,
-    category: obj.category as CadCategory,
-    metalPurity: purity,
+    category,
+    delegatedKeys: [...delSet],
+    metalId: obj.metalId as CadMetalId | null,
+    metalPurity: obj.metalPurity as '14K' | '18K' | 'PT950' | 'S925' | null,
+    finish: obj.finish as CadFinishId | null,
     disallowedLowKaratBlocked: ['9K', '10K'],
-    stoneSource:
-      typeof obj.stoneSource === 'string' &&
-      ['lab_diamond', 'natural_diamond', 'sapphire', 'emerald', 'pearl', 'none'].includes(
-        obj.stoneSource,
-      )
-        ? (obj.stoneSource as CadStoneSource | 'none')
-        : 'none',
-    stoneLogic:
-      typeof obj.stoneLogic === 'string' &&
-      ['solitaire', 'center_plus_accent', 'continuous_line'].includes(obj.stoneLogic)
-        ? (obj.stoneLogic as CadStoneLogic)
-        : null,
-    accentStyle:
-      typeof obj.accentStyle === 'string' &&
-      ['shoulder_pave', 'halo', 'trilogy', 'none'].includes(obj.accentStyle)
-        ? (obj.accentStyle as CadAccentStyle)
-        : null,
-    lineRows:
-      obj.lineRows === 'single' || obj.lineRows === 'double' ? obj.lineRows : null,
-    lineCoverage:
-      obj.lineCoverage === 'full' || obj.lineCoverage === 'half' ? obj.lineCoverage : null,
-    setting:
-      typeof obj.setting === 'string' && SETTINGS.some((s) => s.id === obj.setting)
-        ? (obj.setting as CadSettingId)
-        : null,
-    pearlMount:
-      typeof obj.pearlMount === 'string' && PEARL_MOUNTS.some((m) => m.id === obj.pearlMount)
-        ? (obj.pearlMount as CadPearlMountId)
-        : null,
-    chainThickness:
-      obj.chainThickness === '1.0mm' ||
-      obj.chainThickness === '1.3mm' ||
-      obj.chainThickness === '1.8mm+'
-        ? obj.chainThickness
-        : null,
-    clasp:
-      typeof obj.clasp === 'string' && CLASPS.some((c) => c.id === obj.clasp)
-        ? (obj.clasp as CadClaspId)
-        : null,
-    claspStones:
-      obj.claspStones === 'set' || obj.claspStones === 'plain' || obj.claspStones === 'none'
-        ? obj.claspStones
-        : null,
-    engravingMode:
-      obj.engravingMode === 'custom' || obj.engravingMode === 'brand'
-        ? obj.engravingMode
-        : 'none',
-    engravingPos: typeof obj.engravingPos === 'string' ? obj.engravingPos.trim().slice(0, 40) : null,
-    engravingFont:
-      obj.engravingFont === 'serif' ||
-      obj.engravingFont === 'sans' ||
-      obj.engravingFont === 'script'
-        ? obj.engravingFont
-        : null,
-    engravingText:
-      typeof obj.engravingText === 'string' ? obj.engravingText.trim().slice(0, 48) : null,
-    confirmed: sanitizeRows(obj.confirmed),
-    delegated: sanitizeRows(obj.delegated),
+    hasStones,
+    stoneSource,
+    stoneLogic: obj.stoneLogic as CadStoneLogic | null,
+    accentStyle: obj.accentStyle as CadAccentStyle | null,
+    lineRows: obj.lineRows as CadLineRows | null,
+    lineCoverage: obj.lineCoverage as CadLineCoverage | null,
+    cut: obj.cut as CadCutId | null,
+    customCutName: typeof obj.customCutName === 'string' ? obj.customCutName : null,
+    stoneCt: obj.stoneCt,
+    stoneMm: obj.stoneMm,
+    setting: obj.setting as CadSettingId | null,
+    pearlType: obj.pearlType as CadPearlTypeId | null,
+    pearlShape: obj.pearlShape as CadPearlShapeId | null,
+    pearlMm: obj.pearlMm,
+    pearlMount: obj.pearlMount as CadPearlMountId | null,
+    ringSizeHk: obj.ringSizeHk,
+    band: obj.band as CadBandId | null,
+    bandWidth: obj.bandWidth as CadBandWidth | null,
+    height: obj.height as CadHeightId | null,
+    ringStacking: obj.ringStacking as CadRingStacking | null,
+    pendantSize: obj.pendantSize as CadPendantSize | null,
+    pendantOrient: obj.pendantOrient as CadPendantOrient | null,
+    bail: obj.bail as CadBailId | null,
+    chainIncluded: obj.chainIncluded as boolean | null,
+    chain: obj.chain as CadChainId | null,
+    chainThickness: obj.chainThickness as CadChainThickness | null,
+    chainLen: obj.chainLen as CadChainLen | null,
+    braceletStyle: obj.braceletStyle as CadBraceletStyle | null,
+    wristCm: obj.wristCm,
+    wristFitAdd: obj.wristFitAdd,
+    bangleInnerMm: obj.bangleInnerMm,
+    bangleShape: obj.bangleShape as CadBangleShape | null,
+    clasp: obj.clasp as CadClaspId | null,
+    claspStones: obj.claspStones as CadClaspStones | null,
+    earPair: obj.earPair as CadEarPair | null,
+    earSizeMm: obj.earSizeMm as CadEarSize | null,
+    earBack: obj.earBack as CadEarBackId | null,
+    customDim: typeof obj.customDim === 'string' ? obj.customDim : null,
+    customBack: obj.customBack as CadCustomBackId | null,
+    engravingMode: obj.engravingMode as CadEngravingMode | null,
+    engravingPos: typeof obj.engravingPos === 'string' ? obj.engravingPos : null,
+    engravingFont: obj.engravingFont as CadEngravingFont | null,
+    engravingText: engText,
+    confirmed,
+    delegated,
     productionConcernNote:
       typeof obj.productionConcernNote === 'string' && obj.productionConcernNote.trim()
         ? obj.productionConcernNote.trim().slice(0, 200)
         : null,
-  };
-  return { ok: true, spec, receipt };
+  });
+
+  const expectedReceipt = computeCadReceiptFingerprint(canonical);
+  if (expectedReceipt !== receipt) {
+    return {
+      ok: false,
+      error: 'CAD receipt fingerprint does not match specification contents.',
+    };
+  }
+
+  return { ok: true, spec: canonical, receipt };
 }

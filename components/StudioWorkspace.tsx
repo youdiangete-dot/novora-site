@@ -1743,6 +1743,7 @@ export default function StudioWorkspace({
             locale={locale}
             mode="studio"
             initialBrief={generated.brief}
+            initialDetailNotes={generated.detailNotes ?? null}
             sketchId={generated.sketchId}
             assetId={generated.assetId}
             sketchTitle={generated.title}
