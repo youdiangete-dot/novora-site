@@ -62,7 +62,7 @@ export function readNewebPayPackSettings(
   const callbackOrigin = env.NOVORA_MPG_CALLBACK_ORIGIN?.trim() ?? '';
 
   if (
-    (requireCheckout && env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED !== 'true') ||
+    (requireCheckout && env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED?.trim().toLowerCase() !== 'true') ||
     !/^[A-Za-z0-9]{1,15}$/.test(merchantId) ||
     !/^[\x21-\x7e]{32}$/.test(hashKey) ||
     !/^[\x21-\x7e]{16}$/.test(hashIv) ||

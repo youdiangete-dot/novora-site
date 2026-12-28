@@ -75,7 +75,7 @@ export function isStudioPackCheckoutEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return Boolean(
-    env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED === 'true' &&
+    env.NOVORA_STUDIO_PACK_CHECKOUT_ENABLED?.trim().toLowerCase() === 'true' &&
       env.NOVORA_MPG_MERCHANT?.trim() &&
       env.NOVORA_MPG_HASHKEY?.trim() &&
       env.NOVORA_MPG_HASHIV?.trim() &&

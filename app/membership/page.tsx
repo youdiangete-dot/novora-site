@@ -43,6 +43,18 @@ export default function Membership() {
   const [packStatusMsg, setPackStatusMsg] = useState<string | null>(null);
   const [packErrorMsg, setPackErrorMsg] = useState<string | null>(null);
 
+  function applyMembershipSnapshot(x: {
+    email?: unknown;
+    profile?: { name?: unknown } | null;
+    allowance?: unknown;
+    packCheckout?: { twdEnabled?: unknown } | null;
+  }) {
+    if (typeof x.email === "string") setEmail(x.email);
+    setDisplayName(typeof x.profile?.name === "string" ? x.profile.name : "");
+    setAllowance(parseDesignAllowance(x.allowance));
+    setTwdPackCheckoutEnabled(Boolean(x.packCheckout?.twdEnabled));
+  }
+
   useEffect(() => {
     try {
       setDraft(Boolean(sessionStorage.getItem("novora_concept_brief")));
@@ -60,10 +72,7 @@ export default function Membership() {
         const x = await r.json();
         setStatus(!x.enabled ? "off" : x.authenticated ? "member" : "guest");
         if (x.authenticated && typeof x.email === "string") {
-          setEmail(x.email);
-          setDisplayName(typeof x.profile?.name === "string" ? x.profile.name : "");
-          setAllowance(parseDesignAllowance(x.allowance));
-          setTwdPackCheckoutEnabled(Boolean(x.packCheckout?.twdEnabled));
+          applyMembershipSnapshot(x);
         }
       })
       .catch(() => {
@@ -203,6 +212,9 @@ export default function Membership() {
         setAuthMode("password");
         setDisplayName("");
         setAllowance(null);
+        setTwdPackCheckoutEnabled(false);
+        setPackStatusMsg(null);
+        setPackErrorMsg(null);
         window.dispatchEvent(new Event("novora:member-changed"));
       }
       if (action === "send" || action === "send-reset") {
@@ -223,8 +235,7 @@ export default function Membership() {
           .then(async (r) => {
             if (r.ok) {
               const x = await r.json();
-              setAllowance(parseDesignAllowance(x.allowance));
-              setDisplayName(typeof x.profile?.name === "string" ? x.profile.name : "");
+              applyMembershipSnapshot(x);
             }
           })
           .catch(() => {});
@@ -442,23 +453,29 @@ export default function Membership() {
             )}
           </p>
           <ul className={styles.packGrid}>
-            {pricing.packs.map((pack) => (
-              <li key={pack.sku} className={styles.packItem}>
-                <span className={styles.packCount}>{pack.label}</span>
-                <span className={styles.packPrice}>{pack.price}</span>
-                {zh && status === "member" && twdPackCheckoutEnabled ? (
-                  <button
-                    type="button"
-                    className={styles.btnPrimary}
-                    style={{ marginTop: "0.5rem", width: "100%", padding: "0.48rem 0.7rem", fontSize: "0.82rem" }}
-                    disabled={packBusySku !== null}
-                    onClick={() => void startTwdPackCheckout(pack.sku)}
-                  >
-                    {packBusySku === pack.sku ? "前往藍新結帳…" : `立即購買 ${pack.price}`}
-                  </button>
-                ) : null}
-              </li>
-            ))}
+            {pricing.packs.map((pack) => {
+              const canBuyTwdPack = zh && status === "member" && twdPackCheckoutEnabled;
+              return (
+                <li
+                  key={pack.sku}
+                  className={`${styles.packItem} ${canBuyTwdPack ? styles.packItemInteractive : ""}`}
+                >
+                  <span className={styles.packCount}>{pack.label}</span>
+                  <span className={styles.packPrice}>{pack.price}</span>
+                  {canBuyTwdPack ? (
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      style={{ marginTop: "0.5rem", width: "100%", padding: "0.48rem 0.7rem", fontSize: "0.82rem" }}
+                      disabled={packBusySku !== null}
+                      onClick={() => void startTwdPackCheckout(pack.sku)}
+                    >
+                      {packBusySku === pack.sku ? "前往藍新結帳…" : `立即購買 ${pack.price}`}
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
           {packStatusMsg ? <p role="status" className={styles.statusMsg}>{packStatusMsg}</p> : null}
           {packErrorMsg ? <p role="alert" className={styles.statusMsgWarn}>{packErrorMsg}</p> : null}
