@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  formatCadSpecForInquiry,
+  validateCadPrecheckPayload,
+  type CadPrecheckSnapshot,
+} from '../../../lib/studio/cad-precheck';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
@@ -30,6 +35,8 @@ export async function POST(request: NextRequest) {
     assetId?: string;
     title?: string;
     briefSummary?: string;
+    cadSpec?: unknown;
+    cadReceipt?: unknown;
   };
   try {
     body = await request.json();
@@ -39,22 +46,52 @@ export async function POST(request: NextRequest) {
 
   const locale: 'en' | 'zh-TW' = body.locale === 'zh-TW' ? 'zh-TW' : 'en';
   const clientEmail = typeof body.clientEmail === 'string' ? body.clientEmail.trim().toLowerCase() : '';
-  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : '';
-  if (!EMAIL_PATTERN.test(clientEmail) || message.length < 3) {
+  const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
+
+  let validatedCad: { spec: CadPrecheckSnapshot; receipt: string } | null = null;
+  if (body.cadSpec !== undefined || body.cadReceipt !== undefined) {
+    const cadCheck = validateCadPrecheckPayload({
+      cadSpec: body.cadSpec,
+      cadReceipt: body.cadReceipt,
+    });
+    if (cadCheck.ok === false) {
+      return NextResponse.json(
+        { error: cadCheck.error, code: 'INVALID_CAD_SPEC' },
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+    validatedCad = { spec: cadCheck.spec, receipt: cadCheck.receipt };
+  }
+
+  if (!EMAIL_PATTERN.test(clientEmail) || (!validatedCad && rawMessage.length < 3)) {
     return NextResponse.json(
       { error: 'Please provide a valid email address and message (at least 3 characters).' },
       { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
 
+  const cadFormatted = validatedCad
+    ? formatCadSpecForInquiry(validatedCad.spec, validatedCad.receipt, locale)
+    : null;
+  const message = cadFormatted
+    ? (rawMessage.includes(validatedCad!.receipt)
+        ? rawMessage
+        : [rawMessage, cadFormatted.messageBlock].filter(Boolean).join('\n\n')
+      ).slice(0, 4500)
+    : rawMessage.slice(0, 2000);
+
   const member = await readStudioMember(request);
   const title = typeof body.title === 'string' && body.title.trim()
     ? body.title.trim().slice(0, 120)
-    : (locale === 'zh-TW' ? '手繪概念稿諮詢' : 'Concept Sketch Inquiry');
+    : validatedCad
+      ? (locale === 'zh-TW' ? `3D CAD 規格確認 — ${validatedCad.receipt}` : `3D CAD Spec — ${validatedCad.receipt}`)
+      : (locale === 'zh-TW' ? '手繪概念稿諮詢' : 'Concept Sketch Inquiry');
   const sketchId = typeof body.sketchId === 'string' ? body.sketchId.trim().slice(0, 64) : null;
   const assetId = typeof body.assetId === 'string' && UUID_PATTERN.test(body.assetId) ? body.assetId : null;
   const clientName = typeof body.clientName === 'string' && body.clientName.trim() ? body.clientName.trim().slice(0, 80) : null;
-  const briefSummary = typeof body.briefSummary === 'string' && body.briefSummary.trim() ? body.briefSummary.trim().slice(0, 600) : null;
+  const briefSummary = typeof body.briefSummary === 'string' && body.briefSummary.trim()
+    ? body.briefSummary.trim().slice(0, 600)
+    : (cadFormatted ? cadFormatted.briefSummaryLine : null);
 
   // Reuse novora-site's existing verified Resend production variables.
   const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -67,10 +104,15 @@ export async function POST(request: NextRequest) {
 
   if (resendKey && emailFrom && studioInbox) {
     try {
-      const subject = locale === 'zh-TW'
-        ? `NOVORA 手繪稿諮詢 — ${title}`
-        : `NOVORA Sketch Inquiry — ${title}`;
+      const subject = validatedCad
+        ? (locale === 'zh-TW'
+            ? `NOVORA CAD 規格確認 [${validatedCad.receipt}] — ${title}`
+            : `NOVORA CAD Spec Confirmation [${validatedCad.receipt}] — ${title}`)
+        : (locale === 'zh-TW'
+            ? `NOVORA 手繪稿諮詢 — ${title}`
+            : `NOVORA Sketch Inquiry — ${title}`);
       const text = [
+        validatedCad ? `CAD Receipt: ${validatedCad.receipt}` : null,
         sketchId ? `Sketch ID: ${sketchId}` : null,
         assetId ? `Asset ID: ${assetId}` : null,
         `Piece Title: ${title}`,

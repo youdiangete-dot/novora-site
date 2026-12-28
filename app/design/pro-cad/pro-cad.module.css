@@ -15,12 +15,25 @@
 }
 
 .shell {
-  max-width: 960px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 3.25rem 1.5rem 4.25rem;
   display: flex;
   flex-direction: column;
   gap: 2.25rem;
+}
+
+.cadFolioBand {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.cadFolioHead {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: 46rem;
 }
 
 .hero {
@@ -259,7 +272,7 @@
 }
 
 .footerInner {
-  max-width: 960px;
+  max-width: 1180px;
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
