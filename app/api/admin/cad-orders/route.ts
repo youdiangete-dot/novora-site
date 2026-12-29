@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ADMIN_ACCESS_COOKIE_NAME, isValidAdminAccessCookie } from '../../../../lib/server/admin-access';
+import { sanitizeStage2PreviewUrl } from '../../../../lib/studio/cad-order-shared';
 import {
   adminTransitionCadOrder,
   findCadOrderAdmin,
@@ -62,6 +63,7 @@ export async function POST(request: NextRequest) {
     stage2StoneDims?: string | null;
     stage2MetalWeightG?: string | null;
     stage2TotalQuoteMinor?: number | null;
+    stage2PreviewUrl?: string | null;
   };
   try {
     body = await request.json();
@@ -90,6 +92,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let normalizedPreviewUrl: string | null | undefined = undefined;
+  if (body.stage2PreviewUrl !== undefined) {
+    if (body.stage2PreviewUrl === null || String(body.stage2PreviewUrl).trim() === '') {
+      normalizedPreviewUrl = null;
+    } else {
+      const safe = sanitizeStage2PreviewUrl(String(body.stage2PreviewUrl));
+      if (!safe) {
+        return NextResponse.json(
+          { error: '3D 預覽連結須為有效的 https:// 網址。' },
+          { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
+        );
+      }
+      normalizedPreviewUrl = safe;
+    }
+  }
+
   const res = await adminTransitionCadOrder({
     orderId,
     action: action as Exclude<CadOrderAdminAction, 'resend_email'>,
@@ -110,6 +128,7 @@ export async function POST(request: NextRequest) {
           ? null
           : Math.round(Number(body.stage2TotalQuoteMinor))
         : undefined,
+    stage2PreviewUrl: normalizedPreviewUrl,
   });
 
   if (res.ok === false) {

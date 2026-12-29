@@ -483,10 +483,10 @@ export default function Membership() {
           {packErrorMsg ? <p role="alert" className={styles.statusMsgWarn}>{packErrorMsg}</p> : null}
           <p className={styles.noteSmall}>
             {zh && status === "member" && twdPackCheckoutEnabled
-              ? `加購包以${pricing.currencyLabel}透過藍新金流一次付款（無自動續約，可重複購買）；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。`
+              ? `加購包以${pricing.currencyLabel}透過藍新金流一次付款（無自動續約，可重複購買）；正式 CAD 建模另計 ${pricing.cadPriceFrom}（${pricing.cadComplexityNote}）。`
               : t(
-                  `加購包以${pricing.currencyLabel}計價；正式 CAD 建模另計 ${pricing.cadPrice}（${pricing.cadCreditNote}）。購買設計次數暫未開放，此頁不會扣款。`,
-                  `Optional sketch packs are billed in ${pricing.currencyLabel}. Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}). North America USD online checkout (Stripe) is coming soon; this page will not charge you.`,
+                  `加購包以${pricing.currencyLabel}計價；正式 CAD 建模另計 ${pricing.cadPriceFrom}（${pricing.cadComplexityNote}）。請先登入會員後進行線上加購。`,
+                  `Optional sketch packs are billed in ${pricing.currencyLabel}. Castable 3D CAD is ${pricing.cadPriceFrom} (${pricing.cadComplexityNote}). North America USD online checkout (Stripe) is coming soon; this page will not charge you.`,
                 )}
           </p>
         </section>

@@ -74,6 +74,7 @@ export type CadPrecheckCardProps = {
   sketchTitle?: string | null;
   sketchAssetUrl?: string | null;
   initialMemberEmail?: string | null;
+  reviseOrderId?: string | null;
   onClose?: () => void;
 };
 
@@ -124,6 +125,7 @@ export default function CadPrecheckCard({
   sketchTitle = null,
   sketchAssetUrl = null,
   initialMemberEmail = null,
+  reviseOrderId = null,
   onClose,
 }: CadPrecheckCardProps) {
   const isTw = locale === 'zh-TW';
@@ -342,6 +344,7 @@ export default function CadPrecheckCard({
           message: fullNote,
           ...(sketchId ? { sketchId } : {}),
           ...(assetId ? { assetId } : {}),
+          ...(reviseOrderId ? { reviseOrderId } : {}),
           title: resolvedTitle,
           briefSummary: pkg.briefSummaryLine,
           cadSpec: snapshot,
@@ -499,7 +502,7 @@ export default function CadPrecheckCard({
           </h2>
         </div>
         <div className={styles.headerMeta}>
-          <span className={styles.feeTag}>{t('可噴蠟 3D CAD', 'Castable 3D CAD')} · {pricing.cadPrice}</span>
+          <span className={styles.feeTag}>{t('可噴蠟 3D CAD', 'Castable 3D CAD')} · {pricing.cadPriceFrom}</span>
           {onClose ? (
             <button type="button" className={styles.closeBtn} onClick={onClose}>
               {t('收起規格卡', 'Close Folio')}
@@ -1479,8 +1482,8 @@ export default function CadPrecheckCard({
                 <h3 className={styles.ledgerTitle}>{t('《CAD 建模規格確認單》', 'CAD Specification Sign-Off')}</h3>
               </div>
               <div className={styles.ledgerPriceBox}>
-                <div className={styles.ledgerPriceStrong}>{t('可噴蠟 3D CAD 費用', 'Castable 3D CAD')} · {pricing.cadPrice}</div>
-                <div className={styles.mutedItalic}>{pricing.cadCreditNote}</div>
+                <div className={styles.ledgerPriceStrong}>{t('可噴蠟 3D CAD 費用', 'Castable 3D CAD')} · {pricing.cadPriceFrom}</div>
+                <div className={styles.mutedItalic}>{pricing.cadComplexityNote}</div>
               </div>
             </div>
 
@@ -1564,6 +1567,11 @@ export default function CadPrecheckCard({
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    {reviseOrderId ? (
+                      <div style={{ padding: '0.5rem 0.72rem', borderRadius: 8, border: '1px solid rgba(154,123,79,0.4)', background: '#fbf7ee', fontSize: '0.78rem', color: '#4a4033', fontWeight: 600 }}>
+                        {t('正在修訂既定工單規格，送出後將直接更新原工單並重新送審（不會產生重複工單）。', 'Revising an existing CAD order — submitting will update that order in place for re-review.')}
+                      </div>
+                    ) : null}
                     <div style={{ fontSize: '0.78rem', color: 'var(--nv-ink)' }}>
                       {t('留下您的聯繫信箱，我們將把這份包含原稿、已確認條件、委託項與特殊備註的完整交接清單送交工作室（不會自動扣款）：', 'Leave your email to send this complete CAD handoff checklist to the studio (no automatic charge):')}
                     </div>
@@ -1600,7 +1608,7 @@ export default function CadPrecheckCard({
               </div>
               {!lockedReceipt ? (
                 <button type="button" disabled={issues.blocking.length > 0} onClick={handleLockSpec} className={styles.btnInk}>
-                  {t(`鎖定規格並前往 CAD 預約（${pricing.cadPrice}）→`, `Lock & Continue to CAD (${pricing.cadPrice}) →`)}
+                  {t(`鎖定規格並前往 CAD 預約（${pricing.cadPriceFrom}）→`, `Lock & Continue to CAD (${pricing.cadPriceFrom}) →`)}
                 </button>
               ) : null}
             </div>

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createSupabaseAdminClientOrNull } from '../server/supabase';
 import { NOVORA_STUDIO_EMAIL } from './i18n';
+import { composeStudioNoteWithPreview, parseStudioNoteWithPreview } from './cad-order-shared';
 import type { CadPrecheckSnapshot } from './cad-precheck';
 
 export type CadOrderStatus =
@@ -555,6 +556,40 @@ export async function createOrReuseCadOrder(input: {
   return { order: mapOrderRow(data as Record<string, unknown>), reused: false, schemaPending: false };
 }
 
+export async function resubmitRevisedCadOrder(input: {
+  orderId: string;
+  memberId: string;
+  memberEmail: string;
+  inquiryId?: string | null;
+  cadReceipt: string;
+  title: string;
+  cadSpec: CadPrecheckSnapshot;
+  handoffText: string;
+}): Promise<{ order: CadOrderRecord; revised: true } | null> {
+  const db = createSupabaseAdminClientOrNull();
+  if (!db) return null;
+  const current = await findCadOrderForMember(input.orderId, input.memberId, input.memberEmail);
+  if (!current || current.status !== 'needs_revision') return null;
+
+  const { data, error } = await db
+    .from('novora_cad_orders')
+    .update({
+      inquiry_id: input.inquiryId ?? current.inquiryId,
+      cad_receipt: input.cadReceipt,
+      title: input.title,
+      cad_spec: input.cadSpec,
+      handoff_text: input.handoffText,
+      status: 'submitted',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('order_id', current.orderId)
+    .eq('status', 'needs_revision')
+    .select('*')
+    .maybeSingle();
+  if (error || !data) return null;
+  return { order: mapOrderRow(data as Record<string, unknown>), revised: true };
+}
+
 export async function listCadOrdersForMember(
   memberId: string,
   memberEmail: string,
@@ -757,6 +792,7 @@ export async function adminTransitionCadOrder(input: {
   stage2StoneDims?: string | null;
   stage2MetalWeightG?: string | null;
   stage2TotalQuoteMinor?: number | null;
+  stage2PreviewUrl?: string | null;
 }): Promise<{ ok: true; order: CadOrderRecord } | { ok: false; error: string; status: number }> {
   const db = createSupabaseAdminClientOrNull();
   if (!db) return { ok: false, error: 'Database unavailable.', status: 503 };
@@ -897,7 +933,13 @@ export async function adminTransitionCadOrder(input: {
     status: next,
     updated_at: now,
   };
-  if (input.studioNote !== undefined) updatePatch.studio_note = input.studioNote?.trim().slice(0, 600) || null;
+  if (input.studioNote !== undefined || input.stage2PreviewUrl !== undefined) {
+    const existingParsed = parseStudioNoteWithPreview(current.studioNote);
+    const nextNoteText = input.studioNote !== undefined ? input.studioNote : existingParsed.noteText;
+    const nextPreviewUrl =
+      input.stage2PreviewUrl !== undefined ? input.stage2PreviewUrl : existingParsed.previewUrl;
+    updatePatch.studio_note = composeStudioNoteWithPreview(nextNoteText, nextPreviewUrl);
+  }
   if (input.stage2StoneDims !== undefined) updatePatch.stage2_stone_dims = input.stage2StoneDims?.trim().slice(0, 120) || null;
   if (input.stage2MetalWeightG !== undefined) updatePatch.stage2_metal_weight_g = input.stage2MetalWeightG?.trim().slice(0, 60) || null;
   if (input.stage2TotalQuoteMinor !== undefined) {
@@ -1130,6 +1172,7 @@ export async function sendCadOrderStageEmail(order: CadOrderRecord): Promise<Ema
   }
 
   if (order.status === 'cad_preview_ready') {
+    const parsedNote = parseStudioNoteWithPreview(order.studioNote);
     const balanceLine = balance
       ? isTw
         ? `總報價 ${formatCadMinorAmount(order.currency, balance.totalQuoteMinor)} − 已付 CAD 折抵 ${formatCadMinorAmount(order.currency, balance.cadCreditMinor)} ＝ 預估尾款 ${formatCadMinorAmount(order.currency, balance.balanceDueMinor)}`
@@ -1146,7 +1189,8 @@ export async function sendCadOrderStageEmail(order: CadOrderRecord): Promise<Ema
             order.stage2StoneDims ? `實石實測尺寸：${order.stage2StoneDims}` : null,
             order.stage2MetalWeightG ? `預估金重：${order.stage2MetalWeightG} g` : null,
             balanceLine,
-            order.studioNote ? `工作室備註：${order.studioNote}` : null,
+            parsedNote.previewUrl ? `3D 預覽連結：${parsedNote.previewUrl}` : null,
+            parsedNote.noteText ? `工作室備註：${parsedNote.noteText}` : null,
             '',
             `請回網站會員中心核對並點選「確認 3D CAD 定稿」：${url}`,
           ]
@@ -1157,7 +1201,8 @@ export async function sendCadOrderStageEmail(order: CadOrderRecord): Promise<Ema
             order.stage2StoneDims ? `Measured stone dimensions: ${order.stage2StoneDims}` : null,
             order.stage2MetalWeightG ? `Estimated metal weight: ${order.stage2MetalWeightG} g` : null,
             balanceLine,
-            order.studioNote ? `Studio Note: ${order.studioNote}` : null,
+            parsedNote.previewUrl ? `3D Preview Link: ${parsedNote.previewUrl}` : null,
+            parsedNote.noteText ? `Studio Note: ${parsedNote.noteText}` : null,
             '',
             `Review and confirm sign-off here: ${url}`,
           ]

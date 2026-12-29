@@ -5,7 +5,11 @@ import {
   type CadOriginalSketchContext,
   type CadPrecheckSnapshot,
 } from '../../../lib/studio/cad-precheck';
-import { createOrReuseCadOrder, getDefaultCadAmountMinor } from '../../../lib/studio/cad-orders';
+import {
+  createOrReuseCadOrder,
+  getDefaultCadAmountMinor,
+  resubmitRevisedCadOrder,
+} from '../../../lib/studio/cad-orders';
 import { buildStudioMailtoUrl, NOVORA_STUDIO_EMAIL } from '../../../lib/studio/i18n';
 import { enforceJsonContentType, enforceStudioOrigin, enforceStudioRateLimit } from '../../../lib/studio/rate-limit';
 import { readStudioAssetBytes, readStudioMember, recordStudioInquiry } from '../../../lib/studio/server-store';
@@ -40,6 +44,7 @@ export async function POST(request: NextRequest) {
     cadSpec?: unknown;
     cadReceipt?: unknown;
     originalSketchContext?: unknown;
+    reviseOrderId?: string;
   };
   try {
     body = await request.json();
@@ -87,6 +92,9 @@ export async function POST(request: NextRequest) {
       : (locale === 'zh-TW' ? '手繪概念稿諮詢' : 'Concept Sketch Inquiry');
   const sketchId = typeof body.sketchId === 'string' ? body.sketchId.trim().slice(0, 64) : null;
   const assetId = typeof body.assetId === 'string' && UUID_PATTERN.test(body.assetId) ? body.assetId : null;
+  const reviseOrderId = typeof body.reviseOrderId === 'string' && UUID_PATTERN.test(body.reviseOrderId.trim())
+    ? body.reviseOrderId.trim()
+    : null;
   const clientName = typeof body.clientName === 'string' && body.clientName.trim() ? body.clientName.trim().slice(0, 80) : null;
 
   let originalSketchContext: CadOriginalSketchContext | null = null;
@@ -122,7 +130,8 @@ export async function POST(request: NextRequest) {
     ? body.briefSummary.trim().slice(0, 600)
     : (cadFormatted ? cadFormatted.briefSummaryLine : null);
 
-  // Reuse novora-site's existing verified Resend production variables.
+  // Persist inquiry & CAD order FIRST for CAD submissions so studio emails carry the real CADORD ref
+  // and any DB failure fails loudly instead of silently dropping the customer's order.
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const emailFrom = process.env.NOVORA_EMAIL_FROM?.trim();
   const studioInbox = process.env.NOVORA_ADMIN_NOTIFICATION_EMAIL?.trim() || NOVORA_STUDIO_EMAIL;
@@ -131,6 +140,122 @@ export async function POST(request: NextRequest) {
   let emailStatus: 'sent' | 'local_recorded' = 'local_recorded';
   let resendMessageId: string | null = null;
   let emailAttachment: { filename: string; content: string } | null = null;
+  let cadOrderSummary: { orderId: string; orderRef: string; status: string; revised?: boolean } | null = null;
+
+  const { inquiry, persisted } = await recordStudioInquiry({
+    memberId: member?.id ?? null,
+    sketchId,
+    assetId,
+    title,
+    briefSummary,
+    clientName,
+    clientEmail,
+    message,
+    locale,
+    studioEmail: studioInbox,
+    emailStatus,
+    resendMessageId,
+  });
+
+  const mailtoUrl = buildStudioMailtoUrl({
+    to: NOVORA_STUDIO_EMAIL,
+    locale,
+    inquiryRef: inquiry.inquiryId,
+    sketchId: sketchId ?? undefined,
+    title,
+    summary: briefSummary ?? undefined,
+    note: message,
+  });
+
+  if (validatedCad && !persisted) {
+    return NextResponse.json(
+      {
+        error: locale === 'zh-TW'
+          ? `目前暫時無法將諮詢寫入工作室系統或寄出通知，請直接點擊「開啟郵件程式寄信」寄至 ${NOVORA_STUDIO_EMAIL}。`
+          : `We could not save your inquiry or deliver the studio notification right now. Please email us directly at ${NOVORA_STUDIO_EMAIL}.`,
+        code: 'INQUIRY_UNAVAILABLE',
+        studioEmail: NOVORA_STUDIO_EMAIL,
+        mailtoUrl,
+        persisted: false,
+      },
+      { status: 502, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
+  if (validatedCad && persisted && cadFormatted) {
+    try {
+      if (member && reviseOrderId) {
+        const revised = await resubmitRevisedCadOrder({
+          orderId: reviseOrderId,
+          memberId: member.id,
+          memberEmail: member.email,
+          inquiryId: inquiry.inquiryId,
+          cadReceipt: validatedCad.receipt,
+          title,
+          cadSpec: validatedCad.spec,
+          handoffText: cadFormatted.handoffText,
+        });
+        if (revised) {
+          cadOrderSummary = {
+            orderId: revised.order.orderId,
+            orderRef: revised.order.orderRef,
+            status: revised.order.status,
+            revised: true,
+          };
+        }
+      }
+      if (!cadOrderSummary) {
+        const currency: 'TWD' | 'USD' = validatedCad.spec.currency;
+        const created = await createOrReuseCadOrder({
+          inquiryId: inquiry.inquiryId,
+          cadReceipt: validatedCad.receipt,
+          memberId: member?.id ?? null,
+          clientEmail,
+          clientName,
+          sketchId,
+          assetId,
+          title,
+          locale,
+          currency,
+          cadAmountMinor: getDefaultCadAmountMinor(currency),
+          cadSpec: validatedCad.spec,
+          handoffText: cadFormatted.handoffText,
+        });
+        if (created.order) {
+          cadOrderSummary = {
+            orderId: created.order.orderId,
+            orderRef: created.order.orderRef,
+            status: created.order.status,
+          };
+        } else if (!created.schemaPending) {
+          return NextResponse.json(
+            {
+              error: locale === 'zh-TW'
+                ? '目前暫時無法建立您的 CAD 工單，請稍後重試以免漏單。'
+                : 'Unable to create your CAD order record right now. Please retry shortly.',
+              code: 'CAD_ORDER_UNAVAILABLE',
+              studioEmail: NOVORA_STUDIO_EMAIL,
+              mailtoUrl,
+            },
+            { status: 502, headers: { 'Cache-Control': 'private, no-store' } },
+          );
+        }
+      }
+    } catch (err) {
+      console.error('[novora] createOrReuseCadOrder failed:', err instanceof Error ? err.message : err);
+      return NextResponse.json(
+        {
+          error: locale === 'zh-TW'
+            ? '目前暫時無法建立您的 CAD 工單，請稍後重試以免漏單。'
+            : 'Unable to create your CAD order record right now. Please retry shortly.',
+          code: 'CAD_ORDER_UNAVAILABLE',
+          studioEmail: NOVORA_STUDIO_EMAIL,
+          mailtoUrl,
+        },
+        { status: 502, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+  }
 
   if (resendKey && emailFrom && studioInbox) {
     // Strictly ownership-verified: never attach an asset unless it belongs to the authenticated member.
@@ -139,7 +264,7 @@ export async function POST(request: NextRequest) {
         const owned = await readStudioAssetBytes({ assetId, memberId: member.id });
         if (owned && owned.bytes.length > 0 && owned.bytes.length <= 8 * 1024 * 1024) {
           const ext = owned.mimeType === 'image/jpeg' ? 'jpg' : owned.mimeType === 'image/webp' ? 'webp' : 'png';
-          const safeRef = (validatedCad?.receipt ?? sketchId ?? assetId.slice(0, 8)).replace(/[^A-Za-z0-9_-]+/g, '') || 'sketch';
+          const safeRef = (cadOrderSummary?.orderRef ?? validatedCad?.receipt ?? sketchId ?? assetId.slice(0, 8)).replace(/[^A-Za-z0-9_-]+/g, '') || 'sketch';
           emailAttachment = {
             filename: `NOVORA-${safeRef}-sketch.${ext}`,
             content: Buffer.from(owned.bytes).toString('base64'),
@@ -153,12 +278,13 @@ export async function POST(request: NextRequest) {
     try {
       const subject = validatedCad
         ? (locale === 'zh-TW'
-            ? `NOVORA CAD 規格確認 [${validatedCad.receipt}] — ${title}`
-            : `NOVORA CAD Spec Confirmation [${validatedCad.receipt}] — ${title}`)
+            ? `NOVORA CAD ${cadOrderSummary?.revised ? '修訂重送' : '規格確認'} [${cadOrderSummary?.orderRef ?? validatedCad.receipt}] — ${title}`
+            : `NOVORA CAD ${cadOrderSummary?.revised ? 'Revised Spec' : 'Spec Confirmation'} [${cadOrderSummary?.orderRef ?? validatedCad.receipt}] — ${title}`)
         : (locale === 'zh-TW'
             ? `NOVORA 手繪稿諮詢 — ${title}`
             : `NOVORA Sketch Inquiry — ${title}`);
       const text = [
+        cadOrderSummary ? `CAD Order Ref: ${cadOrderSummary.orderRef}${cadOrderSummary.revised ? ' (Revised Resubmission)' : ''}` : null,
         validatedCad ? `CAD Receipt: ${validatedCad.receipt}` : null,
         validatedCad ? `Admin Review & Unlock Payment: https://www.novora.design/admin/cad-orders` : null,
         sketchId ? `Sketch ID: ${sketchId}` : null,
@@ -199,31 +325,6 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const { inquiry, persisted } = await recordStudioInquiry({
-    memberId: member?.id ?? null,
-    sketchId,
-    assetId,
-    title,
-    briefSummary,
-    clientName,
-    clientEmail,
-    message,
-    locale,
-    studioEmail: studioInbox,
-    emailStatus,
-    resendMessageId,
-  });
-
-  const mailtoUrl = buildStudioMailtoUrl({
-    to: NOVORA_STUDIO_EMAIL,
-    locale,
-    inquiryRef: inquiry.inquiryId,
-    sketchId: sketchId ?? undefined,
-    title,
-    summary: briefSummary ?? undefined,
-    note: message,
-  });
-
   if ((validatedCad && !persisted) || (!persisted && emailStatus !== 'sent')) {
     return NextResponse.json(
       {
@@ -239,40 +340,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let cadOrderSummary: { orderId: string; orderRef: string; status: string } | null = null;
-  if (validatedCad && persisted && cadFormatted) {
-    try {
-      const currency: 'TWD' | 'USD' = validatedCad.spec.currency;
-      const created = await createOrReuseCadOrder({
-        inquiryId: inquiry.inquiryId,
-        cadReceipt: validatedCad.receipt,
-        memberId: member?.id ?? null,
-        clientEmail,
-        clientName,
-        sketchId,
-        assetId,
-        title,
-        locale,
-        currency,
-        cadAmountMinor: getDefaultCadAmountMinor(currency),
-        cadSpec: validatedCad.spec,
-        handoffText: cadFormatted.handoffText,
-      });
-      if (created.order) {
-        cadOrderSummary = {
-          orderId: created.order.orderId,
-          orderRef: created.order.orderRef,
-          status: created.order.status,
-        };
-      }
-    } catch (err) {
-      console.error('[novora] createOrReuseCadOrder failed:', err instanceof Error ? err.message : err);
-    }
-  }
-
   return NextResponse.json(
     {
-      inquiry,
+      inquiry: { ...inquiry, emailStatus, resendMessageId },
       persisted,
       sketchAttached: Boolean(emailAttachment && emailStatus === 'sent'),
       cadOrder: cadOrderSummary,
