@@ -82,6 +82,7 @@ export default function StudioWorkspace({
   initialRecentSketches = [],
   initialActiveSketchId = null,
   initialOpenCad = false,
+  initialReviseOrderId = null,
   initialMoodPlate,
   stylePreviewPlates,
   initialStyleId = null,
@@ -98,6 +99,7 @@ export default function StudioWorkspace({
   initialRecentSketches?: GeneratedSketch[];
   initialActiveSketchId?: string | null;
   initialOpenCad?: boolean;
+  initialReviseOrderId?: string | null;
   initialMoodPlate: SketchPlate;
   stylePreviewPlates: Record<string, SketchPlate>;
   initialStyleId?: string | null;
@@ -1809,6 +1811,7 @@ export default function StudioWorkspace({
             key={`cad-${generated.assetId}-${locale}`}
             locale={locale}
             mode="studio"
+            reviseOrderId={initialReviseOrderId}
             initialBrief={
               generated.brief.conversationText || (!userTexts.length && !selectedQuickDetails.length)
                 ? generated.brief

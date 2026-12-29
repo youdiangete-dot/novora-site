@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useI18n } from '../lib/i18n/client';
+import { localizePath } from '../lib/i18n/routing';
 import {
   CAD_ORDER_STAGES,
   computeStage2Balance,
   formatCadMinorAmount,
   getCadOrderStageIndex,
+  parseStudioNoteWithPreview,
   type CadOrderRecord,
   type CadOrderStatus,
 } from '../lib/studio/cad-order-shared';
@@ -310,6 +313,10 @@ export default function MemberCadOrders() {
       {orders.map((order) => {
         const activeStep = getCadOrderStageIndex(order.status);
         const balance = computeStage2Balance(order);
+        const parsedNote = parseStudioNoteWithPreview(order.studioNote);
+        const reviseHref = order.assetId
+          ? `${localizePath('/studio', locale)}?sketch=${encodeURIComponent(order.assetId)}&action=cad&reviseOrder=${encodeURIComponent(order.orderId)}`
+          : `${localizePath('/design/pro-cad', locale)}?reviseOrder=${encodeURIComponent(order.orderId)}#cad-precheck`;
         const canPayTwd =
           order.status === 'approved_awaiting_payment' &&
           order.currency === 'TWD' &&
@@ -378,14 +385,14 @@ export default function MemberCadOrders() {
               </div>
             ) : null}
 
-            {order.studioNote ? (
+            {parsedNote.noteText ? (
               <div className={styles.noteBox}>
                 <strong>{t('工作室備註：', 'Studio Note: ')}</strong>
-                {order.studioNote}
+                {parsedNote.noteText}
               </div>
             ) : null}
 
-            {(order.stage2StoneDims || order.stage2MetalWeightG || balance) ? (
+            {(order.stage2StoneDims || order.stage2MetalWeightG || balance || parsedNote.previewUrl) ? (
               <div className={styles.stage2Box}>
                 <strong>{t('Stage 2 實測規格與折抵明細', 'Stage 2 Measured Specs & Credit')}</strong>
                 {order.stage2StoneDims ? (
@@ -402,10 +409,32 @@ export default function MemberCadOrders() {
                     <strong>{t('尾款 ', 'Balance ')}{formatCadMinorAmount(order.currency, balance.balanceDueMinor)}</strong>
                   </div>
                 ) : null}
+                {parsedNote.previewUrl ? (
+                  <div style={{ marginTop: '0.35rem' }}>
+                    <a
+                      href={parsedNote.previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={styles.btnOutline}
+                      style={{ display: 'inline-flex', textDecoration: 'none' }}
+                    >
+                      {t('檢視 3D CAD 預覽模型／渲染圖 ↗', 'Open 3D CAD Preview ↗')}
+                    </a>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
             <div className={styles.actionRow}>
+              {order.status === 'needs_revision' ? (
+                <Link
+                  href={reviseHref}
+                  className={styles.btnPrimary}
+                  style={{ display: 'inline-flex', textDecoration: 'none' }}
+                >
+                  {t('修改規格並重新送審 →', 'Edit Specs & Resubmit →')}
+                </Link>
+              ) : null}
               {canPayTwd ? (
                 <button
                   type="button"

@@ -16,8 +16,10 @@ export type StudioMarketPricing = {
   packs: readonly [StudioPackOption, StudioPackOption, StudioPackOption];
   packsInline: string;
   cadPrice: string;
+  cadPriceFrom: string;
   cadAmountMinor: number;
   cadCreditNote: string;
+  cadComplexityNote: string;
 };
 
 const NORTH_AMERICA_PRICING: StudioMarketPricing = {
@@ -32,8 +34,10 @@ const NORTH_AMERICA_PRICING: StudioMarketPricing = {
   ],
   packsInline: 'US$2.99 / US$6.99 / US$9.99',
   cadPrice: 'US$39.90',
+  cadPriceFrom: 'From US$39.90',
   cadAmountMinor: 3990,
   cadCreditNote: '100% credited toward your final USD piece',
+  cadComplexityNote: 'Final drafting fee confirmed upon studio review, 100% credited toward your final USD piece',
 };
 
 const TAIWAN_PRICING: StudioMarketPricing = {
@@ -48,8 +52,10 @@ const TAIWAN_PRICING: StudioMarketPricing = {
   ],
   packsInline: 'NT$99 / NT$229 / NT$329',
   cadPrice: 'NT$1,299',
+  cadPriceFrom: 'NT$1,299 起',
   cadAmountMinor: 1299,
   cadCreditNote: '全額折抵最終新臺幣貨款',
+  cadComplexityNote: '依結構複雜度由工作室審核確認最終起版費，全額折抵最終新臺幣貨款',
 };
 
 export function getStudioPricing(locale: StudioLocale): StudioMarketPricing {

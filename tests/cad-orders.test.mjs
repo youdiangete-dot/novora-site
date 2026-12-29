@@ -41,6 +41,12 @@ const {
   formatCadMinorAmount,
   isValidCadAmountMinor,
 } = await import('../lib/studio/cad-orders.ts');
+const {
+  composeStudioNoteWithPreview,
+  parseStudioNoteWithPreview,
+  sanitizeStage2PreviewUrl,
+} = await import('../lib/studio/cad-order-shared.ts');
+const { getStudioPricing } = await import('../lib/studio/pricing.ts');
 const { createNewebPayPackAdapter } = await import('../lib/studio/newebpay-pack.ts');
 
 const sampleSpec = {
@@ -381,4 +387,35 @@ test('6. NewebPay v2.x production NotifyURL parser tolerates real field variants
   // Tampered TradeSha rejected
   const tampered = adapter.readNotice(makeNoticeBytes({ TradeSha: '0'.repeat(64) }, {}));
   assert.equal(tampered, null);
+});
+
+test('7. Stage 4 3D preview URL codec, needs_revision resubmit link & cadPriceFrom currency isolation', () => {
+  assert.equal(sanitizeStage2PreviewUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeStage2PreviewUrl('http://insecure.example/model'), null);
+  assert.equal(sanitizeStage2PreviewUrl('https://preview.novora.design/cad/123'), 'https://preview.novora.design/cad/123');
+
+  const composed = composeStudioNoteWithPreview('請確認主石高度與刻字', 'https://preview.novora.design/cad/123');
+  assert.ok(composed?.startsWith('3D_PREVIEW_URL: https://preview.novora.design/cad/123'));
+  const parsed = parseStudioNoteWithPreview(composed);
+  assert.equal(parsed.previewUrl, 'https://preview.novora.design/cad/123');
+  assert.equal(parsed.noteText, '請確認主石高度與刻字');
+
+  // Re-composing with empty URL removes preview cleanly
+  assert.equal(composeStudioNoteWithPreview(composed, ''), '請確認主石高度與刻字');
+
+  const memberCardSrc = readFileSync(path.join(repoRoot, 'components/MemberCadOrders.tsx'), 'utf8');
+  assert.ok(memberCardSrc.includes("order.status === 'needs_revision'"));
+  assert.ok(memberCardSrc.includes('reviseOrder='));
+  assert.ok(memberCardSrc.includes('parsedNote.previewUrl'));
+
+  const inquiryRouteSrc = readFileSync(path.join(repoRoot, 'app/api/studio-inquiry/route.ts'), 'utf8');
+  assert.ok(inquiryRouteSrc.includes('resubmitRevisedCadOrder'));
+  assert.ok(inquiryRouteSrc.includes('CAD_ORDER_UNAVAILABLE'));
+
+  const twPricing = getStudioPricing('zh-TW');
+  const enPricing = getStudioPricing('en');
+  assert.equal(twPricing.cadPriceFrom, 'NT$1,299 起');
+  assert.equal(twPricing.cadPriceFrom.includes('US$'), false);
+  assert.equal(enPricing.cadPriceFrom, 'From US$39.90');
+  assert.equal(enPricing.cadPriceFrom.includes('NT$'), false);
 });

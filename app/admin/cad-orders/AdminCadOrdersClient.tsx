@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
   computeStage2Balance,
   formatCadMinorAmount,
+  parseStudioNoteWithPreview,
   type CadOrderRecord,
   type CadOrderStatus,
 } from '../../../lib/studio/cad-order-shared';
@@ -27,12 +28,14 @@ type DraftState = {
   stage2StoneDims: string;
   stage2MetalWeightG: string;
   stage2TotalQuoteMajor: string;
+  stage2PreviewUrl: string;
 };
 
 function initDraft(order: CadOrderRecord): DraftState {
+  const parsed = parseStudioNoteWithPreview(order.studioNote);
   return {
     feeMajor: order.currency === 'TWD' ? String(Math.round(order.cadAmountMinor / 100)) : (order.cadAmountMinor / 100).toFixed(2),
-    studioNote: order.studioNote ?? '',
+    studioNote: parsed.noteText,
     stage2StoneDims: order.stage2StoneDims ?? '',
     stage2MetalWeightG: order.stage2MetalWeightG ?? '',
     stage2TotalQuoteMajor:
@@ -41,6 +44,7 @@ function initDraft(order: CadOrderRecord): DraftState {
           ? String(Math.round(order.stage2TotalQuoteMinor / 100))
           : (order.stage2TotalQuoteMinor / 100).toFixed(2)
         : '',
+    stage2PreviewUrl: parsed.previewUrl ?? '',
   };
 }
 
@@ -99,6 +103,7 @@ export default function AdminCadOrdersClient({
     if (extra?.includeStage2) {
       body.stage2StoneDims = draft.stage2StoneDims.trim() || null;
       body.stage2MetalWeightG = draft.stage2MetalWeightG.trim() || null;
+      body.stage2PreviewUrl = draft.stage2PreviewUrl.trim() || null;
       const qStr = draft.stage2TotalQuoteMajor.trim();
       if (qStr) {
         const qNum = Number(qStr);
@@ -349,6 +354,16 @@ export default function AdminCadOrdersClient({
                           value={draft.stage2TotalQuoteMajor}
                           onChange={(e) => updateDraft(order.orderId, { stage2TotalQuoteMajor: e.target.value })}
                           placeholder={order.currency === 'TWD' ? '例：28000' : 'e.g. 880'}
+                        />
+                      </label>
+                      <label className={styles.fieldLabel} style={{ gridColumn: '1 / -1' }}>
+                        3D 預覽連結（選填，https://...，客戶可點擊檢視 3D 模型或渲染圖）
+                        <input
+                          className={styles.input}
+                          type="url"
+                          value={draft.stage2PreviewUrl}
+                          onChange={(e) => updateDraft(order.orderId, { stage2PreviewUrl: e.target.value })}
+                          placeholder="https://..."
                         />
                       </label>
                     </div>

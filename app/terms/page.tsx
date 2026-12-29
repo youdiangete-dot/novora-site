@@ -51,8 +51,8 @@ export default async function TermsPage() {
           <section>
             <h2>服務內容與交付</h2>
             <p>新會員註冊後 7 天內，於手繪工作室（/zh-TW/studio）可享最多 3 份免費專屬珠寶手繪概念稿（每日限 1 份，台北時間午夜更新），且每張手繪稿皆含最多三次免費微調，並提供會員中心畫廊永久保存與 PNG 下載／郵件備份。</p>
-            <p>單次設計加購 {pricing.packs[0].price}、三次設計 {pricing.packs[1].price}、五次設計 {pricing.packs[2].price}，均為一次付款，無自動續約。線上付款入口目前尚未全面開放，開放前不會產生任何扣款。款項確認後，設計次數將登錄至您的帳戶，提交完整需求後即可查看、下載與備份。</p>
-            <p>若您決定進入正式製作階段，可另行支付 {pricing.cadPrice} 啟動可噴蠟 3D CAD 建模（日後{pricing.cadCreditNote}）；寶石甄選與實體首飾製作另行報價，經您確認委託後辦理。</p>
+            <p>單次設計加購 {pricing.packs[0].price}、三次設計 {pricing.packs[1].price}、五次設計 {pricing.packs[2].price}，均為一次付款，無自動續約。台灣站已開放藍新金流線上付款，款項確認後設計次數將即時登錄至您的帳戶，提交完整需求後即可查看、下載與備份。</p>
+            <p>若您決定進入正式製作階段，可另行預約可噴蠟 3D CAD 建模，費用 {pricing.cadPriceFrom}（{pricing.cadComplexityNote}）；寶石甄選與實體首飾製作另行報價，經您確認委託後辦理。</p>
           </section>
           <section id="refunds">
             <h2>取消與退款政策</h2>
@@ -95,7 +95,7 @@ export default async function TermsPage() {
           <h2>Service Scope &amp; Delivery</h2>
           <p>New verified members receive up to 3 complimentary bespoke hand sketches within 7 days of registration in Sketch Studio (/studio), limited to 1 new sketch per day (resetting at midnight Taipei time). Each sketch includes up to 3 free refinements, permanent Member Gallery storage, PNG download, and email backup.</p>
           <p>Optional additional sketch packages for North America are listed in USD: 1 design for {pricing.packs[0].price}, 3 designs for {pricing.packs[1].price}, and 5 designs for {pricing.packs[2].price} — all one-time purchases with no auto-renewal. Online checkout is not yet open to the public; no charges are taken before checkout is explicitly enabled.</p>
-          <p>When you are ready to move beyond concept sketching, a precision castable 3D CAD file is offered separately at {pricing.cadPrice} ({pricing.cadCreditNote}). Gemstones and physical jewelry production are quoted separately and proceed only after your explicit confirmation.</p>
+          <p>When you are ready to move beyond concept sketching, a precision castable 3D CAD file is offered separately — {pricing.cadPriceFrom} ({pricing.cadComplexityNote}). Gemstones and physical jewelry production are quoted separately and proceed only after your explicit confirmation.</p>
         </section>
         <section id="refunds">
           <h2>Cancellation &amp; Refund Policy</h2>

@@ -93,7 +93,7 @@ const HOME_COPY = {
         {
           num: '02',
           title: 'Castable CAD & Stone',
-          body: `Love your sketch? Start a precision 3D CAD for ${EN_PRICING.cadPrice} (${EN_PRICING.cadCreditNote}). Accurate quotes, stone selection, and virtual try-on unlock here.`,
+          body: `Love your sketch? Request a precision 3D CAD (${EN_PRICING.cadPriceFrom}; ${EN_PRICING.cadComplexityNote}). Accurate quotes, stone selection, and virtual try-on unlock here.`,
         },
         {
           num: '03',
@@ -110,7 +110,7 @@ const HOME_COPY = {
     conceptVsCad: {
       eyebrow: 'Concept Sketch vs Production CAD',
       title: 'A hand sketch captures feeling — CAD prepares the piece for casting.',
-      body: `Your Stage 1 sketch is built to spark emotion without overwhelming you with millimeter specs or industry jargon. Only when you are ready do we move into a ${EN_PRICING.cadPrice} castable 3D CAD (fully credited to your piece), exact gemstone sourcing, accurate pricing, and virtual try-on.`,
+      body: `Your Stage 1 sketch is built to spark emotion without overwhelming you with millimeter specs or industry jargon. Only when you are ready do we move into a castable 3D CAD (${EN_PRICING.cadPriceFrom} — ${EN_PRICING.cadComplexityNote}), exact gemstone sourcing, accurate pricing, and virtual try-on.`,
       cta: 'Read the CAD process',
     },
     footer: {
@@ -160,7 +160,7 @@ const HOME_COPY = {
         {
           num: '02',
           title: '可噴蠟 CAD 與選石',
-          body: `喜歡手繪稿後，支付 ${TW_PRICING.cadPrice} 啟動精密 3D CAD 圖紙（日後${TW_PRICING.cadCreditNote}）。精準報價、寶石甄選與上手試戴於此階段解鎖。`,
+          body: `喜歡手繪稿後，預約精密 3D CAD 圖紙（${TW_PRICING.cadPriceFrom}，${TW_PRICING.cadComplexityNote}）。精準報價、寶石甄選與上手試戴於此階段解鎖。`,
         },
         {
           num: '03',
@@ -177,7 +177,7 @@ const HOME_COPY = {
     conceptVsCad: {
       eyebrow: '概念手稿與正式 CAD 的區別',
       title: '手繪稿負責捕捉情感，CAD 負責準備鑄造。',
-      body: `第一階段的手繪稿專注於美感與故事，不會用毫米壁厚或專業術語打擾您。唯有當您決定繼續製作時，才進入 ${TW_PRICING.cadPrice} 可噴蠟 3D CAD 建模（${TW_PRICING.cadCreditNote}）、精準報價、實石搭配與虛擬試戴。`,
+      body: `第一階段的手繪稿專注於美感與故事，不會用毫米壁厚或專業術語打擾您。唯有當您決定繼續製作時，才進入可噴蠟 3D CAD 建模（${TW_PRICING.cadPriceFrom}，${TW_PRICING.cadComplexityNote}）、精準報價、實石搭配與虛擬試戴。`,
       cta: '了解 CAD 流程',
     },
     footer: {

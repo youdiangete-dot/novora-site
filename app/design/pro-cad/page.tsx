@@ -26,10 +26,16 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function ProCadPage() {
-  const locale = await getRequestLocale();
+export default async function ProCadPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ reviseOrder?: string }>;
+}) {
+  const [locale, sp] = await Promise.all([getRequestLocale(), searchParams]);
   const isTw = locale === 'zh-TW';
   const pricing = getStudioPricing(isTw ? 'zh-TW' : 'en');
+  const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const reviseOrderId = sp?.reviseOrder && UUID_PATTERN.test(sp.reviseOrder) ? sp.reviseOrder : null;
   const studioHref = localizePath('/studio', locale);
   const termsHref = localizePath('/terms', locale);
   const membershipHref = localizePath('/membership', locale);
@@ -38,8 +44,8 @@ export default async function ProCadPage() {
     ? [
         {
           num: '01 · STAGE TWO',
-          title: `${pricing.cadPrice} 可噴蠟 3D CAD 建模（${pricing.cadCreditNote}）`,
-          body: `當您確定喜歡第一階段的免費手繪概念稿後，才需支付 ${pricing.cadPrice} 啟動精密可噴蠟 3D CAD 建模。日後確認製作時，這筆費用${pricing.cadCreditNote}。`,
+          title: `${pricing.cadPriceFrom} 可噴蠟 3D CAD 建模`,
+          body: `當您確定喜歡第一階段的免費手繪概念稿後，才送交工作室審核確認起版費（${pricing.cadPriceFrom}，${pricing.cadComplexityNote}）並啟動精密可噴蠟 3D CAD 建模。`,
         },
         {
           num: '02 · STONE & QUOTE',
@@ -60,8 +66,8 @@ export default async function ProCadPage() {
     : [
         {
           num: '01 · STAGE TWO',
-          title: `${pricing.cadPrice} Castable 3D CAD (100% Credited)`,
-          body: `Only after you fall in love with your complimentary Stage 1 hand sketch do we begin precision castable 3D CAD modeling for ${pricing.cadPrice} — ${pricing.cadCreditNote} when you proceed.`,
+          title: `${pricing.cadPriceFrom} Castable 3D CAD (100% Credited)`,
+          body: `Only after you fall in love with your complimentary Stage 1 hand sketch do we review your specs and begin precision castable 3D CAD modeling (${pricing.cadPriceFrom} — ${pricing.cadComplexityNote}).`,
         },
         {
           num: '02 · STONE & QUOTE',
@@ -146,7 +152,7 @@ export default async function ProCadPage() {
                 : 'Built for effortless clarity: browse watercolor craft studies for settings, profiles, clasps, and true hand-scale proportions, then lock and send your spec folio to the studio (no automatic charge).'}
             </p>
           </div>
-          <CadPrecheckCard locale={isTw ? 'zh-TW' : 'en'} mode="standalone" />
+          <CadPrecheckCard locale={isTw ? 'zh-TW' : 'en'} mode="standalone" reviseOrderId={reviseOrderId} />
         </section>
 
         <section className={styles.noteBand}>
@@ -166,8 +172,8 @@ export default async function ProCadPage() {
             </li>
             <li>
               {isTw
-                ? `若後續需要額外手繪加購包，以${pricing.currencyLabel}計價（${pricing.packsInline}，線上加購即將開放）；正式 CAD 服務為 ${pricing.cadPrice}（${pricing.cadCreditNote}）。`
-                : `Optional extra sketch packs are billed in ${pricing.currencyLabel} (${pricing.packsInline}; opening soon). Castable 3D CAD is ${pricing.cadPrice} (${pricing.cadCreditNote}).`}
+                ? `若後續需要額外手繪加購包，以${pricing.currencyLabel}計價（${pricing.packsInline}，台灣藍新線上付款已開放）；正式 CAD 服務為 ${pricing.cadPriceFrom}（${pricing.cadComplexityNote}）。`
+                : `Optional extra sketch packs are billed in ${pricing.currencyLabel} (${pricing.packsInline}; USD checkout opening soon). Castable 3D CAD is ${pricing.cadPriceFrom} (${pricing.cadComplexityNote}).`}
             </li>
           </ul>
         </section>

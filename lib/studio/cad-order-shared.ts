@@ -149,3 +149,54 @@ export function computeStage2Balance(
     balanceDueMinor,
   };
 }
+
+const PREVIEW_URL_MARKER_RE = /^3D_PREVIEW_URL:\s*(\S+)\s*$/im;
+
+export function sanitizeStage2PreviewUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function parseStudioNoteWithPreview(studioNote: string | null | undefined): {
+  noteText: string;
+  previewUrl: string | null;
+} {
+  if (!studioNote) return { noteText: '', previewUrl: null };
+  const match = PREVIEW_URL_MARKER_RE.exec(studioNote);
+  const previewUrl = match ? sanitizeStage2PreviewUrl(match[1]) : null;
+  const noteText = studioNote
+    .split(/\r?\n/)
+    .filter((line) => !/^3D_PREVIEW_URL:/i.test(line.trim()))
+    .join('\n')
+    .trim();
+  return { noteText, previewUrl };
+}
+
+export function composeStudioNoteWithPreview(
+  noteText: string | null | undefined,
+  previewUrl: string | null | undefined,
+): string | null {
+  const cleanNote = (noteText ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !/^3D_PREVIEW_URL:/i.test(line.trim()))
+    .join('\n')
+    .trim();
+  const safeUrl = sanitizeStage2PreviewUrl(previewUrl);
+  if (safeUrl && cleanNote) {
+    const marker = `3D_PREVIEW_URL: ${safeUrl}\n`;
+    const budget = Math.max(0, 600 - marker.length);
+    return `${marker}${cleanNote.slice(0, budget)}`.trim();
+  }
+  if (safeUrl) {
+    return `3D_PREVIEW_URL: ${safeUrl}`;
+  }
+  return cleanNote ? cleanNote.slice(0, 600) : null;
+}
